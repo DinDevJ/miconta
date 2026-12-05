@@ -1,0 +1,401 @@
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react'
+import { FileCode2, FileText, LoaderCircle, Paperclip, X } from 'lucide-react'
+import { readXML, saveInvoice, validatePDF } from './api'
+import {
+  categories,
+  freshFiscal,
+  message,
+  platforms,
+  type Details,
+  type Direction,
+  type Fiscal,
+  type Payment,
+} from './model'
+
+export function Modal({
+  title,
+  close,
+  locked = false,
+  children,
+}: {
+  title: string
+  close: () => void
+  locked?: boolean
+  children: ReactNode
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const el = ref.current!
+    el.showModal()
+    return () => el.close()
+  }, [])
+  return (
+    <dialog
+      ref={ref}
+      onCancel={(e) => {
+        e.preventDefault()
+        if (!locked) close()
+      }}
+    >
+      <div className="modal-head">
+        <h2>{title}</h2>
+        <button
+          type="button"
+          className="icon"
+          aria-label="Cerrar"
+          onClick={close}
+          disabled={locked}
+        >
+          <X size={19} />
+        </button>
+      </div>
+      {children}
+    </dialog>
+  )
+}
+type Props = {
+  userId: string
+  initial: Direction
+  close: () => void
+  saved: (month: string) => void
+}
+export default function ImportDialog({ userId, initial, close, saved }: Props) {
+  const [direction, setDirection] = useState<Direction>(initial)
+  const [fiscal, setFiscal] = useState<Fiscal>(freshFiscal)
+  const [xml, setXML] = useState<File | null>(null),
+    [pdf, setPDF] = useState<File | null>(null)
+  const [platform, setPlatform] = useState(platforms[0]),
+    [custom, setCustom] = useState('')
+  const [category, setCategory] = useState(categories[0]),
+    [general, setGeneral] = useState(false)
+  const [payment, setPayment] = useState<Payment>('abierta'),
+    [description, setDescription] = useState('')
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState('')
+  const partyKey = direction === 'compra' ? 'issuer' : 'receiver'
+  const change = <K extends keyof Fiscal>(key: K, value: Fiscal[K]) =>
+    setFiscal((prev) => ({ ...prev, [key]: value }))
+  async function select(type: 'XML' | 'PDF', file?: File) {
+    if (!file) return
+    setError('')
+    setBusy(true)
+    try {
+      if (type === 'XML') {
+        const data = await readXML(file)
+        setFiscal(data)
+        setXML(file)
+        setGeneral(data.receiver.rfc === 'XAXX010101000')
+      } else {
+        await validatePDF(file)
+        setPDF(file)
+      }
+    } catch (e) {
+      setError(message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    setError('')
+    if (!xml && !pdf) {
+      setError('Selecciona un XML o un PDF.')
+      return
+    }
+    if (
+      !xml &&
+      (!/^\d{1,18}(\.\d{1,6})?$/.test(fiscal.total) ||
+        !/^[A-Z]{3}$/.test(fiscal.currency))
+    ) {
+      setError('Revisa el total y la clave de moneda.')
+      return
+    }
+    if (
+      !xml &&
+      (!description.trim() ||
+        (!(direction === 'venta' && general) && !fiscal[partyKey].name.trim()))
+    ) {
+      setError('Completa el concepto y el nombre del proveedor o cliente.')
+      return
+    }
+    const details: Details = {
+      ...fiscal,
+      lines: xml
+        ? fiscal.lines
+        : [{ description: description.trim(), code: '', quantity: '1' }],
+      platform: (platform === 'Otra' && custom.trim()) || platform,
+      category,
+      general: direction === 'venta' && general,
+      attachments: [],
+    }
+    setBusy(true)
+    try {
+      await saveInvoice(
+        userId,
+        direction,
+        direction === 'venta' && fiscal.cfdiType === 'I' ? payment : 'na',
+        details,
+        xml,
+        pdf,
+      )
+      saved(fiscal.issued.slice(0, 7))
+    } catch (e) {
+      setError(message(e))
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal title="Importar factura" close={close} locked={busy}>
+      <form onSubmit={submit}>
+        <fieldset disabled={busy}>
+          <div className="segmented">
+            {(['compra', 'venta'] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                aria-pressed={direction === v}
+                onClick={() => setDirection(v)}
+              >
+                {v === 'compra' ? 'Compra recibida' : 'Venta emitida'}
+              </button>
+            ))}
+          </div>
+          <p className="hint">
+            Selecciona los archivos de una misma factura. El XML completa los
+            datos automáticamente.
+          </p>
+          <div className="two files">
+            {(['XML', 'PDF'] as const).map((type) => {
+              const file = type === 'XML' ? xml : pdf
+              return (
+                <div className="filebox" key={type}>
+                  <label>
+                    {type === 'XML' ? <FileCode2 /> : <FileText />}
+                    <b>{file ? file.name : 'Agregar ' + type}</b>
+                    <small>
+                      {type === 'XML' ? 'CFDI · hasta 1 MB' : 'Hasta 10 MB'}
+                    </small>
+                    <input
+                      aria-label={'Agregar ' + type}
+                      type="file"
+                      accept={type === 'XML' ? '.xml' : '.pdf'}
+                      onChange={(e) => {
+                        void select(type, e.target.files?.[0])
+                        e.target.value = ''
+                      }}
+                    />
+                  </label>
+                  {file && (
+                    <button
+                      type="button"
+                      aria-label={'Quitar ' + type}
+                      onClick={() => {
+                        if (type === 'XML') {
+                          setXML(null)
+                          setFiscal(freshFiscal())
+                          setGeneral(false)
+                        } else setPDF(null)
+                      }}
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+          {xml && (
+            <div className="extracted">
+              <Paperclip size={16} />
+              CFDI {fiscal.cfdiType === 'E' ? 'de egreso' : 'de ingreso'} ·{' '}
+              {fiscal.lines.length} concepto(s)
+            </div>
+          )}
+          {direction === 'venta' && (
+            <label>
+              Destinatario
+              <select
+                aria-label="Destinatario"
+                value={general ? 'general' : 'cliente'}
+                onChange={(e) => setGeneral(e.target.value === 'general')}
+              >
+                <option value="cliente">Cliente identificado</option>
+                <option value="general">Público en general</option>
+              </select>
+            </label>
+          )}
+          {!(direction === 'venta' && general) && (
+            <label>
+              {direction === 'compra' ? 'Proveedor' : 'Cliente'}
+              <input
+                required
+                readOnly={!!xml}
+                maxLength={250}
+                value={
+                  xml
+                    ? fiscal[partyKey].name || fiscal[partyKey].rfc
+                    : fiscal[partyKey].name
+                }
+                onChange={(e) =>
+                  change(partyKey, {
+                    ...fiscal[partyKey],
+                    name: e.target.value,
+                  })
+                }
+              />
+            </label>
+          )}
+          {xml ? (
+            <div className="concept-list">
+              <b>Productos o servicios del XML</b>
+              <ul>
+                {fiscal.lines.map((l, i) => (
+                  <li key={i}>
+                    {l.quantity} × {l.description}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <label>
+              Producto o servicio
+              <textarea
+                required
+                maxLength={2000}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Descripción del concepto facturado"
+              />
+            </label>
+          )}
+          <div className="two">
+            <label>
+              Fecha de emisión
+              <input
+                type="date"
+                required
+                readOnly={!!xml}
+                value={fiscal.issued}
+                onChange={(e) => change('issued', e.target.value)}
+              />
+            </label>
+            <label>
+              Tipo de documento
+              <select
+                aria-label="Tipo de documento"
+                disabled={!!xml}
+                value={fiscal.cfdiType}
+                onChange={(e) =>
+                  change('cfdiType', e.target.value as 'I' | 'E')
+                }
+              >
+                <option value="I">Factura</option>
+                <option value="E">Nota de crédito</option>
+              </select>
+            </label>
+          </div>
+          <div className="two">
+            <label>
+              Total
+              <input
+                required
+                inputMode="decimal"
+                readOnly={!!xml}
+                maxLength={25}
+                placeholder="0.00"
+                value={fiscal.total}
+                onChange={(e) => change('total', e.target.value)}
+              />
+            </label>
+            <label>
+              Moneda
+              <input
+                required
+                maxLength={3}
+                pattern="[A-Z]{3}"
+                readOnly={!!xml}
+                value={fiscal.currency}
+                onChange={(e) =>
+                  change('currency', e.target.value.toUpperCase())
+                }
+              />
+            </label>
+          </div>
+          <div className="two">
+            <label>
+              Plataforma
+              <select
+                aria-label="Plataforma"
+                value={platform}
+                onChange={(e) => setPlatform(e.target.value)}
+              >
+                {platforms.map((p) => (
+                  <option key={p}>{p}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Clasificación
+              <select
+                aria-label="Clasificación"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+              >
+                {categories.map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {platform === 'Otra' && (
+            <label>
+              Nombre de la plataforma (opcional)
+              <input
+                maxLength={120}
+                value={custom}
+                onChange={(e) => setCustom(e.target.value)}
+              />
+            </label>
+          )}
+          {direction === 'venta' && fiscal.cfdiType === 'I' && (
+            <label>
+              Estado de cobro
+              <select
+                aria-label="Estado de cobro"
+                value={payment}
+                onChange={(e) => setPayment(e.target.value as Payment)}
+              >
+                <option value="abierta">Por cobrar</option>
+                <option value="cobrada">Cobrada</option>
+              </select>
+            </label>
+          )}
+        </fieldset>
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="actions">
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={close}
+          >
+            Cancelar
+          </button>
+          <button className="primary" disabled={busy}>
+            {busy && <LoaderCircle className="spin" size={16} />}Guardar factura
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}

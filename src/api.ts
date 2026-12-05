@@ -1,0 +1,184 @@
+import {
+  Account,
+  AppwriteException,
+  Client,
+  ExecutionMethod,
+  Functions,
+  ID,
+  Permission,
+  Query,
+  Role,
+  Storage,
+  TablesDB,
+} from 'appwrite'
+import type {
+  Attachment,
+  Details,
+  Direction,
+  Entry,
+  Fiscal,
+  Payment,
+} from './model'
+
+const client = new Client()
+  .setEndpoint(
+    import.meta.env.VITE_APPWRITE_ENDPOINT ||
+      'https://sfo.cloud.appwrite.io/v1',
+  )
+  .setProject(
+    import.meta.env.VITE_APPWRITE_PROJECT_ID || '6b14866d00247557e2b0',
+  )
+export const account = new Account(client)
+const db = new TablesDB(client)
+const storage = new Storage(client)
+const functions = new Functions(client)
+const table = { databaseId: 'miconta', tableId: 'facturas' }
+const bucketId = 'comprobantes'
+const isCode = (err: unknown, code: number) =>
+  err instanceof AppwriteException && err.code === code
+export const sessionMissing = (err: unknown) => isCode(err, 401)
+export async function signIn(email: string, password: string, name?: string) {
+  if (name) await account.create({ userId: ID.unique(), email, password, name })
+  await account.createEmailPasswordSession({ email, password })
+  return account.get()
+}
+export async function listMonth(month: string): Promise<Entry[]> {
+  const result: Entry[] = []
+  let cursor = ''
+  for (;;) {
+    const queries = [
+      Query.equal('month', month),
+      Query.orderAsc('$id'),
+      Query.limit(100),
+    ]
+    if (cursor) queries.push(Query.cursorAfter(cursor))
+    const { rows } = await db.listRows({ ...table, queries, total: false })
+    for (const row of rows)
+      result.push({
+        id: row.$id,
+        issued: row.issued,
+        direction: row.direction,
+        payment: row.payment,
+        details: JSON.parse(row.payload),
+      })
+    if (rows.length < 100) break
+    cursor = rows[rows.length - 1].$id
+  }
+  return result.sort(
+    (a, b) => b.issued.localeCompare(a.issued) || a.id.localeCompare(b.id),
+  )
+}
+export async function readXML(file: File): Promise<Fiscal> {
+  if (file.size > 1048576) throw new Error('El XML supera 1 MB.')
+  const run = await functions.createExecution({
+    functionId: 'leer-cfdi',
+    body: await file.text(),
+    method: ExecutionMethod.POST,
+    headers: { 'content-type': 'application/xml' },
+  })
+  let data
+  try {
+    data = JSON.parse(run.responseBody)
+  } catch {
+    throw new Error('Appwrite no pudo leer el CFDI. Vuelve a intentarlo.')
+  }
+  if (run.responseStatusCode !== 200 || !data.uuid)
+    throw new Error(data.error || 'El XML no se pudo importar.')
+  return data
+}
+export async function validatePDF(file: File) {
+  if (file.size > 10485760) throw new Error('El PDF supera 10 MB.')
+  if (!(await file.slice(0, 5).text()).startsWith('%PDF-'))
+    throw new Error('El archivo seleccionado no tiene formato PDF.')
+}
+async function digest(bytes: ArrayBuffer | Uint8Array<ArrayBuffer>) {
+  const buffer = await crypto.subtle.digest('SHA-256', bytes)
+  return Array.from(new Uint8Array(buffer), (n) =>
+    n.toString(16).padStart(2, '0'),
+  ).join('')
+}
+export async function saveInvoice(
+  userId: string,
+  direction: Direction,
+  payment: Payment,
+  details: Details,
+  xml: File | null,
+  pdf: File | null,
+) {
+  if (!xml && !pdf) throw new Error('Selecciona al menos un archivo.')
+  const identity = details.uuid || (await digest(await pdf!.arrayBuffer()))
+  const rowId = (
+    await digest(new TextEncoder().encode(userId + '|' + identity))
+  ).slice(0, 36)
+  const role = Role.user(userId)
+  const permissions = [
+    Permission.read(role),
+    Permission.update(role),
+    Permission.delete(role),
+  ]
+  const duplicate = 'Este comprobante ya está en tu cuenta.'
+  try {
+    await db.getRow({ ...table, rowId })
+    throw new Error(duplicate)
+  } catch (err) {
+    if (!isCode(err, 404)) throw err
+  }
+  const files: Attachment[] = []
+  let savingRow = false
+  try {
+    for (const [type, file] of [
+      ['XML', xml],
+      ['PDF', pdf],
+    ] as const) {
+      if (!file) continue
+      const id = ID.unique()
+      files.push({ type, id, name: file.name })
+      await storage.createFile({ bucketId, fileId: id, file, permissions })
+    }
+    savingRow = true
+    await db.createRow({
+      ...table,
+      rowId,
+      permissions,
+      data: {
+        month: details.issued.slice(0, 7),
+        issued: details.issued,
+        direction,
+        payment,
+        payload: JSON.stringify({ ...details, attachments: files }),
+      },
+    })
+  } catch (err) {
+    // A lost response can follow a successful write. Preserve its files.
+    if (savingRow && !isCode(err, 409)) {
+      try {
+        const stored = await db.getRow({ ...table, rowId })
+        const existing: Details = JSON.parse(stored.payload)
+        if (
+          existing.attachments.some((old) => files.some((f) => f.id === old.id))
+        )
+          return
+      } catch (check) {
+        if (!isCode(check, 404)) throw err
+      }
+    }
+    await Promise.allSettled(
+      files.map((f) => storage.deleteFile({ bucketId, fileId: f.id })),
+    )
+    if (isCode(err, 409)) throw new Error(duplicate)
+    throw err
+  }
+}
+export async function setPayment(id: string, payment: Payment) {
+  await db.updateRow({ ...table, rowId: id, data: { payment } })
+}
+export async function download(file: Attachment) {
+  const url = new URL(storage.getFileDownload({ bucketId, fileId: file.id }))
+  const bytes = await client.call('get', url, {}, {}, 'arrayBuffer')
+  const objectURL = URL.createObjectURL(new Blob([bytes]))
+  const a = document.createElement('a')
+  a.href = objectURL
+  a.download = file.name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(objectURL), 30000)
+}
