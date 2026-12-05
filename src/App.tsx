@@ -43,6 +43,7 @@ import {
   type Attachment,
   type Entry,
 } from './model'
+import { Analytics, AuthPreview } from './Analytics'
 import './style.css'
 
 type User = Awaited<ReturnType<typeof account.get>>
@@ -92,7 +93,6 @@ function Login({ done }: { done: (user: User) => void }) {
       <section className="auth-art">
         <Brand />
         <div className="auth-title">
-          <span className="rule-label">Libro de facturas</span>
           <h1>
             Tu contabilidad,
             <br />
@@ -103,25 +103,7 @@ function Login({ done }: { done: (user: User) => void }) {
             que te deben.
           </p>
         </div>
-        <div className="paper-scene" aria-hidden="true">
-          <div className="paper back-paper"></div>
-          <div className="paper front-paper">
-            <div className="paper-top">
-              <BookOpen size={24} />
-              <span>miconta.</span>
-            </div>
-            <div className="paper-caption">Resumen mensual</div>
-            {['Compras', 'Ventas', 'Por cobrar'].map((v, i) => (
-              <div className="paper-line" key={v}>
-                <span>{v}</span>
-                <i style={{ width: 48 + i * 18 }} />
-              </div>
-            ))}
-            <div className="paper-stamp">
-              <Check size={23} />
-            </div>
-          </div>
-        </div>
+        <AuthPreview />
       </section>
       <section className="auth-form">
         <div>
@@ -388,9 +370,9 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
     }
   }
   const cards = [
-    { label: 'Compras', icon: ArrowDownLeft, list: purchases, color: 'ochre' },
-    { label: 'Ventas', icon: ArrowUpRight, list: sales, color: 'mint' },
-    { label: 'Por cobrar', icon: Wallet, list: outstanding, color: 'lilac' },
+    { label: 'Compras', icon: ArrowDownLeft, list: purchases, color: 'purple' },
+    { label: 'Ventas', icon: ArrowUpRight, list: sales, color: 'blue' },
+    { label: 'Por cobrar', icon: Wallet, list: outstanding, color: 'neutral' },
   ]
   return (
     <div className="shell">
@@ -478,7 +460,6 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
         <div className="body">
           <div className="page-title">
             <div>
-              <span className="rule-label">Contabilidad mensual</span>
               <h1>{view}</h1>
             </div>
             <button className="primary" onClick={() => setImporting(true)}>
@@ -490,17 +471,25 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
             {cards.map(({ label, icon: Icon, list, color }) => (
               <button
                 key={label}
-                className="summary-card"
+                className={'summary-card gradient-card ' + color}
                 onClick={() => selectView(label as View)}
               >
                 <div>
-                  <span className={'metric-icon ' + color}>
+                  <span className="metric-icon">
                     <Icon size={18} />
                   </span>
                   <b>{label}</b>
                 </div>
                 <strong>
-                  {ready ? totals(list).join(' / ') || '$0.00 MXN' : '—'}
+                  {!ready
+                    ? '—'
+                    : (list.length ? totals(list) : ['$0.00 MXN']).map(
+                        (value) => (
+                          <span className="metric-amount" key={value}>
+                            {value}
+                          </span>
+                        ),
+                      )}
                 </strong>
                 <small>
                   {ready
@@ -512,6 +501,17 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
               </button>
             ))}
           </div>
+          {view === 'Libro mensual' &&
+            !error &&
+            (ready ? (
+              <Analytics key={month} rows={all} month={month} />
+            ) : (
+              <div className="charts pending" aria-hidden="true">
+                <div className="panel activity" />
+                <div className="panel" />
+                <div className="panel" />
+              </div>
+            ))}
           {notice && (
             <div className="notice" role="status">
               <Check size={17} />
@@ -525,10 +525,9 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
               </button>
             </div>
           )}
-          <section className="register">
+          <section className="register" id="registro">
             <div className="register-head">
               <div>
-                <span className="rule-label">Registro</span>
                 <h2>
                   {view === 'Libro mensual'
                     ? 'Facturas del mes'
