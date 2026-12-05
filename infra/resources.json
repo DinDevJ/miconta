@@ -48,6 +48,60 @@
       }
     ]
   },
+  "receiptTable": {
+    "tableId": "acuses",
+    "name": "Acuses mensuales del SAT",
+    "rowSecurity": true,
+    "permissions": ["create(\"users\")"],
+    "columns": [
+      {
+        "key": "month",
+        "type": "string",
+        "size": 7,
+        "required": true
+      },
+      {
+        "key": "fileId",
+        "type": "string",
+        "size": 36,
+        "required": true
+      },
+      {
+        "key": "filename",
+        "type": "string",
+        "size": 255,
+        "required": true
+      },
+      {
+        "key": "amount",
+        "type": "string",
+        "size": 22,
+        "required": true
+      },
+      {
+        "key": "captureLine",
+        "type": "string",
+        "size": 32,
+        "required": false
+      },
+      {
+        "key": "dueDate",
+        "type": "string",
+        "size": 10,
+        "required": false
+      },
+      { "key": "vat", "type": "string", "size": 22, "required": false },
+      { "key": "paid", "type": "boolean", "required": false, "default": false }
+    ],
+    "indexes": [
+      {
+        "key": "by_month",
+        "type": "key",
+        "attributes": ["month"],
+        "orders": ["ASC"]
+      }
+    ]
+  },
   "bucket": {
     "bucketId": "comprobantes",
     "name": "Comprobantes",

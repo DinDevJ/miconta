@@ -47,3 +47,5 @@ Para instalar en un proyecto propio, define `APPWRITE_ENDPOINT`, `APPWRITE_PROJE
 ## Frontend en Vercel
 
 Importa el repositorio como proyecto Vite. El directorio raíz es la raíz del repositorio, el comando de compilación es `npm run build` y la salida está en `dist`. Si usas tu propio backend, configura las dos variables públicas de `.env.example`. Registra el hostname definitivo de Vercel como plataforma web en Appwrite.
+
+En **Libro mensual → Declaración mensual del SAT** se guarda el PDF privado del acuse por periodo. Miconta propone el IVA a pagar, el importe total de la línea de captura, su referencia y la vigencia cuando identifica esos datos en el texto. Se pueden revisar o completar antes de guardar, incluso para un PDF escaneado. El mes concluido y el pago confirmado son estados independientes. La casilla de pago corresponde al último acuse cargado para ese periodo. Los acuses anteriores siguen disponibles.

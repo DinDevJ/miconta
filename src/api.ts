@@ -249,3 +249,101 @@ export async function recoverTaxes(entry: Entry): Promise<Entry> {
     throw new Error('El lector del CFDI no devolvió el desglose fiscal.')
   return saveTaxes(entry, parsed.vat, parsed.isr)
 }
+
+const receiptTable = { databaseId: table.databaseId, tableId: 'acuses' }
+export type ReceiptFields = {
+  month: string
+  amount: string
+  vat: string
+  captureLine: string
+  dueDate: string
+}
+export type Receipt = ReceiptFields & {
+  id: string
+  fileId: string
+  filename: string
+  paid: boolean
+}
+
+export async function listReceipts(month: string): Promise<Receipt[]> {
+  const result: Receipt[] = []
+  let cursor = ''
+  for (;;) {
+    const queries = [
+      Query.equal('month', month),
+      Query.orderDesc('$createdAt'),
+      Query.limit(100),
+    ]
+    if (cursor) queries.push(Query.cursorAfter(cursor))
+    const { rows } = await db.listRows({
+      ...receiptTable,
+      queries,
+      total: false,
+    })
+    for (const row of rows) {
+      result.push({
+        id: row.$id,
+        fileId: row.fileId,
+        filename: row.filename,
+        month: row.month,
+        amount: row.amount,
+        vat: row.vat || '',
+        paid: row.paid === true,
+        captureLine: row.captureLine || '',
+        dueDate: row.dueDate || '',
+      })
+    }
+    if (rows.length < 100) return result
+    cursor = rows[rows.length - 1].$id
+  }
+}
+
+export async function saveReceipt(
+  userId: string,
+  file: File,
+  fields: ReceiptFields,
+) {
+  await validatePDF(file)
+  const hash = await digest(await file.arrayBuffer())
+  const rowId = (
+    await digest(new TextEncoder().encode(userId + '|' + hash))
+  ).slice(0, 36)
+  const role = Role.user(userId)
+  const permissions = [
+    Permission.read(role),
+    Permission.update(role),
+    Permission.delete(role),
+  ]
+  const fileId = ID.unique()
+  await storage.createFile({ bucketId, fileId, file, permissions })
+  try {
+    await db.createRow({
+      ...receiptTable,
+      rowId,
+      permissions,
+      data: { ...fields, fileId, filename: file.name },
+    })
+  } catch (err) {
+    // A network failure can happen after the service commits the row.
+    if (!isCode(err, 409)) {
+      try {
+        const stored = await db.getRow({ ...receiptTable, rowId })
+        if (stored.fileId === fileId) return
+      } catch (check) {
+        if (!isCode(check, 404)) throw err
+      }
+    }
+    await storage.deleteFile({ bucketId, fileId })
+    if (isCode(err, 409))
+      throw new Error('Este PDF ya está guardado en tu cuenta.')
+    throw err
+  }
+}
+
+export async function editReceipt(rowId: string, data: ReceiptFields) {
+  await db.updateRow({ ...receiptTable, rowId, data })
+}
+
+export async function setReceiptPaid(rowId: string, paid: boolean) {
+  await db.updateRow({ ...receiptTable, rowId, data: { paid } })
+}

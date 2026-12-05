@@ -53,11 +53,13 @@ async function ensure(path, id, definition) {
 
 const { database, table, bucket } = resources
 await ensure('/tablesdb', database.databaseId, database)
-await ensure(
-  '/tablesdb/' + database.databaseId + '/tables',
-  table.tableId,
-  table,
-)
+for (const definition of [table, resources.receiptTable]) {
+  await ensure(
+    '/tablesdb/' + database.databaseId + '/tables',
+    definition.tableId,
+    definition,
+  )
+}
 await ensure('/storage/buckets', bucket.bucketId, bucket)
 for (const [folder, fn] of [
   ['cfdi', resources.function],

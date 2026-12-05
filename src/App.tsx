@@ -50,6 +50,7 @@ import {
 } from './model'
 import { Analytics, AuthPreview } from './Analytics'
 import AdminPanel from './AdminPanel'
+import { Receipts } from './Receipts'
 import { TaxEditor, TaxReport } from './Taxes'
 import { Access, readRecovery, type Recovery } from './Access'
 import './style.css'
@@ -589,6 +590,14 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                   </small>
                 </button>
               </div>
+              {view === 'Libro mensual' && (
+                <Receipts
+                  key={month}
+                  userId={user.$id}
+                  month={month}
+                  selectMonth={selectMonth}
+                />
+              )}
               {view === 'Libro mensual' && !error && (
                 <button
                   className="graph-toggle secondary"
@@ -724,7 +733,15 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                                   <small>
                                     {e.details.lines[0]?.description}
                                   </small>
-                                  <small className="row-meta">{dateLabel(e.issued)} · {e.direction === 'venta' ? 'Venta' : 'Compra'}{e.payment === 'abierta' ? ' · Por cobrar' : ''}</small>
+                                  <small className="row-meta">
+                                    {dateLabel(e.issued)} ·{' '}
+                                    {e.direction === 'venta'
+                                      ? 'Venta'
+                                      : 'Compra'}
+                                    {e.payment === 'abierta'
+                                      ? ' · Por cobrar'
+                                      : ''}
+                                  </small>
                                 </span>
                               </button>
                             </td>
