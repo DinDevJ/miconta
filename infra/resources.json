@@ -1,16 +1,43 @@
 {
-  "database": { "databaseId": "miconta", "name": "miconta" },
+  "database": {
+    "databaseId": "miconta",
+    "name": "miconta"
+  },
   "table": {
     "tableId": "facturas",
     "name": "Facturas",
     "rowSecurity": true,
     "permissions": ["create(\"users\")"],
     "columns": [
-      { "key": "month", "type": "string", "size": 7, "required": true },
-      { "key": "issued", "type": "string", "size": 10, "required": true },
-      { "key": "direction", "type": "string", "size": 8, "required": true },
-      { "key": "payment", "type": "string", "size": 8, "required": true },
-      { "key": "payload", "type": "mediumtext", "required": true }
+      {
+        "key": "month",
+        "type": "string",
+        "size": 7,
+        "required": true
+      },
+      {
+        "key": "issued",
+        "type": "string",
+        "size": 10,
+        "required": true
+      },
+      {
+        "key": "direction",
+        "type": "string",
+        "size": 8,
+        "required": true
+      },
+      {
+        "key": "payment",
+        "type": "string",
+        "size": 8,
+        "required": true
+      },
+      {
+        "key": "payload",
+        "type": "mediumtext",
+        "required": true
+      }
     ],
     "indexes": [
       {
@@ -37,6 +64,16 @@
     "runtime": "go-1.26",
     "execute": ["users"],
     "scopes": [],
+    "entrypoint": "main.go",
+    "timeout": 15,
+    "logging": false
+  },
+  "adminFunction": {
+    "functionId": "gestionar-usuarios",
+    "name": "Administrar usuarios",
+    "runtime": "go-1.26",
+    "execute": ["label:admin"],
+    "scopes": ["users.read", "users.write"],
     "entrypoint": "main.go",
     "timeout": 15,
     "logging": false

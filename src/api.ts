@@ -37,8 +37,7 @@ const bucketId = 'comprobantes'
 const isCode = (err: unknown, code: number) =>
   err instanceof AppwriteException && err.code === code
 export const sessionMissing = (err: unknown) => isCode(err, 401)
-export async function signIn(email: string, password: string, name?: string) {
-  if (name) await account.create({ userId: ID.unique(), email, password, name })
+export async function signIn(email: string, password: string) {
   await account.createEmailPasswordSession({ email, password })
   return account.get()
 }
@@ -172,13 +171,81 @@ export async function saveInvoice(
 export async function setPayment(id: string, payment: Payment) {
   await db.updateRow({ ...table, rowId: id, data: { payment } })
 }
-export async function download(file: Attachment) {
+async function readOriginal(file: Attachment): Promise<ArrayBuffer> {
   const url = new URL(storage.getFileDownload({ bucketId, fileId: file.id }))
-  const bytes = await client.call('get', url, {}, {}, 'arrayBuffer')
+  return client.call('get', url, {}, {}, 'arrayBuffer')
+}
+export async function download(file: Attachment) {
+  const bytes = await readOriginal(file)
   const objectURL = URL.createObjectURL(new Blob([bytes]))
   const a = document.createElement('a')
   a.href = objectURL
   a.download = file.name
   a.click()
   setTimeout(() => URL.revokeObjectURL(objectURL), 30000)
+}
+
+export type Member = { $id: string; name: string; email: string }
+type Members = { users: Member[]; total: number }
+export function manageUsers(input: {
+  action: 'list'
+  cursor?: string
+}): Promise<Members>
+export function manageUsers(input: {
+  action: 'create'
+  name: string
+  email: string
+}): Promise<Member>
+export async function manageUsers(input: {
+  action: string
+  cursor?: string
+  name?: string
+  email?: string
+}): Promise<Member | Members> {
+  const run = await functions.createExecution({
+    functionId: 'gestionar-usuarios',
+    method: ExecutionMethod.POST,
+    body: JSON.stringify(input),
+    headers: { 'content-type': 'application/json' },
+  })
+  let result
+  try {
+    result = JSON.parse(run.responseBody)
+  } catch {
+    throw new Error('No se pudo confirmar la respuesta del panel de usuarios.')
+  }
+  if (run.responseStatusCode < 200 || run.responseStatusCode >= 300)
+    throw new Error(result.error || 'No se pudo completar la solicitud.')
+  return result
+}
+export async function sendAccessLink(email: string) {
+  try {
+    await account.createRecovery({ email, url: window.location.origin + '/' })
+  } catch (e) {
+    if (!(e instanceof AppwriteException && e.type === 'user_not_found'))
+      throw e
+  }
+}
+export async function saveTaxes(
+  entry: Entry,
+  vat: string,
+  isr: string,
+): Promise<Entry> {
+  const updated = { ...entry, details: { ...entry.details, vat, isr } }
+  await db.updateRow({
+    ...table,
+    rowId: entry.id,
+    data: { payload: JSON.stringify(updated.details) },
+  })
+  return updated
+}
+export async function recoverTaxes(entry: Entry): Promise<Entry> {
+  const xml = entry.details.attachments.find((f) => f.type === 'XML')
+  if (!xml) throw new Error('Este comprobante requiere captura manual.')
+  const parsed = await readXML(
+    new File([await readOriginal(xml)], xml.name, { type: 'application/xml' }),
+  )
+  if (parsed.vat == null || parsed.isr == null)
+    throw new Error('El lector del CFDI no devolvió el desglose fiscal.')
+  return saveTaxes(entry, parsed.vat, parsed.isr)
 }

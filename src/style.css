@@ -21,17 +21,7 @@
 body {
   margin: 0;
   min-height: 100svh;
-  padding: clamp(12px, 2.6vw, 42px);
-  background:
-    radial-gradient(
-      circle at 7% 9%,
-      #33334e 0 9vw,
-      #4c405f 9.1vw 19vw,
-      transparent 19.1vw
-    ),
-    radial-gradient(circle at 103% 98%, #254351 0 17vw, transparent 17.1vw),
-    #262b3d;
-  background-attachment: fixed;
+  background: var(--base);
 }
 button,
 input,
@@ -209,19 +199,13 @@ button:active:not(:disabled) {
 }
 .auth,
 .shell {
-  max-width: 1500px;
-  margin: auto;
-  border-radius: 26px;
+  width: 100%;
   background: var(--base);
-  box-shadow:
-    0 14px 50px #070a1659,
-    0 1px 0 #ffffff12 inset;
-  border: 1px solid #2e3247;
 }
 .auth {
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.85fr);
-  min-height: min(820px, calc(100svh - 6vw));
+  min-height: 100svh;
   overflow: hidden;
 }
 .auth-art {
@@ -360,13 +344,13 @@ button:active:not(:disabled) {
 .shell {
   display: grid;
   grid-template-columns: clamp(166px, 15vw, 216px) minmax(0, 1fr);
-  min-height: calc(100svh - 5.2vw);
+  height: 100dvh;
 }
 aside {
   position: sticky;
   top: 0;
-  border-radius: 25px 0 0 25px;
-  height: calc(100svh - 5.2vw);
+  border-radius: 0;
+  height: 100%;
   background: #171b2e;
   border-right: 1px solid #282c40;
   padding: 30px 14px 17px;
@@ -1455,4 +1439,191 @@ dd {
   .charts.pending {
     min-height: 300px;
   }
+}
+
+@media (min-width: 781px) {
+  .shell {
+    grid-template-rows: minmax(0, 1fr);
+    overflow: hidden;
+  }
+  .shell > aside {
+    position: static;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .shell > .workspace {
+    height: 100%;
+    overflow: auto;
+    scrollbar-gutter: stable;
+  }
+}
+.nav-short,
+.graph-toggle {
+  display: none;
+}
+.account-form {
+  display: grid;
+  gap: 15px;
+  margin: 16px 0;
+}
+.account-form label,
+.account-form input {
+  min-width: 0;
+}
+.back-login {
+  margin: 20px 0;
+}
+.member-list {
+  margin: 14px 0;
+  padding: 0;
+  list-style: none;
+}
+.member-list li {
+  display: grid;
+  gap: 3px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.87rem;
+}
+.member-list span {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.admin-page {
+  max-width: 860px;
+}
+.admin-page .panel {
+  margin-bottom: 16px;
+}
+.admin-page .notice {
+  margin-top: 12px;
+}
+@media (max-width: 780px) {
+  .shell {
+    height: auto;
+    min-height: 100dvh;
+  }
+  .shell > aside {
+    position: static;
+    height: auto;
+    padding: 12px 16px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .shell nav {
+    position: fixed;
+    z-index: 3;
+    left: 0;
+    bottom: 0;
+    right: 0;
+    margin: 0;
+    display: flex;
+    justify-content: space-around;
+    align-items: stretch;
+    padding: 4px 5px max(5px, env(safe-area-inset-bottom));
+    background: #15192a;
+    border-top: 1px solid var(--line);
+  }
+  .shell nav button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 52px;
+    flex: 1;
+    max-width: 104px;
+    font-size: 0.72rem;
+  }
+  .shell nav button svg {
+    width: 18px;
+    height: 18px;
+  }
+  .shell nav button[aria-current]::before {
+    display: none;
+  }
+  .nav-short {
+    display: inline;
+  }
+  .nav-full {
+    display: none;
+  }
+  .workspace {
+    padding-bottom: calc(140px + env(safe-area-inset-bottom));
+  }
+  .page-title .primary {
+    position: fixed;
+    z-index: 2;
+    right: 14px;
+    bottom: calc(72px + env(safe-area-inset-bottom));
+    padding: 12px 17px;
+    min-height: 46px;
+    box-shadow: 0 5px 20px #07091588;
+  }
+  .shell .account .icon,
+  .period .icon,
+  dialog .icon {
+    min-width: 44px;
+    height: 44px;
+  }
+  .graph-toggle {
+    width: 100%;
+    display: flex;
+    min-height: 44px;
+    justify-content: center;
+    margin: 2px 0 13px;
+  }
+  .mobile-folded {
+    display: none;
+  }
+  .register-head {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .search {
+    max-width: none;
+  }
+  .search input {
+    width: 100%;
+  }
+  input,
+  select,
+  textarea,
+  .search input {
+    font-size: 16px;
+  }
+  .auth-form form .primary,
+  .secondary,
+  .primary {
+    min-height: 44px;
+  }
+  .register .row-link {
+    min-height: 44px;
+  }
+  .filebox label {
+    min-height: 80px;
+  }
+  .admin-page .page-title {
+    flex-wrap: wrap;
+  }
+  dialog {
+    max-height: 94dvh;
+    overscroll-behavior: contain;
+    width: calc(100% - 16px);
+  }
+  .tax-editor .two,
+  .account-form .two {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.row-link .row-meta {display:none}
+@media(max-width:620px){
+  .row-link .row-meta{display:block;color:#c4c8dc}
+  .register tbody tr{position:relative}
+  .register .row-link:after{content:'';position:absolute;inset:0}
+  .register td:last-child,.register th:last-child{display:none}
+  .register td.amount{padding-right:14px}
 }

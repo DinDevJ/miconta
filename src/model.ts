@@ -3,6 +3,8 @@ export type Payment = 'abierta' | 'cobrada' | 'na'
 export type Party = { name: string; rfc: string }
 export type Line = { description: string; code: string; quantity: string }
 export type Fiscal = {
+  vat?: string
+  isr?: string
   uuid: string
   issued: string
   total: string
@@ -110,4 +112,44 @@ export function message(error: unknown) {
   return (
     errors[e?.type ?? ''] || e?.message || 'No se pudo completar la operación.'
   )
+}
+
+export const taxAmount = /^\d{1,18}(\.\d{1,6})?$/
+export const missingTaxes = (e: Entry) => !e.details.vat || !e.details.isr
+export function monthlyTaxes(rows: Entry[]) {
+  const byCurrency = new Map<
+    string,
+    {
+      salesVAT: bigint
+      purchaseVAT: bigint
+      salesISR: bigint
+      purchaseISR: bigint
+      count: number
+      missingVAT: number
+      missingISR: number
+    }
+  >()
+  for (const { details: d, direction } of rows) {
+    const sum = byCurrency.get(d.currency) ?? {
+      salesVAT: 0n,
+      purchaseVAT: 0n,
+      salesISR: 0n,
+      purchaseISR: 0n,
+      count: 0,
+      missingVAT: 0,
+      missingISR: 0,
+    }
+    sum.count++
+    const sign = d.cfdiType === 'E' ? -1n : 1n
+    if (d.vat)
+      sum[direction === 'venta' ? 'salesVAT' : 'purchaseVAT'] +=
+        sign * units(d.vat)
+    else sum.missingVAT++
+    if (d.isr)
+      sum[direction === 'venta' ? 'salesISR' : 'purchaseISR'] +=
+        sign * units(d.isr)
+    else sum.missingISR++
+    byCurrency.set(d.currency, sum)
+  }
+  return [...byCurrency].sort(([a], [b]) => a.localeCompare(b))
 }

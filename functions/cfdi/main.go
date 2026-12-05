@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"math/big"
 	"regexp"
 	"strings"
 	"time"
@@ -17,11 +18,39 @@ type Party struct {
 	RFC  string `xml:"Rfc,attr" json:"rfc"`
 }
 type Line struct {
+	Taxes       taxes  `xml:"Impuestos" json:"-"`
 	Description string `xml:"Descripcion,attr" json:"description"`
 	Code        string `xml:"ClaveProdServ,attr" json:"code"`
 	Quantity    string `xml:"Cantidad,attr" json:"quantity"`
 }
+type tax struct {
+	Code   string `xml:"Impuesto,attr"`
+	Factor string `xml:"TipoFactor,attr"`
+	Amount string `xml:"Importe,attr"`
+}
+type taxes struct {
+	Transfers []tax `xml:"Traslados>Traslado"`
+	Withheld  []tax `xml:"Retenciones>Retencion"`
+}
+
+func sumTax(items []tax, code string) (string, error) {
+	total := new(big.Rat)
+	for _, item := range items {
+		if item.Code != code || item.Factor == "Exento" {
+			continue
+		}
+		if !amount.MatchString(item.Amount) {
+			return "", errors.New("El desglose de impuestos contiene un importe inválido.")
+		}
+		value, _ := new(big.Rat).SetString(item.Amount)
+		total.Add(total, value)
+	}
+	return total.FloatString(6), nil
+}
+
 type Invoice struct {
+	VAT      string `json:"vat"`
+	ISR      string `json:"isr"`
 	UUID     string `json:"uuid"`
 	Date     string `json:"issued"`
 	Currency string `json:"currency"`
@@ -32,6 +61,7 @@ type Invoice struct {
 	Lines    []Line `json:"lines"`
 }
 type document struct {
+	Taxes      taxes    `xml:"Impuestos"`
 	XMLName    xml.Name `xml:"Comprobante"`
 	Version    string   `xml:"Version,attr"`
 	Date       string   `xml:"Fecha,attr"`
@@ -89,7 +119,27 @@ func parse(body []byte) (Invoice, error) {
 	if err != nil || !amount.MatchString(doc.Total) || !currency.MatchString(doc.Currency) || !uuid.MatchString(doc.Complement.Stamp.UUID) || doc.Issuer.RFC == "" || doc.Receiver.RFC == "" || len(doc.Lines) == 0 {
 		return empty, errors.New("Revisa que el CFDI tenga fecha, total, moneda, RFC, conceptos y UUID de timbrado.")
 	}
-	return Invoice{UUID: strings.ToUpper(doc.Complement.Stamp.UUID), Date: date.Format("2006-01-02"), Currency: doc.Currency, Total: doc.Total, Type: doc.Type, Issuer: doc.Issuer, Receiver: doc.Receiver, Lines: doc.Lines}, nil
+	// Global totals already contain the concepts. Only fall back when a group is absent.
+	transfers, withheld := doc.Taxes.Transfers, doc.Taxes.Withheld
+	if len(transfers) == 0 {
+		for _, l := range doc.Lines {
+			transfers = append(transfers, l.Taxes.Transfers...)
+		}
+	}
+	if len(withheld) == 0 {
+		for _, l := range doc.Lines {
+			withheld = append(withheld, l.Taxes.Withheld...)
+		}
+	}
+	vat, err := sumTax(transfers, "002")
+	if err != nil {
+		return empty, err
+	}
+	isr, err := sumTax(withheld, "001")
+	if err != nil {
+		return empty, err
+	}
+	return Invoice{VAT: vat, ISR: isr, UUID: strings.ToUpper(doc.Complement.Stamp.UUID), Date: date.Format("2006-01-02"), Currency: doc.Currency, Total: doc.Total, Type: doc.Type, Issuer: doc.Issuer, Receiver: doc.Receiver, Lines: doc.Lines}, nil
 }
 
 func Main(ctx openruntimes.Context) openruntimes.Response {

@@ -51,7 +51,7 @@ async function ensure(path, id, definition) {
   console.log('Creado', id)
 }
 
-const { database, table, bucket, function: fn } = resources
+const { database, table, bucket } = resources
 await ensure('/tablesdb', database.databaseId, database)
 await ensure(
   '/tablesdb/' + database.databaseId + '/tables',
@@ -59,43 +59,50 @@ await ensure(
   table,
 )
 await ensure('/storage/buckets', bucket.bucketId, bucket)
-await ensure('/functions', fn.functionId, fn)
+for (const [folder, fn] of [
+  ['cfdi', resources.function],
+  ['usuarios', resources.adminFunction],
+]) {
+  await ensure('/functions', fn.functionId, fn)
 
-const archive = execFileSync(
-  'tar',
-  ['-czf', '-', 'main.go', 'go.mod', 'go.sum'],
-  {
-    cwd: fileURLToPath(new URL('../functions/cfdi/', import.meta.url)),
-  },
-)
-const form = new FormData()
-form.set(
-  'code',
-  new Blob([archive], { type: 'application/gzip' }),
-  'cfdi.tar.gz',
-)
-form.set('activate', 'true')
-form.set('entrypoint', fn.entrypoint)
-const deployURL = endpoint + '/functions/' + fn.functionId + '/deployments'
-const deployment = await fetch(deployURL, {
-  method: 'POST',
-  headers,
-  body: form,
-})
-if (!deployment.ok) throw new Error(await deployment.text())
-const { $id } = await deployment.json()
-for (let attempt = 0; attempt < 120; attempt++) {
-  const response = await fetch(deployURL + '/' + $id, { headers })
-  if (!response.ok)
-    throw new Error('Error al consultar el despliegue: ' + response.status)
-  const build = await response.json()
-  if (build.status === 'ready') {
-    console.log('Función activa', $id)
-    break
+  const archive = execFileSync(
+    'tar',
+    ['-czf', '-', 'main.go', 'go.mod', 'go.sum'],
+    {
+      cwd: fileURLToPath(
+        new URL('../functions/' + folder + '/', import.meta.url),
+      ),
+    },
+  )
+  const form = new FormData()
+  form.set(
+    'code',
+    new Blob([archive], { type: 'application/gzip' }),
+    folder + '.tar.gz',
+  )
+  form.set('activate', 'true')
+  form.set('entrypoint', fn.entrypoint)
+  const deployURL = endpoint + '/functions/' + fn.functionId + '/deployments'
+  const deployment = await fetch(deployURL, {
+    method: 'POST',
+    headers,
+    body: form,
+  })
+  if (!deployment.ok) throw new Error(await deployment.text())
+  const { $id } = await deployment.json()
+  for (let attempt = 0; attempt < 120; attempt++) {
+    const response = await fetch(deployURL + '/' + $id, { headers })
+    if (!response.ok)
+      throw new Error('Error al consultar el despliegue: ' + response.status)
+    const build = await response.json()
+    if (build.status === 'ready') {
+      console.log('Función activa', $id)
+      break
+    }
+    if (['failed', 'canceled'].includes(build.status))
+      throw new Error('Falló la compilación de la función ' + $id)
+    if (attempt === 119)
+      throw new Error('Consulta el estado del despliegue en Appwrite: ' + $id)
+    await new Promise((resolve) => setTimeout(resolve, 5000))
   }
-  if (['failed', 'canceled'].includes(build.status))
-    throw new Error('Falló la compilación de la función ' + $id)
-  if (attempt === 119)
-    throw new Error('Consulta el estado del despliegue en Appwrite: ' + $id)
-  await new Promise((resolve) => setTimeout(resolve, 5000))
 }

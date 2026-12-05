@@ -19,7 +19,9 @@ import {
   ReceiptText,
   Search,
   ShoppingBag,
-  Wallet,
+  Calculator,
+  UsersRound,
+  ChartNoAxesCombined,
   X,
 } from 'lucide-react'
 import {
@@ -29,6 +31,7 @@ import {
   sessionMissing,
   setPayment,
   signIn,
+  recoverTaxes,
 } from './api'
 import ImportDialog, { Modal } from './ImportDialog'
 import {
@@ -36,6 +39,8 @@ import {
   message,
   money,
   monthLabel,
+  monthlyTaxes,
+  missingTaxes,
   partyName,
   today,
   totals,
@@ -44,6 +49,9 @@ import {
   type Entry,
 } from './model'
 import { Analytics, AuthPreview } from './Analytics'
+import AdminPanel from './AdminPanel'
+import { TaxEditor, TaxReport } from './Taxes'
+import { Access, readRecovery, type Recovery } from './Access'
 import './style.css'
 
 type User = Awaited<ReturnType<typeof account.get>>
@@ -65,8 +73,16 @@ function Brand() {
   )
 }
 
-function Login({ done }: { done: (user: User) => void }) {
-  const [register, setRegister] = useState(false),
+function Login({
+  done,
+  token,
+  clear,
+}: {
+  done: (user: User) => void
+  token: Recovery | null
+  clear: () => void
+}) {
+  const [recover, setRecover] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -79,7 +95,6 @@ function Login({ done }: { done: (user: User) => void }) {
         await signIn(
           String(fields.get('email')).trim(),
           String(fields.get('password')),
-          register ? String(fields.get('name')).trim() : undefined,
         ),
       )
     } catch (e) {
@@ -106,73 +121,59 @@ function Login({ done }: { done: (user: User) => void }) {
         <AuthPreview />
       </section>
       <section className="auth-form">
-        <div>
-          <h2>{register ? 'Crea tu cuenta' : 'Entra a tu cuenta'}</h2>
-          <p>
-            {register
-              ? 'Tu libro de facturas es privado desde el primer día.'
-              : 'Accede a tu libro mensual de facturas.'}
-          </p>
-          <form onSubmit={submit} key={String(register)}>
-            {register && (
+        {recover || token ? (
+          <Access
+            token={token}
+            back={() => {
+              clear()
+              setRecover(false)
+            }}
+          />
+        ) : (
+          <div>
+            <h2>Entra a tu cuenta</h2>
+            <p>Usa el correo que registró tu administrador.</p>
+            <form onSubmit={submit}>
               <label>
-                Nombre
+                Correo electrónico
                 <input
-                  name="name"
-                  autoComplete="name"
+                  type="email"
+                  name="email"
                   required
-                  maxLength={128}
-                  pattern=".*\S.*"
+                  autoComplete="email"
+                  placeholder="tu@correo.com"
                 />
               </label>
-            )}
-            <label>
-              Correo electrónico
-              <input
-                type="email"
-                name="email"
-                required
-                autoComplete="email"
-                placeholder="tu@correo.com"
-              />
-            </label>
-            <label>
-              Contraseña
-              <input
-                name="password"
-                type="password"
-                minLength={register ? 8 : 1}
-                maxLength={256}
-                required
-                autoComplete={register ? 'new-password' : 'current-password'}
-                placeholder={register ? 'Mínimo 8 caracteres' : 'Tu contraseña'}
-              />
-            </label>
-            {error && (
-              <p className="error" role="alert">
-                {error}
-              </p>
-            )}
-            <button className="primary wide" disabled={busy}>
-              {busy ? <LoaderCircle className="spin" size={16} /> : null}
-              {register ? 'Crear cuenta' : 'Iniciar sesión'}
-              <ArrowRight size={16} />
-            </button>
-          </form>
-          <p className="switch">
-            {register ? '¿Ya tienes una cuenta?' : '¿Primera vez en miconta?'}{' '}
-            <button
-              className="text-btn"
-              disabled={busy}
-              onClick={() => {
-                setRegister(!register)
-                setError('')
-              }}
-            >
-              {register ? 'Inicia sesión' : 'Crear cuenta'}
-            </button>
-          </p>
-        </div>
+              <label>
+                Contraseña
+                <input
+                  name="password"
+                  type="password"
+                  minLength={1}
+                  maxLength={256}
+                  required
+                  autoComplete="current-password"
+                  placeholder="Tu contraseña"
+                />
+              </label>
+              {error && (
+                <p className="error" role="alert">
+                  {error}
+                </p>
+              )}
+              <button className="primary wide" disabled={busy}>
+                {busy ? <LoaderCircle className="spin" size={16} /> : null}
+                Iniciar sesión
+                <ArrowRight size={16} />
+              </button>
+            </form>
+            <p className="switch">
+              <button className="text-btn" onClick={() => setRecover(true)}>
+                Activar o recuperar mi acceso
+              </button>
+            </p>
+          </div>
+        )}
       </section>
     </main>
   )
@@ -230,6 +231,14 @@ function Detail({
           ],
           ['Folio fiscal', d.uuid],
           [
+            'IVA trasladado',
+            d.vat ? money(units(d.vat), d.currency) : 'Por completar',
+          ],
+          [
+            'ISR retenido',
+            d.isr ? money(units(d.isr), d.currency) : 'Por completar',
+          ],
+          [
             'Cobro',
             entry.payment === 'na'
               ? ''
@@ -257,6 +266,7 @@ function Detail({
           </li>
         ))}
       </ul>
+      {missingTaxes(entry) && <TaxEditor entry={entry} changed={changed} />}
       <h4>Archivos originales</h4>
       <div className="downloads">
         {d.attachments.map((f: Attachment) => (
@@ -311,6 +321,9 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
     [search, setSearch] = useState(''),
     [importing, setImporting] = useState(false),
     [selected, setSelected] = useState<Entry | null>(null)
+  const [adminOpen, setAdminOpen] = useState(false),
+    [taxOpen, setTaxOpen] = useState(false),
+    [graphs, setGraphs] = useState(false)
   const [notice, setNotice] = useState(''),
     [accountError, setAccountError] = useState('')
   useEffect(() => {
@@ -322,6 +335,29 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
         if (active) {
           setRows(data)
           setLoaded(month)
+          void (async () => {
+            for (const entry of data) {
+              if (!active) break
+              if (
+                !missingTaxes(entry) ||
+                !entry.details.attachments.some((f) => f.type === 'XML')
+              )
+                continue
+              try {
+                const updated = await recoverTaxes(entry)
+                if (active)
+                  setRows((current) =>
+                    current.map((r) =>
+                      r.id === entry.id
+                        ? { ...r, details: updated.details }
+                        : r,
+                    ),
+                  )
+              } catch {
+                /* Keep the invoice pending and allow retry from its detail. */
+              }
+            }
+          })()
         }
       })
       .catch((e) => {
@@ -359,6 +395,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
       ].some((s) => s.toLocaleLowerCase('es').includes(query)),
   )
   function selectView(v: View) {
+    setAdminOpen(false)
     setView(v)
     setSearch('')
     setNotice('')
@@ -372,7 +409,6 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
   const cards = [
     { label: 'Compras', icon: ArrowDownLeft, list: purchases, color: 'purple' },
     { label: 'Ventas', icon: ArrowUpRight, list: sales, color: 'blue' },
-    { label: 'Por cobrar', icon: Wallet, list: outstanding, color: 'neutral' },
   ]
   return (
     <div className="shell">
@@ -388,13 +424,30 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
           {views.map(({ name, icon: Icon }) => (
             <button
               key={name}
-              aria-current={view === name ? 'page' : undefined}
+              aria-current={!adminOpen && view === name ? 'page' : undefined}
               onClick={() => selectView(name)}
             >
               <Icon size={18} />
-              {name}
+              <span className="nav-full">{name}</span>
+              <span className="nav-short">
+                {name === 'Libro mensual'
+                  ? 'Inicio'
+                  : name === 'Por cobrar'
+                    ? 'Cobros'
+                    : name}
+              </span>
             </button>
           ))}
+          {user.labels?.includes('admin') && (
+            <button
+              aria-label="Administrar usuarios"
+              aria-current={adminOpen ? 'page' : undefined}
+              onClick={() => setAdminOpen(true)}
+            >
+              <UsersRound size={18} />
+              <span>Usuarios</span>
+            </button>
+          )}
         </nav>
         <div className="account">
           <span className="avatar">
@@ -423,243 +476,310 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
         {accountError && <p className="error">{accountError}</p>}
       </aside>
       <main className="workspace">
-        <header>
-          <div className="crumb">
-            <BookOpen size={15} /> Mi contabilidad <ChevronRight size={13} />{' '}
-            <b>{view}</b>
-          </div>
-          <div className="toolbar">
-            <div className="period">
-              <button
-                className="icon"
-                aria-label="Mes anterior"
-                onClick={() => selectMonth(shiftMonth(month, -1))}
-              >
-                <ChevronLeft size={15} />
-              </button>
-              <label className="month">
-                <CalendarDays size={16} />
-                {monthLabel(month)}
-                <input
-                  aria-label="Seleccionar mes"
-                  type="month"
-                  value={month}
-                  onChange={(e) => selectMonth(e.target.value)}
-                />
-              </label>
-              <button
-                className="icon"
-                aria-label="Mes siguiente"
-                onClick={() => selectMonth(shiftMonth(month, 1))}
-              >
-                <ChevronRight size={15} />
-              </button>
-            </div>
-          </div>
-        </header>
-        <div className="body">
-          <div className="page-title">
-            <div>
-              <h1>{view}</h1>
-            </div>
-            <button className="primary" onClick={() => setImporting(true)}>
-              <Plus size={17} />
-              Importar factura
-            </button>
-          </div>
-          <div className="summary">
-            {cards.map(({ label, icon: Icon, list, color }) => (
-              <button
-                key={label}
-                className={'summary-card gradient-card ' + color}
-                onClick={() => selectView(label as View)}
-              >
-                <div>
-                  <span className="metric-icon">
-                    <Icon size={18} />
-                  </span>
-                  <b>{label}</b>
+        {adminOpen && user.labels?.includes('admin') ? (
+          <AdminPanel close={() => setAdminOpen(false)} />
+        ) : (
+          <>
+            <header>
+              <div className="crumb">
+                <BookOpen size={15} /> Mi contabilidad{' '}
+                <ChevronRight size={13} /> <b>{view}</b>
+              </div>
+              <div className="toolbar">
+                <div className="period">
+                  <button
+                    className="icon"
+                    aria-label="Mes anterior"
+                    onClick={() => selectMonth(shiftMonth(month, -1))}
+                  >
+                    <ChevronLeft size={15} />
+                  </button>
+                  <label className="month">
+                    <CalendarDays size={16} />
+                    {monthLabel(month)}
+                    <input
+                      aria-label="Seleccionar mes"
+                      type="month"
+                      value={month}
+                      onChange={(e) => selectMonth(e.target.value)}
+                    />
+                  </label>
+                  <button
+                    className="icon"
+                    aria-label="Mes siguiente"
+                    onClick={() => selectMonth(shiftMonth(month, 1))}
+                  >
+                    <ChevronRight size={15} />
+                  </button>
                 </div>
-                <strong>
-                  {!ready
-                    ? '—'
-                    : (list.length ? totals(list) : ['$0.00 MXN']).map(
-                        (value) => (
-                          <span className="metric-amount" key={value}>
-                            {value}
-                          </span>
-                        ),
-                      )}
-                </strong>
-                <small>
-                  {ready
-                    ? list.length +
-                      ' ' +
-                      (list.length === 1 ? 'comprobante' : 'comprobantes')
-                    : 'Cargando'}
-                </small>
-              </button>
-            ))}
-          </div>
-          {view === 'Libro mensual' &&
-            !error &&
-            (ready ? (
-              <Analytics key={month} rows={all} month={month} />
-            ) : (
-              <div className="charts pending" aria-hidden="true">
-                <div className="panel activity" />
-                <div className="panel" />
-                <div className="panel" />
               </div>
-            ))}
-          {notice && (
-            <div className="notice" role="status">
-              <Check size={17} />
-              {notice}
-              <button
-                className="icon"
-                aria-label="Descartar aviso"
-                onClick={() => setNotice('')}
-              >
-                <X size={14} />
-              </button>
-            </div>
-          )}
-          <section className="register" id="registro">
-            <div className="register-head">
-              <div>
-                <h2>
-                  {view === 'Libro mensual'
-                    ? 'Facturas del mes'
-                    : view === 'Por cobrar'
-                      ? 'Cobros pendientes'
-                      : view === 'Compras'
-                        ? 'Facturas recibidas'
-                        : 'Facturas emitidas'}
-                </h2>
-              </div>
-              <label className="search">
-                <Search size={16} />
-                <input
-                  aria-label="Buscar facturas"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Buscar factura…"
-                />
-              </label>
-            </div>
-            {error ? (
-              <div className="empty">
-                <p role="alert">{error}</p>
-                <button
-                  className="secondary"
-                  onClick={() => refresh((n) => n + 1)}
-                >
-                  Volver a intentar
+            </header>
+            <div className="body">
+              <div className="page-title">
+                <div>
+                  <h1>{view}</h1>
+                </div>
+                <button className="primary" onClick={() => setImporting(true)}>
+                  <Plus size={17} />
+                  Importar factura
                 </button>
               </div>
-            ) : !ready ? (
-              <div className="empty" role="status">
-                <LoaderCircle className="spin" />
-                Cargando facturas…
-              </div>
-            ) : filtered.length === 0 ? (
-              <div className="empty">
-                <span className="empty-icon">
-                  <FolderOpen size={30} />
-                </span>
-                <h3>
-                  {query
-                    ? 'Sin coincidencias'
-                    : view === 'Por cobrar'
-                      ? 'No hay cobros pendientes'
-                      : 'Sin facturas este mes'}
-                </h3>
-                <p>
-                  {query
-                    ? 'Prueba con un proveedor, un concepto o un folio.'
-                    : view === 'Por cobrar'
-                      ? 'Aquí aparecerán las ventas que marques por cobrar.'
-                      : 'Importa un XML o PDF para registrar tu primera factura del periodo.'}
-                </p>
-                {!query && view !== 'Por cobrar' && (
+              <div className="summary">
+                {cards.map(({ label, icon: Icon, list, color }) => (
                   <button
-                    className="text-btn"
-                    onClick={() => setImporting(true)}
+                    key={label}
+                    className={'summary-card gradient-card ' + color}
+                    onClick={() => selectView(label as View)}
                   >
-                    Importar factura <ArrowRight size={14} />
+                    <div>
+                      <span className="metric-icon">
+                        <Icon size={18} />
+                      </span>
+                      <b>{label}</b>
+                    </div>
+                    <strong>
+                      {!ready
+                        ? '—'
+                        : (list.length ? totals(list) : ['$0.00 MXN']).map(
+                            (value) => (
+                              <span className="metric-amount" key={value}>
+                                {value}
+                              </span>
+                            ),
+                          )}
+                    </strong>
+                    <small>
+                      {ready
+                        ? list.length +
+                          ' ' +
+                          (list.length === 1 ? 'comprobante' : 'comprobantes')
+                        : 'Cargando'}
+                    </small>
                   </button>
+                ))}
+                <button
+                  className="summary-card gradient-card neutral"
+                  onClick={() => setTaxOpen(true)}
+                  disabled={!ready}
+                  aria-label="IVA acumulado, ver desglose de impuestos"
+                >
+                  <div>
+                    <span className="metric-icon">
+                      <Calculator size={18} />
+                    </span>
+                    <b>IVA acumulado</b>
+                  </div>
+                  <strong>
+                    {!ready
+                      ? '—'
+                      : all.length
+                        ? monthlyTaxes(all).map(([currency, t]) => (
+                            <span className="metric-amount" key={currency}>
+                              {t.missingVAT === t.count
+                                ? 'Pendiente'
+                                : money(t.salesVAT - t.purchaseVAT, currency)}
+                            </span>
+                          ))
+                        : '$0.00 MXN'}
+                  </strong>
+                  <small>
+                    {all.some((e) => !e.details.vat)
+                      ? 'Hay importes pendientes'
+                      : 'IVA de ventas − compras'}
+                  </small>
+                </button>
+              </div>
+              {view === 'Libro mensual' && !error && (
+                <button
+                  className="graph-toggle secondary"
+                  aria-expanded={graphs}
+                  aria-controls="monthly-graphs"
+                  onClick={() => setGraphs((v) => !v)}
+                >
+                  <ChartNoAxesCombined size={17} />
+                  {graphs ? 'Ocultar gráficas' : 'Ver gráficas del mes'}
+                </button>
+              )}
+              {view === 'Libro mensual' && !error && (
+                <div
+                  id="monthly-graphs"
+                  className={graphs ? '' : 'mobile-folded'}
+                >
+                  {ready ? (
+                    <Analytics key={month} rows={all} month={month} />
+                  ) : (
+                    <div className="charts pending" aria-hidden="true">
+                      <div className="panel activity" />
+                      <div className="panel" />
+                      <div className="panel" />
+                    </div>
+                  )}
+                </div>
+              )}
+              {notice && (
+                <div className="notice" role="status">
+                  <Check size={17} />
+                  {notice}
+                  <button
+                    className="icon"
+                    aria-label="Descartar aviso"
+                    onClick={() => setNotice('')}
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              )}
+              <section className="register" id="registro">
+                <div className="register-head">
+                  <div>
+                    <h2>
+                      {view === 'Libro mensual'
+                        ? 'Facturas del mes'
+                        : view === 'Por cobrar'
+                          ? 'Cobros pendientes'
+                          : view === 'Compras'
+                            ? 'Facturas recibidas'
+                            : 'Facturas emitidas'}
+                    </h2>
+                  </div>
+                  <label className="search">
+                    <Search size={16} />
+                    <input
+                      aria-label="Buscar facturas"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Buscar factura…"
+                    />
+                  </label>
+                </div>
+                {error ? (
+                  <div className="empty">
+                    <p role="alert">{error}</p>
+                    <button
+                      className="secondary"
+                      onClick={() => refresh((n) => n + 1)}
+                    >
+                      Volver a intentar
+                    </button>
+                  </div>
+                ) : !ready ? (
+                  <div className="empty" role="status">
+                    <LoaderCircle className="spin" />
+                    Cargando facturas…
+                  </div>
+                ) : filtered.length === 0 ? (
+                  <div className="empty">
+                    <span className="empty-icon">
+                      <FolderOpen size={30} />
+                    </span>
+                    <h3>
+                      {query
+                        ? 'Sin coincidencias'
+                        : view === 'Por cobrar'
+                          ? 'No hay cobros pendientes'
+                          : 'Sin facturas este mes'}
+                    </h3>
+                    <p>
+                      {query
+                        ? 'Prueba con un proveedor, un concepto o un folio.'
+                        : view === 'Por cobrar'
+                          ? 'Aquí aparecerán las ventas que marques por cobrar.'
+                          : 'Importa un XML o PDF para registrar tu primera factura del periodo.'}
+                    </p>
+                    {!query && view !== 'Por cobrar' && (
+                      <button
+                        className="text-btn"
+                        onClick={() => setImporting(true)}
+                      >
+                        Importar factura <ArrowRight size={14} />
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Factura / concepto</th>
+                          <th>Emisión</th>
+                          <th>Plataforma</th>
+                          <th>Movimiento</th>
+                          <th>Total</th>
+                          <th></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filtered.map((e) => (
+                          <tr key={e.id}>
+                            <td>
+                              <button
+                                className="row-link"
+                                onClick={() => setSelected(e)}
+                              >
+                                <span className="doc-icon">
+                                  <FileText size={17} />
+                                </span>
+                                <span>
+                                  <b>{partyName(e)}</b>
+                                  <small>
+                                    {e.details.lines[0]?.description}
+                                  </small>
+                                  <small className="row-meta">{dateLabel(e.issued)} · {e.direction === 'venta' ? 'Venta' : 'Compra'}{e.payment === 'abierta' ? ' · Por cobrar' : ''}</small>
+                                </span>
+                              </button>
+                            </td>
+                            <td>{dateLabel(e.issued)}</td>
+                            <td>{e.details.platform}</td>
+                            <td>
+                              <span className={'pill ' + e.direction}>
+                                {e.direction === 'compra' ? 'Compra' : 'Venta'}
+                              </span>
+                              {e.payment !== 'na' && (
+                                <small>
+                                  {e.payment === 'abierta'
+                                    ? 'Por cobrar'
+                                    : 'Cobrada'}
+                                </small>
+                              )}
+                            </td>
+                            <td className="amount">
+                              {money(
+                                units(e.details.total) *
+                                  (e.details.cfdiType === 'E' ? -1n : 1n),
+                                e.details.currency,
+                              )}
+                            </td>
+                            <td>
+                              <button
+                                className="icon"
+                                aria-label={'Ver factura de ' + partyName(e)}
+                                onClick={() => setSelected(e)}
+                              >
+                                <ChevronRight size={16} />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
-              </div>
-            ) : (
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Factura / concepto</th>
-                      <th>Emisión</th>
-                      <th>Plataforma</th>
-                      <th>Movimiento</th>
-                      <th>Total</th>
-                      <th></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filtered.map((e) => (
-                      <tr key={e.id}>
-                        <td>
-                          <button
-                            className="row-link"
-                            onClick={() => setSelected(e)}
-                          >
-                            <span className="doc-icon">
-                              <FileText size={17} />
-                            </span>
-                            <span>
-                              <b>{partyName(e)}</b>
-                              <small>{e.details.lines[0]?.description}</small>
-                            </span>
-                          </button>
-                        </td>
-                        <td>{dateLabel(e.issued)}</td>
-                        <td>{e.details.platform}</td>
-                        <td>
-                          <span className={'pill ' + e.direction}>
-                            {e.direction === 'compra' ? 'Compra' : 'Venta'}
-                          </span>
-                          {e.payment !== 'na' && (
-                            <small>
-                              {e.payment === 'abierta'
-                                ? 'Por cobrar'
-                                : 'Cobrada'}
-                            </small>
-                          )}
-                        </td>
-                        <td className="amount">
-                          {money(
-                            units(e.details.total) *
-                              (e.details.cfdiType === 'E' ? -1n : 1n),
-                            e.details.currency,
-                          )}
-                        </td>
-                        <td>
-                          <button
-                            className="icon"
-                            aria-label={'Ver factura de ' + partyName(e)}
-                            onClick={() => setSelected(e)}
-                          >
-                            <ChevronRight size={16} />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-        </div>
+              </section>
+            </div>
+          </>
+        )}
       </main>
+      {taxOpen && (
+        <TaxReport
+          rows={all}
+          month={monthLabel(month)}
+          close={() => setTaxOpen(false)}
+          select={(e) => {
+            setTaxOpen(false)
+            setSelected(e)
+          }}
+        />
+      )}
       {importing && (
         <ImportDialog
           userId={user.$id}
@@ -686,7 +806,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
               previous.map((row) => (row.id === updated.id ? updated : row)),
             )
             setSelected(updated)
-            setNotice('Estado de cobro actualizado.')
+            setNotice('Factura actualizada.')
           }}
         />
       )}
@@ -694,6 +814,10 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
   )
 }
 export default function App() {
+  const [token, setToken] = useState(readRecovery)
+  useEffect(() => {
+    if (token) history.replaceState(null, '', location.pathname)
+  }, [token])
   const [user, setUser] = useState<User | null>(null),
     [loading, setLoading] = useState(true),
     [error, setError] = useState(''),
@@ -717,6 +841,8 @@ export default function App() {
       active = false
     }
   }, [retry])
+  if (token)
+    return <Login done={setUser} token={token} clear={() => setToken(null)} />
   if (loading || error)
     return (
       <main className="loading">
@@ -739,6 +865,6 @@ export default function App() {
   return user ? (
     <Ledger key={user.$id} user={user} logout={() => setUser(null)} />
   ) : (
-    <Login done={setUser} />
+    <Login done={setUser} token={null} clear={() => setToken(null)} />
   )
 }

@@ -9,6 +9,7 @@ import { FileCode2, FileText, LoaderCircle, Paperclip, X } from 'lucide-react'
 import { readXML, saveInvoice, validatePDF } from './api'
 import {
   categories,
+  taxAmount,
   freshFiscal,
   message,
   platforms,
@@ -123,6 +124,10 @@ export default function ImportDialog({ userId, initial, close, saved }: Props) {
         (!(direction === 'venta' && general) && !fiscal[partyKey].name.trim()))
     ) {
       setError('Completa el concepto y el nombre del proveedor o cliente.')
+      return
+    }
+    if (!xml && [fiscal.vat, fiscal.isr].some((v) => v && !taxAmount.test(v))) {
+      setError('Revisa los importes de IVA e ISR.')
       return
     }
     const details: Details = {
@@ -328,6 +333,36 @@ export default function ImportDialog({ userId, initial, close, saved }: Props) {
               />
             </label>
           </div>
+          <div className="two">
+            <label>
+              IVA trasladado
+              <input
+                inputMode="decimal"
+                maxLength={25}
+                readOnly={!!xml}
+                placeholder="Importe o 0"
+                value={fiscal.vat ?? ''}
+                onChange={(e) => change('vat', e.target.value)}
+              />
+            </label>
+            <label>
+              ISR retenido
+              <input
+                inputMode="decimal"
+                maxLength={25}
+                readOnly={!!xml}
+                placeholder="Importe o 0"
+                value={fiscal.isr ?? ''}
+                onChange={(e) => change('isr', e.target.value)}
+              />
+            </label>
+          </div>
+          {!xml && (
+            <p className="hint">
+              Puedes completar los impuestos después. Escribe 0 si el
+              comprobante no los incluye.
+            </p>
+          )}
           <div className="two">
             <label>
               Plataforma

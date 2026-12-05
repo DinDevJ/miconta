@@ -22,3 +22,15 @@ func TestRejectInvalid(t *testing.T) {
 		}
 	}
 }
+
+func TestTaxTotals(t *testing.T) {
+	const concept = `<c:Impuestos><c:Traslados><c:Traslado Impuesto="002" TipoFactor="Tasa" Importe="16.001234"/></c:Traslados></c:Impuestos>`
+	withLine := strings.Replace(sample, `ClaveProdServ="01010101"/>`, `ClaveProdServ="01010101">`+concept+`</c:Concepto>`, 1)
+	const summary = `<c:Impuestos><c:Traslados><c:Traslado Impuesto="002" Importe="16.00"/><c:Traslado Impuesto="002" Importe="8.05"/><c:Traslado Impuesto="003" Importe="88"/><c:Traslado Impuesto="002" TipoFactor="Exento"/></c:Traslados><c:Retenciones><c:Retencion Impuesto="001" Importe="1.25"/><c:Retencion Impuesto="002" Importe="2.00"/></c:Retenciones></c:Impuestos>`
+	for _, tc := range []struct{ body, vat, isr string }{{sample, "0.000000", "0.000000"}, {withLine, "16.001234", "0.000000"}, {strings.Replace(withLine, "<c:Complemento>", summary+"<c:Complemento>", 1), "24.050000", "1.250000"}} {
+		d, err := parse([]byte(tc.body))
+		if err != nil || d.VAT != tc.vat || d.ISR != tc.isr {
+			t.Fatalf("IVA %s ISR %s error %v", d.VAT, d.ISR, err)
+		}
+	}
+}

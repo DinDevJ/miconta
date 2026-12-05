@@ -4,13 +4,19 @@ Libro mensual de compras y ventas para México. Cada persona entra con su correo
 
 ## Uso
 
-1. Crea una cuenta y selecciona **Importar factura**.
+1. Activa la cuenta creada por tu administrador, entra con tu contraseña y selecciona **Importar factura**.
 2. Elige compra o venta y carga los archivos de un comprobante. Se admite un XML CFDI 3.3 o 4.0 de ingreso o egreso, un PDF o ambos. Para un PDF solo, captura los datos manualmente.
 3. Revisa los conceptos y selecciona producto, servicio o ambos. Elige Mercado Libre, Amazon, Syscom u otra plataforma.
 4. En una venta, indica si fue a un cliente o al público en general. Las facturas de ingreso se pueden marcar por cobrar o cobradas.
 5. Consulta el mes correspondiente, busca por contraparte, concepto, plataforma o UUID y abre el detalle para descargar los originales.
 
 Las notas de crédito restan del total de compras o ventas. Los totales se calculan por moneda. El seguimiento de cobro registra el estado de la factura completa. La importación extrae los datos del XML y conserva el original, sin hacer validación fiscal ante el SAT.
+
+## Usuarios e impuestos
+
+En **Usuarios**, el administrador crea cuentas con nombre y correo. Cada persona recibe un enlace para elegir su contraseña. Desde el inicio de sesión puede pedir otro enlace con **Activar o recuperar mi acceso**.
+
+La tarjeta **IVA acumulado** suma el IVA trasladado en ventas y resta el de compras por mes de emisión y moneda. Su detalle separa el ISR retenido en ventas y compras. El lector usa los impuestos globales del CFDI y evita sumar dos veces los impuestos por concepto. En archivos PDF, un importe vacío sigue pendiente y un cero representa ausencia del impuesto.
 
 ## Desarrollo
 
@@ -32,7 +38,9 @@ go test ./...
 
 ## Recursos en Appwrite
 
-Las definiciones de la base, tabla, índice, bucket y función están en [infra/resources.json](infra/resources.json). La tabla y el bucket conceden creación a usuarios autenticados. La seguridad por fila y por archivo está activa y las cargas conceden lectura, actualización y eliminación al propietario. La función se ejecuta con una sesión autenticada y carece de permisos administrativos.
+Las definiciones de la base, tabla, índice, bucket y función están en [infra/resources.json](infra/resources.json). La tabla y el bucket conceden creación a usuarios autenticados. La seguridad por fila y por archivo está activa y las cargas conceden lectura, actualización y eliminación al propietario. La función de lectura del CFDI se ejecuta sin permisos administrativos. La función de altas solo acepta ejecuciones con la etiqueta de servidor `admin`, verifica la sesión de Appwrite y dispone de `users.read` y `users.write`. Las cuentas creadas desde el panel son usuarios normales.
+
+En un proyecto nuevo de Appwrite, crea la primera cuenta desde **Auth → Users** y asigna la etiqueta `admin` a su ID. Configura la política `user-limit` en 1 para bloquear altas públicas mientras exista esa cuenta. La API de servidor `Users` permite al panel dar de alta a las demás personas. Desactiva los métodos de alta anónima, OTP, Magic URL, teléfono, invitaciones y passkey. Deja activos el acceso por contraseña y JWT. En el firewall del API configura una regla permanente de denegación con las condiciones `method = POST` y `path = /v1/account`. Registra el dominio de la aplicación para que Appwrite acepte los enlaces de recuperación.
 
 Para instalar en un proyecto propio, define `APPWRITE_ENDPOINT`, `APPWRITE_PROJECT_ID` y `APPWRITE_API_KEY` en la terminal y ejecuta `node infra/setup.mjs`. El script requiere `tar` y permisos de lectura y creación de bases, tablas, columnas, índices, buckets, funciones y despliegues. Verifica los permisos de los recursos existentes y despliega la versión de la función incluida en el repositorio. La clave se usa únicamente durante el aprovisionamiento.
 
