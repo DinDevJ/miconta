@@ -1,6 +1,6 @@
 # Cierre mensual de IVA con saldo a favor acumulado
 
-Fecha: 2026-12-06. Estado: borrador para aprobación.
+Fecha: 2026-12-06. Estado: listo para aprobación.
 
 ## Intención
 
@@ -127,6 +127,11 @@ Este cierre es también la base para la declaración anual, que queda fuera de e
   - las compras con `na` toman `cobrada` si son PUE o `abierta` si son PPD.
   - Para el cierre, "pagada" significa tener `paidOn`. Al desmarcar una factura como cobrada o pagada se borra su `paidOn`.
 - **Notas de crédito (tipo `E`).** Siguen la misma regla de método y fecha de pago. Los tipos `P` y `T` no entran al cierre. Las facturas con tasa 0% o exentas aportan IVA 0, sin trato especial por ahora.
+- **Compras no acreditables** (decisión del usuario).
+  - `Details.noAcreditable?: boolean` en compras, desmarcado por defecto.
+  - Se cambia con una casilla "No acreditable" en el detalle de la factura.
+  - Una compra marcada no suma IVA acreditable al cierre ni retenciones a proveedores, y se lista aparte en el panel.
+  - La tarjeta "IVA acumulado" del libro no cambia.
 - **Capturas manuales (solo PDF).** El formulario pide el método, con PUE por defecto, y la fecha de pago, que por defecto es la emisión si es PUE. Una manual PPD sin fecha queda pendiente.
 - **API de Muse.** La función deriva la dirección por RFC, como ya hace, y el estado y `paidOn` a partir del método, con la misma regla que el navegador.
 
