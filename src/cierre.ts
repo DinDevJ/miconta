@@ -147,7 +147,7 @@ export type CarryStep = {
   diff: boolean
 }
 
-function nextMonth(month: string) {
+export function nextMonth(month: string) {
   const year = Number(month.slice(0, 4))
   const m = Number(month.slice(5, 7))
   return m === 12

@@ -13,6 +13,7 @@ import {
   declarationWarnings,
   declaredDiff,
   latestByMonth,
+  nextMonth,
 } from './cierre'
 import {
   dateLabel,
@@ -158,8 +159,25 @@ export function SaldoCard({
   open: () => void
 }) {
   const { state, step, noOpening } = useCierre(month, settings)
-  const label = 'Saldo a favor de ' + monthLabel(previousMonth(month))
-  const amount = step ? money(step.carriedIn, 'MXN') : '—'
+  const name = (m: string) => monthLabel(m).split(' de ')[0]
+  const prev = name(previousMonth(month))
+  const owes = !step || step.payable > 0n || step.computedFavorOut === 0n
+  const label = owes
+    ? 'IVA a pagar de ' + name(month)
+    : 'Saldo a favor para ' + name(nextMonth(month))
+  const amount = step
+    ? money(owes ? step.payable : step.computedFavorOut, 'MXN')
+    : '—'
+  const result = step?.close.result ?? 0n
+  const detail = step
+    ? (result >= 0n
+        ? 'IVA del mes ' + money(result, 'MXN') + ' − '
+        : 'Saldo del mes ' + money(-result, 'MXN') + ' + ') +
+      'saldo a favor de ' +
+      prev +
+      ' ' +
+      money(step.carriedIn, 'MXN')
+    : ''
   return (
     <button
       className="summary-card gradient-card neutral"
@@ -184,10 +202,9 @@ export function SaldoCard({
               ? noOpening
                 ? 'Captura tu saldo a favor inicial'
                 : 'No hay datos para este mes.'
-              : (step.provisional ? 'provisional · ' : '') +
-                (noOpening
-                  ? 'Captura tu saldo a favor inicial'
-                  : 'Ver cierre de IVA')}
+              : detail +
+                (step.provisional ? ' · provisional' : '') +
+                (noOpening ? ' · Captura tu saldo a favor inicial' : '')}
       </small>
     </button>
   )
