@@ -4,6 +4,7 @@ import {
   carryChain,
   declaredCarry,
   declaredDiff,
+  declarationWarnings,
   latestByMonth,
   missingDeclarations,
   monthClose,
@@ -489,4 +490,73 @@ test('declaredDiff explica todo step.diff con la misma regla que carryChain', ()
       assert.equal(d !== null, step.diff, JSON.stringify(c))
       if (d) assert.ok(d.declared - d.computed > 1_000000n || d.computed - d.declared > 1_000000n)
     }
+})
+
+test('carryChain con saldo inicial cuenta una PPD emitida antes y pagada después', () => {
+  const ppd = entry({
+    direction: 'venta',
+    vat: '160',
+    issued: '2026-09-20',
+    paymentMethod: 'PPD',
+    paidOn: '2026-11-05',
+  })
+  const abierta = entry({
+    direction: 'compra',
+    vat: '16',
+    issued: '2026-09-25',
+    paymentMethod: 'PPD',
+    payment: 'abierta',
+  })
+  const { steps } = carryChain(
+    [ppd, abierta],
+    new Map(),
+    { mes: '2026-10', monto: '100' },
+    '2026-11',
+  )
+  assert.deepEqual(steps.map((s) => s.month), ['2026-11'])
+  assert.deepEqual(steps[0].close.included, [ppd])
+  assert.equal(steps[0].close.salesVAT, 160_000000n)
+  assert.equal(steps[0].payable, 60_000000n)
+  assert.deepEqual(steps[0].close.pending, [abierta])
+})
+
+test('monthClose: avisa las PPD en moneda extranjera pagadas en el mes', () => {
+  const usd = entry({
+    vat: '16',
+    currency: 'USD',
+    exchangeRate: '18',
+    paymentMethod: 'PPD',
+    paidOn: '2026-11-03',
+  })
+  const usdPUE = entry({
+    vat: '16',
+    currency: 'USD',
+    exchangeRate: '18',
+    issued: '2026-11-03',
+  })
+  const mxn = entry({ vat: '16', paymentMethod: 'PPD', paidOn: '2026-11-03' })
+  const fuera = entry({
+    currency: 'USD',
+    exchangeRate: '18',
+    paymentMethod: 'PPD',
+    paidOn: '2026-12-03',
+  })
+  const close = monthClose([usd, usdPUE, mxn, fuera], '2026-11')
+  assert.deepEqual(close.foreignPPD, [usd])
+  assert.equal(close.salesVAT, 16_000000n * 18n * 2n + 16_000000n)
+})
+
+test('declarationWarnings distingue el mes sin acuse del acuse sin saldo a favor', () => {
+  const opening = { mes: '2026-08', monto: '404' }
+  const receipts = new Map([
+    ['2026-10', { month: '2026-10', vat: '0', favor: '' }],
+    ['2026-11', { month: '2026-11', vat: '', favor: '' }],
+  ])
+  const { steps } = carryChain([], receipts, opening, '2026-12')
+  assert.deepEqual(declarationWarnings(steps, receipts, '2026-12'), [
+    { month: '2026-09', receipt: false },
+    { month: '2026-10', receipt: true },
+    { month: '2026-11', receipt: true },
+  ])
+  assert.deepEqual(declarationWarnings(steps, receipts, '2026-09'), [])
 })

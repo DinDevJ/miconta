@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { missingTaxes, monthlyTaxes, netVAT } from '../src/model.ts'
+import { exchangeRateValid, missingTaxes, monthlyTaxes, netVAT } from '../src/model.ts'
 
 const entry = (direction, details) => ({
   id: direction + details.total,
@@ -28,4 +28,12 @@ test('un IVA retenido sin capturar deja el comprobante pendiente', () => {
   assert.equal(missingTaxes(e), true)
   assert.equal(monthlyTaxes([e])[0][1].missingVAT, 1)
   assert.equal(missingTaxes(entry('venta', { total: '1', vat: '0', vatWithheld: '0', isr: '0' })), false)
+})
+
+test('exchangeRateValid acepta solo tipos de cambio positivos', () => {
+  assert.equal(exchangeRateValid('17.250000'), true)
+  assert.equal(exchangeRateValid('0'), false)
+  assert.equal(exchangeRateValid('0.000'), false)
+  assert.equal(exchangeRateValid(''), false)
+  assert.equal(exchangeRateValid('17,25'), false)
 })

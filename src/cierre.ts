@@ -57,10 +57,12 @@ export type MonthClose = {
   missingTaxes: Entry[]
   noAcreditable: Entry[]
   assumed: Entry[]
+  foreignPPD: Entry[]
 }
 
 // `included` holds every entry paid in `month`; the other lists flag the
-// ones among them that did not add to the totals (or whose date is assumed).
+// ones among them that did not add to the totals (or whose date is assumed,
+// or whose rate is the CFDI's although it was paid later in another currency).
 // `pending` holds entries issued by the end of `month` and not paid by then.
 export function monthClose(entries: Entry[], month: string): MonthClose {
   const close: MonthClose = {
@@ -76,6 +78,7 @@ export function monthClose(entries: Entry[], month: string): MonthClose {
     missingTaxes: [],
     noAcreditable: [],
     assumed: [],
+    foreignPPD: [],
   }
   for (const e of entries) {
     const paid = paidDate(e)
@@ -87,6 +90,8 @@ export function monthClose(entries: Entry[], month: string): MonthClose {
     }
     close.included.push(e)
     if (paid.assumed) close.assumed.push(e)
+    if (e.details.paymentMethod === 'PPD' && e.details.currency !== 'MXN')
+      close.foreignPPD.push(e)
     const sale = e.direction === 'venta'
     if (!sale && e.details.noAcreditable) {
       close.noAcreditable.push(e)
@@ -232,4 +237,17 @@ export function missingDeclarations(steps: CarryStep[], month: string): string[]
   for (let i = index - 1; i >= 0 && steps[i + 1].provisional; i--)
     missing.unshift(steps[i].month)
   return missing
+}
+
+// The months behind `missingDeclarations`, telling an absent receipt from one
+// whose "saldo a favor" is still unknown (for example, VAT 0 and no favor).
+export function declarationWarnings(
+  steps: CarryStep[],
+  receipts: Map<string, unknown>,
+  month: string,
+): { month: string; receipt: boolean }[] {
+  return missingDeclarations(steps, month).map((m) => ({
+    month: m,
+    receipt: receipts.has(m),
+  }))
 }

@@ -120,6 +120,9 @@ export function message(error: unknown) {
 }
 
 export const taxAmount = /^\d{1,18}(\.\d{1,6})?$/
+// A rate is a positive amount; 0 would erase the invoice from the close.
+export const exchangeRateValid = (rate: string) =>
+  taxAmount.test(rate) && /[1-9]/.test(rate)
 // An empty amount is pending; "0" means the invoice has no such tax.
 export const missingTaxes = (e: Entry) =>
   !e.details.vat || !e.details.vatWithheld || !e.details.isr

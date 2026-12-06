@@ -50,30 +50,41 @@ export function receiptSuggestions(raw: string): Partial<ReceiptFields> {
       'importe a pagar',
     )
   }
-  const directVAT = uniqueAmount(
-    text.replace(
-      /retencion(?:es)?\s+(?:de\s+)?(?:IVA|impuesto al valor agregado)/gi,
-      'retenciones',
-    ),
-    '(?:impuesto al valor agregado|\\bIVA)\\s+(?:a pagar|pagado)',
+  // VAT figures only count inside the taxpayer's own VAT (not ISR, not
+  // withholdings): an explicit "IVA <label>" or a VAT concept block.
+  const ownVAT = text.replace(
+    /retencion(?:es)?\s+(?:de\s+)?(?:IVA|impuesto al valor agregado)/gi,
+    'retenciones',
   )
-  const vatAmounts = new Set<string>()
-  if (directVAT !== undefined) vatAmounts.add(directVAT)
-  const concepts = text.split(/concepto de pago\s*\d*\s*:/i).slice(1)
-  for (const section of concepts) {
-    const block = section.split(
-      /linea de captura|importe total a pagar|detalle del pago/i,
-    )[0]
-    if (
-      !/^(?:\s*impuesto al valor agregado|\s*IVA\b)/i.test(block) ||
-      /reten|retencion/i.test(block.split(/a cargo|cantidad|a favor/i)[0])
+  const vatLabel = '(?:impuesto al valor agregado|\\bIVA)\\s+'
+  const vatBlocks = text
+    .split(/concepto de pago\s*\d*\s*:/i)
+    .slice(1)
+    .map(
+      (section) =>
+        section.split(/linea de captura|importe total a pagar|detalle del pago/i)[0],
     )
-      continue
-    const vat = uniqueAmount(block, 'cantidad a pagar|importe a pagar')
-    if (vat !== undefined) vatAmounts.add(vat)
+    .filter(
+      (block) =>
+        /^(?:\s*impuesto al valor agregado|\s*IVA\b)/i.test(block) &&
+        !/reten|retencion/i.test(block.split(/a cargo|cantidad|a favor/i)[0]),
+    )
+  const vatOnly = (direct: string, inBlock: string) => {
+    const amounts = new Set<string>()
+    const value = uniqueAmount(ownVAT, vatLabel + '(?:' + direct + ')')
+    if (value !== undefined) amounts.add(value)
+    for (const block of vatBlocks) {
+      const v = uniqueAmount(block, inBlock)
+      if (v !== undefined) amounts.add(v)
+    }
+    if (amounts.size === 1) return [...amounts][0]
   }
-  if (vatAmounts.size === 1) fields.vat = [...vatAmounts][0]
-  const favor = uniqueAmount(text, 'saldo a favor|cantidad a favor')
+  const vat = vatOnly('a pagar|pagado', 'cantidad a pagar|importe a pagar')
+  if (vat !== undefined) fields.vat = vat
+  const favor = vatOnly(
+    'saldo a favor|cantidad a favor',
+    'saldo a favor|cantidad a favor',
+  )
   if (favor !== undefined) fields.favor = favor
   const period = text.match(
     /periodo(?: de la declaracion)?\s*:\s*([a-z]+)\b(?:\s+(?:de\s+)?(20\d{2}))?/i,
