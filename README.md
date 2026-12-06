@@ -18,14 +18,16 @@ En **Usuarios**, el administrador crea cuentas con nombre y correo. Cada persona
 
 La tarjeta **IVA acumulado** suma el IVA trasladado en ventas y resta el de compras por mes de emisión y moneda. También resta el IVA que te retuvieron tus clientes y suma el que retuviste a tus proveedores. Su detalle separa el ISR retenido en ventas y compras. El lector usa los impuestos globales del CFDI y evita sumar dos veces los impuestos por concepto. En archivos PDF, un importe vacío sigue pendiente y un cero representa ausencia del impuesto.
 
-### Cierre de IVA y saldo a favor
+### Pago mensual al SAT (IVA, ISR y saldo a favor)
 
-El **Cierre de IVA** (tarjeta *Saldo a favor de <mes anterior>* o botón en *Impuestos del mes*) calcula el IVA por **fecha de pago** y en pesos. El libro y la tarjeta *IVA acumulado* siguen por fecha de emisión.
+La tarjeta **A pagar al SAT** y el panel **Pago mensual al SAT** (también desde *Impuestos del mes*) muestran el total a capturar en pesos enteros: IVA más ISR. El IVA se calcula el IVA por **fecha de pago** y en pesos. El libro y la tarjeta *IVA acumulado* siguen por fecha de emisión.
 
 - Las facturas **PUE** cuentan como pagadas en su fecha de emisión. Las **PPD** quedan pendientes hasta que captures la fecha de cobro o pago en el detalle de la factura.
 - Las facturas en otra moneda usan el `TipoCambio` del XML. Si falta, la factura no entra al cierre hasta que captures el tipo de cambio.
 - Una compra marcada como **No acreditable** no suma IVA acreditable.
 - El saldo a favor que pasa al mes siguiente sale de lo **declarado**: el campo *Saldo a favor que queda* del acuse, o el **Saldo a favor inicial** de Configuración para el primer mes. Si un mes no tiene acuse, miconta usa su propio cálculo y lo marca como provisional.
+- **ISR RESICO (régimen 626 en Configuración):** ingresos cobrados en el mes sin IVA, por la tasa del art. 113-E LISR según el total del mes (1% hasta $25,000; 1.1% hasta $50,000; 1.5% hasta $83,333.33; 2% hasta $208,333.33; 2.5% hasta $3,500,000), menos el ISR que te retuvieron. Verifica las tasas con tu contador.
+- **Un mes con acuse queda congelado:** se muestran el IVA, el ISR y el total del acuse. Si el acuse no trae ISR, se toma total − IVA.
 - Si lo declarado difiere del cálculo en más de $1, el panel lo avisa. Verifica los nombres de los campos con tu contador o en el portal del SAT.
 
 ## Desarrollo
