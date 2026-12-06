@@ -1709,3 +1709,25 @@ dd {
 .sat-panel summary {
   cursor: pointer;
 }
+.review-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: #4a3b1c;
+  color: #ffd98a;
+  font-size: 0.72rem;
+}
+.labels-form {
+  display: grid;
+  gap: 12px;
+  margin: 14px 0;
+}
+.labels-form .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.labels-form .check input {
+  width: auto;
+}

@@ -21,6 +21,7 @@ export type Details = Fiscal & {
   category: string
   general: boolean
   attachments: Attachment[]
+  fuente?: { origen: string; gmailMessageId: string; recibido: string }
 }
 export type Entry = {
   id: string
@@ -29,7 +30,6 @@ export type Entry = {
   payment: Payment
   details: Details
 }
-export const platforms = ['Mercado Libre', 'Amazon', 'Syscom', 'Otra']
 export const categories = ['Producto', 'Servicio', 'Producto y servicio']
 export function today() {
   const d = new Date()

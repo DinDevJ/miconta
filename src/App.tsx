@@ -34,7 +34,15 @@ import {
   setPayment,
   signIn,
   recoverTaxes,
+  loadSettings,
+  updateLabels,
 } from './api'
+import {
+  REVIEW,
+  platformOptions,
+  readSettings,
+  type Settings,
+} from './settings'
 import ImportDialog, { Modal } from './ImportDialog'
 import {
   dateLabel,
@@ -48,6 +56,7 @@ import {
   today,
   totals,
   units,
+  categories,
   type Attachment,
   type Entry,
 } from './model'
@@ -189,17 +198,25 @@ function shiftMonth(month: string, delta: number) {
 }
 function Detail({
   entry,
+  settings,
   close,
   changed,
   removed,
 }: {
   entry: Entry
+  settings: Settings
   close: () => void
   changed: (entry: Entry) => void
   removed: () => void
 }) {
   const [error, setError] = useState(''),
     [busy, setBusy] = useState(false)
+  const [editing, setEditing] = useState(false),
+    [labels, setLabels] = useState({
+      platform: entry.details.platform,
+      category: entry.details.category,
+      general: entry.details.general,
+    })
   async function act(fn: () => Promise<void>) {
     setBusy(true)
     setError('')
@@ -278,6 +295,90 @@ function Detail({
           </li>
         ))}
       </ul>
+      {editing ? (
+        <form
+          className="labels-form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void act(async () => {
+              changed(await updateLabels(entry, labels))
+              setEditing(false)
+            })
+          }}
+        >
+          <label>
+            Plataforma
+            <select
+              aria-label="Plataforma"
+              value={labels.platform}
+              onChange={(e) => setLabels({ ...labels, platform: e.target.value })}
+            >
+              {platformOptions(
+                settings.plataformas[entry.direction],
+                d.platform,
+              ).map((p) => (
+                <option key={p}>{p}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Clasificación
+            <select
+              aria-label="Clasificación"
+              value={labels.category}
+              onChange={(e) => setLabels({ ...labels, category: e.target.value })}
+            >
+              {(d.category === REVIEW
+                ? [...categories, REVIEW]
+                : categories
+              ).map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </select>
+          </label>
+          {entry.direction === 'venta' && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={labels.general}
+                onChange={(e) =>
+                  setLabels({ ...labels, general: e.target.checked })
+                }
+              />
+              Público en general
+            </label>
+          )}
+          <div className="actions">
+            <button
+              type="button"
+              className="secondary"
+              disabled={busy}
+              onClick={() => setEditing(false)}
+            >
+              Cancelar
+            </button>
+            <button className="primary" disabled={busy}>
+              Guardar clasificación
+            </button>
+          </div>
+        </form>
+      ) : (
+        <button
+          type="button"
+          className="secondary"
+          disabled={busy}
+          onClick={() => {
+            setLabels({
+              platform: d.platform,
+              category: d.category,
+              general: d.general,
+            })
+            setEditing(true)
+          }}
+        >
+          Editar clasificación
+        </button>
+      )}
       {missingTaxes(entry) && <TaxEditor entry={entry} changed={changed} />}
       <h4>Archivos originales</h4>
       <div className="downloads">
@@ -354,6 +455,16 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
   const [adminOpen, setAdminOpen] = useState(false),
     [taxOpen, setTaxOpen] = useState(false),
     [graphs, setGraphs] = useState(false)
+  const [settings, setSettings] = useState<Settings>(() => readSettings({}))
+  useEffect(() => {
+    let active = true
+    loadSettings()
+      .then((s) => active && setSettings(s))
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
   // XML files that failed to yield taxes this session; retry only on demand.
   const failedRecovery = useRef(new Set<string>())
   const [notice, setNotice] = useState(''),
@@ -781,7 +892,14 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                               </button>
                             </td>
                             <td>{dateLabel(e.issued)}</td>
-                            <td>{e.details.platform}</td>
+                            <td>
+                              {e.details.platform}
+                              {e.details.platform === REVIEW && (
+                                <small className="review-badge">
+                                  Por revisar
+                                </small>
+                              )}
+                            </td>
                             <td>
                               <span className={'pill ' + e.direction}>
                                 {e.direction === 'compra' ? 'Compra' : 'Venta'}
@@ -835,6 +953,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
       {importing && (
         <ImportDialog
           userId={user.$id}
+          platforms={settings.plataformas}
           initial={
             view === 'Ventas' || view === 'Por cobrar' ? 'venta' : 'compra'
           }
@@ -853,6 +972,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
         <Detail
           key={selected.id}
           entry={selected}
+          settings={settings}
           close={() => setSelected(null)}
           changed={(updated) => {
             setRows((previous) =>

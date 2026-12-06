@@ -20,6 +20,7 @@ import type {
   Payment,
 } from './model'
 import { taxAmount } from './model'
+import { readSettings, type Settings } from './settings'
 
 const client = new Client()
   .setEndpoint(
@@ -245,6 +246,28 @@ export async function saveTaxes(entry: Entry, taxes: Taxes): Promise<Entry> {
   // Merge into the stored payload so a second tab's changes are not lost.
   const stored = await db.getRow({ ...table, rowId: entry.id })
   const details: Details = { ...JSON.parse(stored.payload), ...taxes }
+  await db.updateRow({
+    ...table,
+    rowId: entry.id,
+    data: { payload: JSON.stringify(details) },
+  })
+  return { ...entry, payment: stored.payment, details }
+}
+export async function loadSettings(): Promise<Settings> {
+  return readSettings(await account.getPrefs())
+}
+export async function saveSettings(patch: Partial<Settings>): Promise<Settings> {
+  // Merge into the raw preferences so unrelated keys are never lost.
+  const stored = (await account.getPrefs()) as Record<string, unknown>
+  const merged: Record<string, unknown> = { ...stored, ...patch }
+  if (patch.apiToken === null) delete merged.apiToken
+  await account.updatePrefs({ prefs: merged })
+  return readSettings(merged)
+}
+export type Labels = { platform: string; category: string; general: boolean }
+export async function updateLabels(entry: Entry, labels: Labels): Promise<Entry> {
+  const stored = await db.getRow({ ...table, rowId: entry.id })
+  const details: Details = { ...JSON.parse(stored.payload), ...labels }
   await db.updateRow({
     ...table,
     rowId: entry.id,

@@ -12,12 +12,12 @@ import {
   taxAmount,
   freshFiscal,
   message,
-  platforms,
   type Details,
   type Direction,
   type Fiscal,
   type Payment,
 } from './model'
+import { type Platforms } from './settings'
 
 export function Modal({
   title,
@@ -64,15 +64,16 @@ export function Modal({
 type Props = {
   userId: string
   initial: Direction
+  platforms: Platforms
   close: () => void
   saved: (month: string) => void
 }
-export default function ImportDialog({ userId, initial, close, saved }: Props) {
+export default function ImportDialog({ userId, initial, platforms, close, saved }: Props) {
   const [direction, setDirection] = useState<Direction>(initial)
   const [fiscal, setFiscal] = useState<Fiscal>(freshFiscal)
   const [xml, setXML] = useState<File | null>(null),
     [pdf, setPDF] = useState<File | null>(null)
-  const [platform, setPlatform] = useState(platforms[0]),
+  const [platform, setPlatform] = useState(platforms[initial][0]),
     [custom, setCustom] = useState('')
   const [category, setCategory] = useState(categories[0]),
     [general, setGeneral] = useState(false)
@@ -166,7 +167,11 @@ export default function ImportDialog({ userId, initial, close, saved }: Props) {
                 key={v}
                 type="button"
                 aria-pressed={direction === v}
-                onClick={() => setDirection(v)}
+                onClick={() => {
+                  setDirection(v)
+                  setPlatform(platforms[v][0])
+                  setCustom('')
+                }}
               >
                 {v === 'compra' ? 'Compra recibida' : 'Venta emitida'}
               </button>
@@ -384,7 +389,7 @@ export default function ImportDialog({ userId, initial, close, saved }: Props) {
                 value={platform}
                 onChange={(e) => setPlatform(e.target.value)}
               >
-                {platforms.map((p) => (
+                {platforms[direction].map((p) => (
                   <option key={p}>{p}</option>
                 ))}
               </select>
