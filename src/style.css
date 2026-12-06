@@ -1731,3 +1731,49 @@ dd {
 .labels-form .check input {
   width: auto;
 }
+.platform-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+.platform-list ul {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.platform-list li,
+.platform-add,
+.platform-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.platform-list li input,
+.platform-add input {
+  flex: 1;
+  min-width: 0;
+}
+.platform-actions {
+  margin-top: 10px;
+}
+.token-box {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  justify-items: start;
+}
+.token-box code {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+@media (max-width: 780px) {
+  .platform-grid {
+    grid-template-columns: 1fr;
+  }
+}

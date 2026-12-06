@@ -15,6 +15,7 @@ import {
   LayoutGrid,
   LoaderCircle,
   LogOut,
+  Settings as SettingsIcon,
   Plus,
   ReceiptText,
   Search,
@@ -62,6 +63,7 @@ import {
 } from './model'
 import { Analytics, AuthPreview } from './Analytics'
 import AdminPanel from './AdminPanel'
+import { SettingsPanel } from './Settings'
 import { Receipts } from './Receipts'
 import { TaxEditor, TaxReport } from './Taxes'
 import { Access, readRecovery, type Recovery } from './Access'
@@ -453,6 +455,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
     [importing, setImporting] = useState(false),
     [selectedId, setSelected] = useState<string | null>(null)
   const [adminOpen, setAdminOpen] = useState(false),
+    [settingsOpen, setSettingsOpen] = useState(false),
     [taxOpen, setTaxOpen] = useState(false),
     [graphs, setGraphs] = useState(false)
   const [settings, setSettings] = useState<Settings>(() => readSettings({}))
@@ -543,6 +546,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
   )
   function selectView(v: View) {
     setAdminOpen(false)
+    setSettingsOpen(false)
     setView(v)
     setSearch('')
     setNotice('')
@@ -571,7 +575,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
           {views.map(({ name, icon: Icon }) => (
             <button
               key={name}
-              aria-current={!adminOpen && view === name ? 'page' : undefined}
+              aria-current={!adminOpen && !settingsOpen && view === name ? 'page' : undefined}
               onClick={() => selectView(name)}
             >
               <Icon size={18} />
@@ -589,7 +593,10 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
             <button
               aria-label="Administrar usuarios"
               aria-current={adminOpen ? 'page' : undefined}
-              onClick={() => setAdminOpen(true)}
+              onClick={() => {
+                setSettingsOpen(false)
+                setAdminOpen(true)
+              }}
             >
               <UsersRound size={18} />
               <span>Usuarios</span>
@@ -604,6 +611,18 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
             <b>{user.name || 'Mi cuenta'}</b>
             <small>{user.email}</small>
           </div>
+          <button
+            className="icon"
+            aria-label="Configuración"
+            title="Configuración"
+            aria-pressed={settingsOpen}
+            onClick={() => {
+              setAdminOpen(false)
+              setSettingsOpen(true)
+            }}
+          >
+            <SettingsIcon size={17} />
+          </button>
           <button
             className="icon"
             aria-label="Cerrar sesión"
@@ -623,7 +642,15 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
         {accountError && <p className="error">{accountError}</p>}
       </aside>
       <main className="workspace">
-        {adminOpen && user.labels?.includes('admin') ? (
+        {settingsOpen ? (
+          <SettingsPanel
+            userId={user.$id}
+            settings={settings}
+            rows={rows}
+            saved={setSettings}
+            close={() => setSettingsOpen(false)}
+          />
+        ) : adminOpen && user.labels?.includes('admin') ? (
           <AdminPanel close={() => setAdminOpen(false)} />
         ) : (
           <>
