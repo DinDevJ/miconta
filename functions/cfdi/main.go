@@ -148,6 +148,10 @@ func parse(body []byte) (Invoice, error) {
 }
 
 func Main(ctx openruntimes.Context) openruntimes.Response {
+	if isAPIPath(ctx.Req.Path) {
+		status, body := handle(apiClient(ctx), strings.ToUpper(ctx.Req.Method), ctx.Req.Headers, ctx.Req.Query, ctx.Req.BodyBinary())
+		return ctx.Res.Json(body, ctx.Res.WithStatusCode(status))
+	}
 	result, err := parse(ctx.Req.BodyBinary())
 	if err != nil {
 		return ctx.Res.Json(map[string]string{"error": err.Error()}, ctx.Res.WithStatusCode(422))

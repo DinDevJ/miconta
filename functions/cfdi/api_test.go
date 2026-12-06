@@ -23,7 +23,9 @@ func hexHash(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-var fiscalJSON = `{"vat":"160.00","vatWithheld":"","isr":"","uuid":"` + testUUID + `","issued":"2026-11-15","currency":"MXN","total":"1160.00","cfdiType":"I","issuer":{"name":"Emisor","rfc":"EMI010101AAA"},"receiver":{"name":"Receptor","rfc":"REC010101AAA"},"lines":[{"description":"Servicio","code":"81111500","quantity":"1"}]}`
+// testXML es un CFDI 4.0 de ingreso: emisor EMI010101AAA, receptor
+// REC010101AAA, total 1160.00 e IVA 160.00.
+const testXML = `<c:Comprobante xmlns:c="http://www.sat.gob.mx/cfd/4" Version="4.0" Fecha="2026-11-15T10:00:00" Total="1160.00" Moneda="MXN" TipoDeComprobante="I"><c:Emisor Nombre="Emisor" Rfc="EMI010101AAA"/><c:Receptor Nombre="Receptor" Rfc="REC010101AAA"/><c:Conceptos><c:Concepto Descripcion="Servicio" Cantidad="1" ClaveProdServ="81111500"/></c:Conceptos><c:Impuestos><c:Traslados><c:Traslado Impuesto="002" TipoFactor="Tasa" Importe="160.00"/></c:Traslados></c:Impuestos><c:Complemento><t:TimbreFiscalDigital xmlns:t="http://www.sat.gob.mx/TimbreFiscalDigital" UUID="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"/></c:Complemento></c:Comprobante>`
 
 // fake simula Appwrite y guarda lo que recibe.
 type fake struct {
@@ -53,14 +55,6 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == "GET" && r.URL.Path == "/users/u1/prefs":
 		json.NewEncoder(w).Encode(map[string]any{"rfc": f.rfc, "apiToken": map[string]string{"hash": hexHash("secreto_1"), "creado": "2026-12-01"}})
-	case r.Method == "POST" && r.URL.Path == "/functions/leer-cfdi/executions":
-		var in map[string]any
-		json.NewDecoder(r.Body).Decode(&in)
-		if in["body"] != "<cfdi/>" || in["async"] != false || in["method"] != "POST" {
-			f.t.Errorf("ejecución inesperada: %v", in)
-		}
-		w.WriteHeader(201)
-		json.NewEncoder(w).Encode(map[string]any{"responseStatusCode": 200, "responseBody": fiscalJSON})
 	case r.Method == "GET" && strings.HasPrefix(r.URL.Path, rowPrefix):
 		if f.created != nil && f.afterCreate != 0 {
 			if f.afterCreate != 200 {
@@ -134,10 +128,14 @@ func newFake(t *testing.T) (*fake, client, func()) {
 var goodToken = map[string]string{"authorization": "Bearer mc_u1_secreto_1"}
 
 func uploadBody(t *testing.T, fields map[string]string, pdf bool) (string, []byte) {
+	return uploadXML(t, testXML, fields, pdf)
+}
+
+func uploadXML(t *testing.T, xml string, fields map[string]string, pdf bool) (string, []byte) {
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 	fw, _ := mw.CreateFormFile("xml", "factura.xml")
-	io.WriteString(fw, "<cfdi/>")
+	io.WriteString(fw, xml)
 	if pdf {
 		fw, _ = mw.CreateFormFile("pdf", "factura.pdf")
 		io.WriteString(fw, "%PDF-1.4 contenido")
@@ -399,5 +397,27 @@ func TestRowStoredByAnotherCopyIsDuplicate(t *testing.T) {
 	status, out := post(t, c, nil, false)
 	if status != 200 || out["status"] != "duplicate" || !slices.Equal(f.deleted, f.uploaded) {
 		t.Fatalf("status %d, %v, borrados %v", status, out, f.deleted)
+	}
+}
+
+func TestInvalidXMLReturnsParserError(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	ct, body := uploadXML(t, "<cfdi/>", nil, true)
+	status, out := handle(c, "POST", map[string]string{"authorization": goodToken["authorization"], "content-type": ct}, nil, body)
+	_, want := parse([]byte("<cfdi/>"))
+	if status != 422 || toMap(t, out)["error"] != want.Error() || len(f.uploaded) != 0 || f.created != nil {
+		t.Fatalf("status %d, %v", status, out)
+	}
+}
+
+func TestIsAPIPath(t *testing.T) {
+	for path, want := range map[string]bool{
+		"/api/v1/facturas": true, "/api/v1/facturas/": true,
+		"/": false, "": false, "/api/v1/facturas/x": false, "/api/v1": false, "/API/v1/facturas": false,
+	} {
+		if isAPIPath(path) != want {
+			t.Errorf("isAPIPath(%q) debía ser %v", path, want)
+		}
 	}
 }

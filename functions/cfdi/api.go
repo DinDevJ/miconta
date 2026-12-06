@@ -184,30 +184,20 @@ func handle(c client, method string, headers, query map[string]string, body []by
 		return status, failure{err.Error()}
 	}
 
-	// Leer el CFDI con leer-cfdi.
-	var execution struct {
-		Status int    `json:"responseStatusCode"`
-		Body   string `json:"responseBody"`
+	// Leer el CFDI en proceso, con el mismo analizador de leer-cfdi.
+	invoice, err := parse(up.XML)
+	if err != nil {
+		return 422, failure{err.Error()}
 	}
-	in := map[string]any{"body": string(up.XML), "async": false, "method": "POST", "headers": map[string]string{"content-type": "application/xml"}}
-	if c.callJSON("POST", "/functions/leer-cfdi/executions", in, &execution) != 201 {
-		return 502, failure{"No se pudo leer el CFDI."}
-	}
-	if execution.Status == 422 {
-		var parserErr failure
-		if json.Unmarshal([]byte(execution.Body), &parserErr) != nil || parserErr.Error == "" {
-			parserErr.Error = "El XML no es un CFDI válido."
-		}
-		return 422, parserErr
-	}
-	if execution.Status != 200 {
+	raw, err := json.Marshal(invoice)
+	if err != nil {
 		return 502, failure{"No se pudo leer el CFDI."}
 	}
 	var doc map[string]any
 	var f fiscal
-	decoder := json.NewDecoder(strings.NewReader(execution.Body))
+	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
-	if decoder.Decode(&doc) != nil || json.Unmarshal([]byte(execution.Body), &f) != nil {
+	if decoder.Decode(&doc) != nil || json.Unmarshal(raw, &f) != nil {
 		return 502, failure{"No se pudo leer el CFDI."}
 	}
 	f.UUID = normalize(f.UUID)
@@ -408,13 +398,17 @@ func (c client) upload(name string, data []byte, perms []string) (string, bool) 
 	return created.ID, true
 }
 
-func Main(ctx openruntimes.Context) openruntimes.Response {
-	c := client{
+// apiClient arma el cliente de Appwrite con la clave dinámica de la ejecución.
+func apiClient(ctx openruntimes.Context) client {
+	return client{
 		endpoint: strings.TrimRight(os.Getenv("APPWRITE_FUNCTION_API_ENDPOINT"), "/"),
 		project:  os.Getenv("APPWRITE_FUNCTION_PROJECT_ID"),
 		key:      ctx.Req.Headers["x-appwrite-key"],
 		http:     &http.Client{Timeout: 20 * time.Second},
 	}
-	status, body := handle(c, strings.ToUpper(ctx.Req.Method), ctx.Req.Headers, ctx.Req.Query, ctx.Req.BodyBinary())
-	return ctx.Res.Json(body, ctx.Res.WithStatusCode(status))
+}
+
+// isAPIPath indica si la ruta pertenece a la API de Muse.
+func isAPIPath(path string) bool {
+	return path == "/api/v1/facturas" || path == "/api/v1/facturas/"
 }
