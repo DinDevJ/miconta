@@ -4,7 +4,7 @@ import {
   readSettings, defaultPlatforms, platformError, rfcError, createToken, sha256Hex, platformOptions,
 } from '../src/settings.ts'
 
-const initial = { rfc: '', regimen: '', plataformas: defaultPlatforms, apiToken: null }
+const initial = { rfc: '', regimen: '', plataformas: defaultPlatforms, apiToken: null, saldoInicial: null }
 
 test('readSettings usa valores iniciales con entradas inválidas', () => {
   assert.deepEqual(readSettings({}), initial)
@@ -48,4 +48,12 @@ test('platformOptions', () => {
   assert.deepEqual(platformOptions(['A'], 'B'), ['A', 'B'])
   assert.deepEqual(platformOptions(['A'], 'A'), ['A'])
   assert.deepEqual(platformOptions(['A'], ''), ['A'])
+})
+
+test('readSettings valida el saldo inicial', () => {
+  const ok = { mes: '2026-10', monto: '404.00' }
+  assert.deepEqual(readSettings({ saldoInicial: ok }).saldoInicial, ok)
+  assert.equal(readSettings({ saldoInicial: { mes: '2026-13', monto: '1' } }).saldoInicial, null)
+  assert.equal(readSettings({ saldoInicial: { mes: '2026-10', monto: '-1' } }).saldoInicial, null)
+  assert.equal(readSettings({ saldoInicial: 'x' }).saldoInicial, null)
 })

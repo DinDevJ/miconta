@@ -27,13 +27,14 @@ function ReceiptForm({
   close: () => void
   saved: (month: string) => void
 }) {
-  const initial = { month, amount: '', vat: '', dueDate: '', captureLine: '' }
+  const initial = { month, amount: '', vat: '', favor: '', dueDate: '', captureLine: '' }
   const [fields, setFields] = useState<ReceiptFields>(
     receipt
       ? {
           month,
           amount: receipt.amount,
           vat: receipt.vat,
+          favor: receipt.favor,
           dueDate: receipt.dueDate,
           captureLine: receipt.captureLine,
         }
@@ -70,6 +71,7 @@ function ReceiptForm({
         month: found.month || month,
         amount: found.amount ?? '',
         vat: found.vat ?? '',
+        favor: found.favor ?? '',
         captureLine: found.captureLine ?? '',
         dueDate: found.dueDate ?? '',
       })

@@ -73,6 +73,8 @@ export function receiptSuggestions(raw: string): Partial<ReceiptFields> {
     if (vat !== undefined) vatAmounts.add(vat)
   }
   if (vatAmounts.size === 1) fields.vat = [...vatAmounts][0]
+  const favor = uniqueAmount(text, 'saldo a favor|cantidad a favor')
+  if (favor !== undefined) fields.favor = favor
   const period = text.match(
     /periodo(?: de la declaracion)?\s*:\s*([a-z]+)\b(?:\s+(?:de\s+)?(20\d{2}))?/i,
   )

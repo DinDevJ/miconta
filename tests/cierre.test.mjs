@@ -7,6 +7,7 @@ import {
   monthClose,
   paidDate,
   paymentDefaults,
+  paymentPatch,
   rate,
   toMXN,
 } from '../src/cierre.ts'
@@ -401,4 +402,28 @@ test('carryChain sin facturas ni saldo inicial calcula solo el mes pedido', () =
     steps.map((s) => [s.month, s.carriedIn]),
     [['2026-12', 0n]],
   )
+})
+
+test('paymentPatch marca pagada con fecha o reabre sin ella', () => {
+  const e = entry({ payment: 'cobrada', paidOn: '2026-10-20' })
+  const open = paymentPatch(e, null)
+  assert.equal(open.payment, 'abierta')
+  assert.equal('paidOn' in open.details, false)
+  const paid = paymentPatch(entry({ payment: 'abierta' }), '2026-11-03')
+  assert.equal(paid.payment, 'cobrada')
+  assert.equal(paid.details.paidOn, '2026-11-03')
+})
+
+test('carryChain ignora fechas inválidas y formatos de mes inválidos sin ciclar', () => {
+  const bad = entry({ issued: 'abc' })
+  const good = entry({ issued: '2026-09-10' })
+  const r = carryChain([bad, good], new Map(), null, '2026-10')
+  assert.deepEqual(r.steps.map((s) => s.month), ['2026-09', '2026-10'])
+  assert.deepEqual(carryChain([good], new Map(), null, 'xx'), { steps: [], noOpening: true })
+  assert.deepEqual(
+    carryChain([good], new Map(), { mes: '2026-1', monto: '0' }, '2026-10'),
+    { steps: [], noOpening: false },
+  )
+  const last = entry({ issued: '9999-12-01' })
+  assert.equal(carryChain([last], new Map(), null, '9999-12').steps.length, 1)
 })

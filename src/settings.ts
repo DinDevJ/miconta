@@ -1,3 +1,5 @@
+import { taxAmount } from './model.ts'
+
 export type Regimen = '626' | ''
 export type Platforms = { venta: string[]; compra: string[] }
 export type Settings = {
@@ -5,6 +7,7 @@ export type Settings = {
   regimen: Regimen
   plataformas: Platforms
   apiToken: { hash: string; creado: string } | null
+  saldoInicial: { mes: string; monto: string } | null
 }
 
 export const REVIEW = 'Por revisar'
@@ -47,6 +50,7 @@ export function readSettings(prefs: unknown): Settings {
   const p = prefs && typeof prefs === 'object' ? (prefs as Record<string, unknown>) : {}
   const pl = p.plataformas && typeof p.plataformas === 'object' ? (p.plataformas as Record<string, unknown>) : {}
   const tok = p.apiToken && typeof p.apiToken === 'object' ? (p.apiToken as Record<string, unknown>) : null
+  const saldo = p.saldoInicial && typeof p.saldoInicial === 'object' ? (p.saldoInicial as Record<string, unknown>) : null
   return {
     rfc: typeof p.rfc === 'string' ? normalizeRFC(p.rfc) : '',
     regimen: p.regimen === '626' ? '626' : '',
@@ -57,6 +61,14 @@ export function readSettings(prefs: unknown): Settings {
     apiToken:
       tok && typeof tok.hash === 'string' && typeof tok.creado === 'string'
         ? { hash: tok.hash, creado: tok.creado }
+        : null,
+    saldoInicial:
+      saldo &&
+      typeof saldo.mes === 'string' &&
+      /^\d{4}-(0[1-9]|1[0-2])$/.test(saldo.mes) &&
+      typeof saldo.monto === 'string' &&
+      taxAmount.test(saldo.monto)
+        ? { mes: saldo.mes, monto: saldo.monto }
         : null,
   }
 }

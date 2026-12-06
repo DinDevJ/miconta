@@ -91,6 +91,7 @@
         "required": false
       },
       { "key": "vat", "type": "string", "size": 22, "required": false },
+      { "key": "favor", "type": "string", "size": 32, "required": false },
       { "key": "paid", "type": "boolean", "required": false, "default": false }
     ],
     "indexes": [

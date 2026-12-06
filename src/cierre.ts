@@ -1,6 +1,6 @@
 // Monthly VAT close on a cash-flow basis (by payment date) and the chain of
 // "saldo a favor" carried from month to month. Amounts are bigint millionths.
-import type { Entry, Fiscal, Payment } from './model.ts'
+import type { Details, Entry, Fiscal, Payment } from './model.ts'
 import { units } from './model.ts'
 
 const ONE = 1000000n
@@ -11,6 +11,16 @@ export function paymentDefaults(f: Fiscal): {
 } {
   if (f.paymentMethod === 'PPD') return { payment: 'abierta' }
   return { payment: 'cobrada', paidOn: f.issued }
+}
+
+export function paymentPatch(
+  e: Entry,
+  paidOn: string | null,
+): { payment: Payment; details: Details } {
+  const { paidOn: _old, ...rest } = e.details
+  return paidOn === null
+    ? { payment: 'abierta', details: rest }
+    : { payment: 'cobrada', details: { ...rest, paidOn } }
 }
 
 export function paidDate(e: Entry): { date: string | null; assumed: boolean } {
@@ -149,6 +159,9 @@ export function carryChain(
   opening: Opening,
   target: string,
 ): { steps: CarryStep[]; noOpening: boolean } {
+  const valid = /^\d{4}-(0[1-9]|1[0-2])$/
+  if (!valid.test(target) || (opening && !valid.test(opening.mes)))
+    return { steps: [], noOpening: !opening }
   let month: string
   let carriedIn = 0n
   if (opening) {
@@ -159,13 +172,14 @@ export function carryChain(
   } else {
     month = target
     for (const e of entries) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(e.issued)) continue
       const issued = e.issued.slice(0, 7)
-      if (issued < month) month = issued
+      if (valid.test(issued) && issued < month) month = issued
     }
   }
   let provisional = false
   const steps: CarryStep[] = []
-  for (; month <= target; month = nextMonth(month)) {
+  for (; month <= target && month.length === 7; month = nextMonth(month)) {
     const close = monthClose(entries, month)
     const payable = max0(close.result - carriedIn)
     const computedFavorOut = max0(carriedIn - close.result)

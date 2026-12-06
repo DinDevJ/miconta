@@ -37,3 +37,13 @@ test('distingue cero de un IVA sin identificar y omite cifras ambiguas', () => {
     undefined,
   )
 })
+
+test('sugiere el saldo a favor solo si no es ambiguo', () => {
+  assert.equal(receiptSuggestions('IVA Saldo a favor $ 404.00').favor, '404.00')
+  assert.equal(receiptSuggestions('Cantidad a favor: 1,500').favor, '1500')
+  assert.equal(
+    receiptSuggestions('Saldo a favor: 404.00 Saldo a favor: 10.00').favor,
+    undefined,
+  )
+  assert.equal(receiptSuggestions('Cantidad a pagar: 0').favor, undefined)
+})

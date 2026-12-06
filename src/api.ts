@@ -20,6 +20,7 @@ import type {
   Payment,
 } from './model'
 import { taxAmount } from './model'
+import { paymentDefaults, paymentPatch } from './cierre'
 import { readSettings, type Settings } from './settings'
 
 const client = new Client()
@@ -46,8 +47,20 @@ export async function signIn(email: string, password: string) {
 // Rows are written by the client, so never trust their amounts when rendering.
 function cleanDetails(d: Details): Details {
   const valid = (v?: string) => (v && taxAmount.test(v) ? v : undefined)
+  const method = d.paymentMethod
+  const paidOn = d.paidOn
+  const { paymentMethod, exchangeRate, paidOn: _paidOn, noAcreditable, ...rest } = d
+  void paymentMethod, void exchangeRate, void _paidOn, void noAcreditable
   return {
-    ...d,
+    ...rest,
+    ...(method === '' || method === 'PUE' || method === 'PPD'
+      ? { paymentMethod: method }
+      : {}),
+    ...(valid(d.exchangeRate) ? { exchangeRate: d.exchangeRate } : {}),
+    ...(typeof paidOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(paidOn)
+      ? { paidOn }
+      : {}),
+    ...(d.noAcreditable === true ? { noAcreditable: true } : {}),
     total: valid(d.total) ?? '0',
     vat: valid(d.vat),
     vatWithheld: valid(d.vatWithheld),
@@ -56,15 +69,11 @@ function cleanDetails(d: Details): Details {
     attachments: Array.isArray(d.attachments) ? d.attachments : [],
   }
 }
-export async function listMonth(month: string): Promise<Entry[]> {
+async function listWhere(filters: string[]): Promise<Entry[]> {
   const result: Entry[] = []
   let cursor = ''
   for (;;) {
-    const queries = [
-      Query.equal('month', month),
-      Query.orderAsc('$id'),
-      Query.limit(100),
-    ]
+    const queries = [...filters, Query.orderAsc('$id'), Query.limit(100)]
     if (cursor) queries.push(Query.cursorAfter(cursor))
     const { rows } = await db.listRows({ ...table, queries, total: false })
     for (const row of rows)
@@ -81,6 +90,13 @@ export async function listMonth(month: string): Promise<Entry[]> {
   return result.sort(
     (a, b) => b.issued.localeCompare(a.issued) || a.id.localeCompare(b.id),
   )
+}
+export function listMonth(month: string): Promise<Entry[]> {
+  return listWhere([Query.equal('month', month)])
+}
+// Invoices whose issue month is between both months, inclusive.
+export function listSince(fromMonth: string, toMonth: string): Promise<Entry[]> {
+  return listWhere([Query.between('month', fromMonth, toMonth)])
 }
 export async function readXML(file: File): Promise<Fiscal> {
   if (file.size > 1048576) throw new Error('El XML supera 1 MB.')
@@ -261,6 +277,7 @@ export async function saveSettings(patch: Partial<Settings>): Promise<Settings> 
   const stored = (await account.getPrefs()) as Record<string, unknown>
   const merged: Record<string, unknown> = { ...stored, ...patch }
   if (patch.apiToken === null) delete merged.apiToken
+  if (patch.saldoInicial === null) delete merged.saldoInicial
   await account.updatePrefs({ prefs: merged })
   return readSettings(merged)
 }
@@ -289,6 +306,59 @@ export async function recoverTaxes(entry: Entry): Promise<Entry> {
     isr: parsed.isr,
   })
 }
+async function updatePayload(
+  entry: Entry,
+  change: (
+    details: Details,
+    payment: Payment,
+  ) => { payment: Payment; details: Details },
+): Promise<Entry> {
+  // Reread the stored row so a second tab's changes are not lost.
+  const stored = await db.getRow({ ...table, rowId: entry.id })
+  const next = change(JSON.parse(stored.payload), stored.payment)
+  await db.updateRow({
+    ...table,
+    rowId: entry.id,
+    data: { payment: next.payment, payload: JSON.stringify(next.details) },
+  })
+  return { ...entry, payment: next.payment, details: cleanDetails(next.details) }
+}
+export function setPaid(entry: Entry, paidOn: string | null): Promise<Entry> {
+  return updatePayload(entry, (details, payment) =>
+    paymentPatch({ ...entry, payment, details }, paidOn),
+  )
+}
+export function setNoAcreditable(entry: Entry, value: boolean): Promise<Entry> {
+  return updatePayload(entry, (details, payment) => {
+    const { noAcreditable: _old, ...rest } = details
+    return { payment, details: value ? { ...rest, noAcreditable: true } : rest }
+  })
+}
+export async function recoverPayment(entry: Entry): Promise<Entry> {
+  const xml = entry.details.attachments.find((f) => f.type === 'XML')
+  if (!xml) throw new Error('Este comprobante requiere captura manual.')
+  const parsed = await readXML(
+    new File([await readOriginal(xml)], xml.name, { type: 'application/xml' }),
+  )
+  if (parsed.paymentMethod == null)
+    throw new Error('El lector del CFDI no devolvió el método de pago.')
+  return updatePayload(entry, (stored, payment) => {
+    const details: Details = {
+      ...stored,
+      paymentMethod: parsed.paymentMethod,
+      exchangeRate: parsed.exchangeRate,
+    }
+    if (!details.exchangeRate) delete details.exchangeRate
+    if (payment === 'na') {
+      const d = paymentDefaults({ ...details, issued: entry.issued })
+      if (d.paidOn && !details.paidOn) details.paidOn = d.paidOn
+      return { payment: d.payment, details }
+    }
+    if (!details.paidOn && details.paymentMethod !== 'PPD' && payment !== 'abierta')
+      details.paidOn = entry.issued
+    return { payment, details }
+  })
+}
 export async function deleteInvoice(entry: Entry) {
   // Remove the row first so the ledger never lists missing files.
   await db.deleteRow({ ...table, rowId: entry.id })
@@ -304,6 +374,7 @@ export type ReceiptFields = {
   month: string
   amount: string
   vat: string
+  favor: string
   captureLine: string
   dueDate: string
 }
@@ -314,15 +385,11 @@ export type Receipt = ReceiptFields & {
   paid: boolean
 }
 
-export async function listReceipts(month: string): Promise<Receipt[]> {
+async function listReceiptsWhere(filters: string[]): Promise<Receipt[]> {
   const result: Receipt[] = []
   let cursor = ''
   for (;;) {
-    const queries = [
-      Query.equal('month', month),
-      Query.orderDesc('$createdAt'),
-      Query.limit(100),
-    ]
+    const queries = [...filters, Query.orderDesc('$createdAt'), Query.limit(100)]
     if (cursor) queries.push(Query.cursorAfter(cursor))
     const { rows } = await db.listRows({
       ...receiptTable,
@@ -337,6 +404,7 @@ export async function listReceipts(month: string): Promise<Receipt[]> {
         month: row.month,
         amount: row.amount,
         vat: row.vat || '',
+        favor: row.favor || '',
         paid: row.paid === true,
         captureLine: row.captureLine || '',
         dueDate: row.dueDate || '',
@@ -345,6 +413,17 @@ export async function listReceipts(month: string): Promise<Receipt[]> {
     if (rows.length < 100) return result
     cursor = rows[rows.length - 1].$id
   }
+}
+
+export function listReceipts(month: string): Promise<Receipt[]> {
+  return listReceiptsWhere([Query.equal('month', month)])
+}
+
+export function listReceiptsSince(
+  fromMonth: string,
+  toMonth: string,
+): Promise<Receipt[]> {
+  return listReceiptsWhere([Query.between('month', fromMonth, toMonth)])
 }
 
 export async function saveReceipt(
