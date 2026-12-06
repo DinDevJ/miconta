@@ -70,6 +70,12 @@ func readMultipart(boundary string, body []byte) (upload, int, error) {
 	if boundary == "" {
 		return up, 422, errors.New("Falta el límite (boundary) del multipart")
 	}
+	// Appwrite pasa el header content-type a minúsculas, pero el cuerpo conserva
+	// el boundary original: si coinciden sin distinguir mayúsculas, usa el del cuerpo.
+	first, _, _ := bytes.Cut(body, []byte("\n"))
+	if line, ok := strings.CutPrefix(strings.TrimSuffix(string(first), "\r"), "--"); ok && strings.EqualFold(line, boundary) {
+		boundary = line
+	}
 	mr := multipart.NewReader(bytes.NewReader(body), boundary)
 	for {
 		part, err := mr.NextPart()

@@ -147,3 +147,31 @@ func TestReadUploadRejects(t *testing.T) {
 		})
 	}
 }
+
+func TestReadUploadMultipartBoundaryMinusculas(t *testing.T) {
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	if err := w.SetBoundary("------------------------kmwQ9FTu9JBhz9v4cbS20e"); err != nil {
+		t.Fatal(err)
+	}
+	fw, _ := w.CreateFormFile("xml", "a.xml")
+	fw.Write([]byte("<xml/>"))
+	w.Close()
+	// Appwrite pasa el valor completo del header a minúsculas.
+	ct := strings.ToLower(w.FormDataContentType())
+	up, status, err := readUpload(ct, buf.Bytes())
+	if err != nil || status != 0 {
+		t.Fatalf("status %d err %v", status, err)
+	}
+	if string(up.XML) != "<xml/>" || up.XMLName != "a.xml" {
+		t.Fatalf("upload inesperado: %+v", up)
+	}
+}
+
+func TestReadUploadMultipartBoundaryDistinto(t *testing.T) {
+	_, body := multipartBody(t, nil, map[string][2]string{"xml": {"a.xml", "<xml/>"}})
+	_, status, err := readUpload("multipart/form-data; boundary=otro", body)
+	if err == nil || status != 422 {
+		t.Fatalf("esperaba 422, status %d err %v", status, err)
+	}
+}
