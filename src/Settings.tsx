@@ -1,7 +1,13 @@
 import { useState } from 'react'
 import { ArrowDown, ArrowUp, Copy, KeyRound, Plus, X } from 'lucide-react'
 import { saveSettings } from './api'
-import { message, today, type Direction, type Entry } from './model'
+import {
+  message,
+  taxAmount,
+  today,
+  type Direction,
+  type Entry,
+} from './model'
 import {
   createToken,
   defaultPlatforms,
@@ -168,6 +174,11 @@ export function SettingsPanel({
     [fiscalBusy, setFiscalBusy] = useState(false),
     [fiscalError, setFiscalError] = useState(''),
     [fiscalNotice, setFiscalNotice] = useState('')
+  const [saldoMes, setSaldoMes] = useState(settings.saldoInicial?.mes ?? ''),
+    [saldoMonto, setSaldoMonto] = useState(settings.saldoInicial?.monto ?? ''),
+    [saldoBusy, setSaldoBusy] = useState(false),
+    [saldoError, setSaldoError] = useState(''),
+    [saldoNotice, setSaldoNotice] = useState('')
   const [shown, setShown] = useState(''),
     [tokenBusy, setTokenBusy] = useState(false),
     [tokenError, setTokenError] = useState(''),
@@ -189,6 +200,33 @@ export function SettingsPanel({
       setFiscalError(message(e))
     } finally {
       setFiscalBusy(false)
+    }
+  }
+
+  async function saveSaldo(remove: boolean) {
+    if (!remove) {
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(saldoMes))
+        return setSaldoError('Elige el mes del saldo a favor.')
+      if (!taxAmount.test(saldoMonto))
+        return setSaldoError('Revisa el monto del saldo a favor.')
+    }
+    setSaldoBusy(true)
+    setSaldoError('')
+    setSaldoNotice('')
+    try {
+      const next = await saveSettings({
+        saldoInicial: remove ? null : { mes: saldoMes, monto: saldoMonto },
+      })
+      setSaldoMes(next.saldoInicial?.mes ?? '')
+      setSaldoMonto(next.saldoInicial?.monto ?? '')
+      saved(next)
+      setSaldoNotice(
+        remove ? 'Saldo a favor inicial quitado.' : 'Saldo a favor inicial guardado.',
+      )
+    } catch (e) {
+      setSaldoError(message(e))
+    } finally {
+      setSaldoBusy(false)
     }
   }
 
@@ -304,6 +342,68 @@ export function SettingsPanel({
         {fiscalNotice && (
           <p className="notice" role="status">
             {fiscalNotice}
+          </p>
+        )}
+      </section>
+
+      <section className="panel">
+        <h2>Saldo a favor inicial</h2>
+        <p className="hint">
+          Tu saldo de IVA a favor al cierre de ese mes, según tu último acuse
+          anterior al uso de miconta. Los meses anteriores se ignoran.
+        </p>
+        <div className="account-form">
+          <label>
+            Mes
+            <input
+              type="month"
+              value={saldoMes}
+              onChange={(e) => {
+                setSaldoMes(e.target.value)
+                setSaldoNotice('')
+              }}
+            />
+          </label>
+          <label>
+            Monto (MXN)
+            <input
+              inputMode="decimal"
+              maxLength={25}
+              placeholder="0.00"
+              value={saldoMonto}
+              onChange={(e) => {
+                setSaldoMonto(e.target.value)
+                setSaldoNotice('')
+              }}
+            />
+          </label>
+          <div className="platform-actions">
+            <button
+              className="primary"
+              disabled={saldoBusy}
+              onClick={() => void saveSaldo(false)}
+            >
+              Guardar saldo inicial
+            </button>
+            {settings.saldoInicial && (
+              <button
+                className="secondary"
+                disabled={saldoBusy}
+                onClick={() => void saveSaldo(true)}
+              >
+                Quitar
+              </button>
+            )}
+          </div>
+        </div>
+        {saldoError && (
+          <p role="alert" className="error">
+            {saldoError}
+          </p>
+        )}
+        {saldoNotice && (
+          <p className="notice" role="status">
+            {saldoNotice}
           </p>
         )}
       </section>

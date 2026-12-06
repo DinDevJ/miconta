@@ -11,7 +11,15 @@ import {
   type Receipt,
   type ReceiptFields,
 } from './api'
-import { dateLabel, message, money, monthLabel, today, units } from './model'
+import {
+  dateLabel,
+  message,
+  money,
+  monthLabel,
+  taxAmount,
+  today,
+  units,
+} from './model'
 
 const mxn = (amount: string) => money(units(amount), 'MXN')
 function ReceiptForm({
@@ -98,6 +106,10 @@ function ReceiptForm({
       setError('La línea de captura debe tener 20 letras o números.')
       return
     }
+    if (fields.favor && !taxAmount.test(fields.favor)) {
+      setError('Revisa el saldo a favor que queda.')
+      return
+    }
     const data = { ...fields, captureLine: line }
     setBusy(true)
     try {
@@ -158,6 +170,16 @@ function ReceiptForm({
               </label>
             ))}
           </div>
+          <label>
+            Saldo a favor que queda (MXN, opcional)
+            <input
+              inputMode="decimal"
+              maxLength={25}
+              placeholder="Vacío si no hay saldo a favor"
+              value={fields.favor}
+              onChange={(e) => change('favor', e.target.value)}
+            />
+          </label>
           <label>
             Línea de captura
             <input

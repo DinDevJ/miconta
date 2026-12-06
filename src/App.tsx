@@ -32,7 +32,9 @@ import {
   download,
   listMonth,
   sessionMissing,
-  setPayment,
+  setPaid,
+  setNoAcreditable,
+  recoverPayment,
   signIn,
   recoverTaxes,
   loadSettings,
@@ -44,6 +46,7 @@ import {
   readSettings,
   type Settings,
 } from './settings'
+import { paidDate } from './cierre'
 import ImportDialog, { Modal } from './ImportDialog'
 import {
   dateLabel,
@@ -193,6 +196,12 @@ function Login({
     </main>
   )
 }
+// Payment state follows the same rule as the VAT close: paidDate decides.
+function paymentLabel(e: Entry) {
+  const paid = paidDate(e).date !== null
+  if (e.direction === 'venta') return paid ? 'Cobrada' : 'Por cobrar'
+  return paid ? 'Pagada' : 'Por pagar'
+}
 function shiftMonth(month: string, delta: number) {
   const d = new Date(month + '-15T12:00:00')
   d.setMonth(d.getMonth() + delta)
@@ -213,6 +222,7 @@ function Detail({
 }) {
   const [error, setError] = useState(''),
     [busy, setBusy] = useState(false)
+  const [paidOn, setPaidOn] = useState(today())
   const [editing, setEditing] = useState(false),
     [labels, setLabels] = useState({
       platform: entry.details.platform,
@@ -231,6 +241,8 @@ function Detail({
     }
   }
   const d = entry.details
+  const paid = paidDate(entry)
+  const sale = entry.direction === 'venta'
   return (
     <Modal title="Detalle de factura" close={close} locked={busy}>
       <div className="detail-title">
@@ -269,13 +281,30 @@ function Detail({
             'ISR retenido',
             d.isr ? money(units(d.isr), d.currency) : 'Por completar',
           ],
+          [sale ? 'Cobro' : 'Pago', paymentLabel(entry)],
           [
-            'Cobro',
-            entry.payment === 'na'
-              ? ''
-              : entry.payment === 'cobrada'
-                ? 'Cobrada'
-                : 'Por cobrar',
+            'Método de pago',
+            d.paymentMethod === 'PUE'
+              ? 'PUE · Pago en una sola exhibición'
+              : d.paymentMethod === 'PPD'
+                ? 'PPD · Pago en parcialidades o diferido'
+                : '',
+          ],
+          [
+            sale ? 'Fecha de cobro' : 'Fecha de pago',
+            paid.date
+              ? dateLabel(paid.date) + (paid.assumed ? ' (supuesta)' : '')
+              : '',
+          ],
+          [
+            'Tipo de cambio',
+            d.currency !== 'MXN' && d.exchangeRate ? d.exchangeRate : '',
+          ],
+          [
+            'IVA para el cierre',
+            entry.direction === 'compra' && d.noAcreditable
+              ? 'No acreditable'
+              : '',
           ],
         ]
           .filter(([, v]) => v)
@@ -381,6 +410,36 @@ function Detail({
           Editar clasificación
         </button>
       )}
+      {entry.direction === 'compra' && (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={!!d.noAcreditable}
+            disabled={busy}
+            onChange={(e) =>
+              void act(async () => {
+                changed(await setNoAcreditable(entry, e.target.checked))
+              })
+            }
+          />
+          No acreditable
+        </label>
+      )}
+      {d.paymentMethod == null &&
+        d.attachments.some((f: Attachment) => f.type === 'XML') && (
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={() =>
+              void act(async () => {
+                changed(await recoverPayment(entry))
+              })
+            }
+          >
+            Leer método de pago
+          </button>
+        )}
       {missingTaxes(entry) && <TaxEditor entry={entry} changed={changed} />}
       <h4>Archivos originales</h4>
       <div className="downloads">
@@ -421,23 +480,41 @@ function Detail({
           <Trash2 size={15} />
           Eliminar factura
         </button>
-        {entry.payment !== 'na' && (
+        {paid.date !== null ? (
           <button
             disabled={busy}
             className="primary"
             onClick={() =>
               act(async () => {
-                const payment =
-                  entry.payment === 'abierta' ? 'cobrada' : 'abierta'
-                await setPayment(entry.id, payment)
-                changed({ ...entry, payment })
+                changed(await setPaid(entry, null))
               })
             }
           >
-            {entry.payment === 'abierta'
-              ? 'Marcar como cobrada'
-              : 'Volver a marcar por cobrar'}
+            {sale ? 'Volver a marcar por cobrar' : 'Volver a marcar por pagar'}
           </button>
+        ) : (
+          <>
+            <label>
+              {sale ? 'Fecha de cobro' : 'Fecha de pago'}
+              <input
+                type="date"
+                value={paidOn}
+                disabled={busy}
+                onChange={(e) => setPaidOn(e.target.value)}
+              />
+            </label>
+            <button
+              disabled={busy || !paidOn}
+              className="primary"
+              onClick={() =>
+                act(async () => {
+                  changed(await setPaid(entry, paidOn))
+                })
+              }
+            >
+              {sale ? 'Marcar como cobrada' : 'Marcar como pagada'}
+            </button>
+          </>
         )}
       </div>
     </Modal>
@@ -950,8 +1027,8 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                                     {e.direction === 'venta'
                                       ? 'Venta'
                                       : 'Compra'}
-                                    {e.payment === 'abierta'
-                                      ? ' · Por cobrar'
+                                    {paidDate(e).date === null
+                                      ? ' · ' + paymentLabel(e)
                                       : ''}
                                   </small>
                                 </span>
@@ -970,13 +1047,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                               <span className={'pill ' + e.direction}>
                                 {e.direction === 'compra' ? 'Compra' : 'Venta'}
                               </span>
-                              {e.payment !== 'na' && (
-                                <small>
-                                  {e.payment === 'abierta'
-                                    ? 'Por cobrar'
-                                    : 'Cobrada'}
-                                </small>
-                              )}
+                              <small>{paymentLabel(e)}</small>
                             </td>
                             <td className="amount">
                               {money(

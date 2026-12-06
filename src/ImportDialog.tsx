@@ -7,6 +7,7 @@ import {
 } from 'react'
 import { FileCode2, FileText, LoaderCircle, Paperclip, X } from 'lucide-react'
 import { readXML, saveInvoice, validatePDF } from './api'
+import { paymentDefaults } from './cierre'
 import {
   categories,
   taxAmount,
@@ -77,7 +78,8 @@ export default function ImportDialog({ userId, initial, platforms, close, saved 
     [custom, setCustom] = useState('')
   const [category, setCategory] = useState(categories[0]),
     [general, setGeneral] = useState(false)
-  const [payment, setPayment] = useState<Payment>('abierta'),
+  const [method, setMethod] = useState<'PUE' | 'PPD'>('PUE'),
+    [paidOn, setPaidOn] = useState(freshFiscal().issued),
     [description, setDescription] = useState('')
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('')
@@ -131,8 +133,20 @@ export default function ImportDialog({ userId, initial, platforms, close, saved 
       setError('Revisa los importes de IVA, IVA retenido e ISR.')
       return
     }
+    // With XML the CFDI method decides; manual capture uses the form fields.
+    let payment: Payment, paid: string | undefined
+    if (xml) ({ payment, paidOn: paid } = paymentDefaults(fiscal))
+    else if (method === 'PUE') {
+      payment = 'cobrada'
+      paid = paidOn || fiscal.issued
+    } else {
+      payment = paidOn ? 'cobrada' : 'abierta'
+      paid = paidOn || undefined
+    }
     const details: Details = {
       ...fiscal,
+      ...(xml ? {} : { paymentMethod: method }),
+      ...(paid ? { paidOn: paid } : {}),
       lines: xml
         ? fiscal.lines
         : [{ description: description.trim(), code: '', quantity: '1' }],
@@ -146,7 +160,7 @@ export default function ImportDialog({ userId, initial, platforms, close, saved 
       await saveInvoice(
         userId,
         direction,
-        direction === 'venta' && fiscal.cfdiType === 'I' ? payment : 'na',
+        payment,
         details,
         xml,
         pdf,
@@ -293,7 +307,12 @@ export default function ImportDialog({ userId, initial, platforms, close, saved 
                 required
                 readOnly={!!xml}
                 value={fiscal.issued}
-                onChange={(e) => change('issued', e.target.value)}
+                onChange={(e) => {
+                  // PUE pays on the issue date, so keep both in step.
+                  if (!xml && method === 'PUE' && paidOn === fiscal.issued)
+                    setPaidOn(e.target.value)
+                  change('issued', e.target.value)
+                }}
               />
             </label>
             <label>
@@ -417,18 +436,44 @@ export default function ImportDialog({ userId, initial, platforms, close, saved 
               />
             </label>
           )}
-          {direction === 'venta' && fiscal.cfdiType === 'I' && (
-            <label>
-              Estado de cobro
-              <select
-                aria-label="Estado de cobro"
-                value={payment}
-                onChange={(e) => setPayment(e.target.value as Payment)}
-              >
-                <option value="abierta">Por cobrar</option>
-                <option value="cobrada">Cobrada</option>
-              </select>
-            </label>
+          {xml ? (
+            <p className="hint">
+              Método de pago del CFDI:{' '}
+              {fiscal.paymentMethod || 'no indicado (se toma como PUE)'}.
+              {fiscal.paymentMethod === 'PPD'
+                ? ' Quedará por ' +
+                  (direction === 'venta' ? 'cobrar' : 'pagar') +
+                  ' hasta que captures la fecha.'
+                : ' Se registra ' +
+                  (direction === 'venta' ? 'cobrada' : 'pagada') +
+                  ' en la fecha de emisión.'}
+            </p>
+          ) : (
+            <div className="two">
+              <label>
+                Método de pago
+                <select
+                  aria-label="Método de pago"
+                  value={method}
+                  onChange={(e) => {
+                    const m = e.target.value as 'PUE' | 'PPD'
+                    setMethod(m)
+                    setPaidOn(m === 'PUE' ? fiscal.issued : '')
+                  }}
+                >
+                  <option value="PUE">PUE · Una sola exhibición</option>
+                  <option value="PPD">PPD · Parcialidades o diferido</option>
+                </select>
+              </label>
+              <label>
+                {direction === 'venta' ? 'Fecha de cobro' : 'Fecha de pago'}
+                <input
+                  type="date"
+                  value={paidOn}
+                  onChange={(e) => setPaidOn(e.target.value)}
+                />
+              </label>
+            </div>
           )}
         </fieldset>
         {error && (
