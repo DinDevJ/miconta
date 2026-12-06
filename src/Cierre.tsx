@@ -1,0 +1,299 @@
+import { useEffect, useMemo, useSyncExternalStore } from 'react'
+import { Landmark } from 'lucide-react'
+import { Modal } from './ImportDialog'
+import {
+  listReceiptsSince,
+  listSince,
+  recoverPayment,
+  sessionMissing,
+  type Receipt,
+} from './api'
+import {
+  carryChain,
+  declaredDiff,
+  latestByMonth,
+  missingDeclarations,
+} from './cierre'
+import {
+  dateLabel,
+  message,
+  money,
+  monthLabel,
+  partyName,
+  type Entry,
+} from './model'
+import type { Settings } from './settings'
+
+// One load per range, shared by the card and the panel.
+type Slot = {
+  state: 'cargando' | 'listo' | 'error'
+  entries: Entry[]
+  receipts: Map<string, Receipt>
+  error: string
+}
+const slots = new Map<string, Slot>()
+const listeners = new Set<() => void>()
+// XML files that failed to yield the payment method this session.
+const failedRecovery = new Set<string>()
+
+function emit() {
+  for (const listener of listeners) listener()
+}
+function subscribe(listener: () => void) {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
+// Forget every loaded range; mounted cards and panels reload theirs.
+export function refreshCierre() {
+  slots.clear()
+  emit()
+}
+
+function load(key: string, from: string, month: string) {
+  let slot: Slot = {
+    state: 'cargando',
+    entries: [],
+    receipts: new Map(),
+    error: '',
+  }
+  const current = () => slots.get(key) === slot
+  const update = (next: Slot) => {
+    slot = next
+    slots.set(key, slot)
+    emit()
+  }
+  slots.set(key, slot)
+  emit()
+  Promise.all([listSince(from, month), listReceiptsSince(from, month)])
+    .then(async ([entries, receipts]) => {
+      if (!current()) return
+      update({ ...slot, state: 'listo', entries, receipts: latestByMonth(receipts) })
+      for (const entry of entries) {
+        if (!current()) return
+        if (
+          entry.details.paymentMethod != null ||
+          failedRecovery.has(entry.id) ||
+          !entry.details.attachments.some((f) => f.type === 'XML')
+        )
+          continue
+        try {
+          const updated = await recoverPayment(entry)
+          if (current())
+            update({
+              ...slot,
+              entries: slot.entries.map((e) => (e.id === entry.id ? updated : e)),
+            })
+        } catch (e) {
+          if (sessionMissing(e)) return
+          failedRecovery.add(entry.id)
+        }
+      }
+    })
+    .catch((e) => {
+      if (current()) update({ ...slot, state: 'error', error: message(e) })
+    })
+}
+
+export function useCierre(month: string, settings: Settings) {
+  const opening = settings.saldoInicial
+  const key = (opening?.mes ?? '0000-01') + '|' + month
+  const slot = useSyncExternalStore(subscribe, () => slots.get(key))
+  useEffect(() => {
+    if (!slots.has(key)) load(key, opening?.mes ?? '0000-01', month)
+  }, [key, slot])
+  const chain = useMemo(
+    () =>
+      slot?.state === 'listo'
+        ? carryChain(slot.entries, slot.receipts, opening, month)
+        : null,
+    [slot, opening?.mes, opening?.monto, month],
+  )
+  return {
+    state: slot?.state ?? 'cargando',
+    error: slot?.error ?? '',
+    receipts: slot?.receipts ?? new Map<string, Receipt>(),
+    noOpening: !opening,
+    step: chain?.steps.find((s) => s.month === month) ?? null,
+    steps: chain?.steps ?? [],
+  }
+}
+
+function previousMonth(month: string) {
+  const year = Number(month.slice(0, 4))
+  const m = Number(month.slice(5, 7))
+  return m === 1
+    ? String(year - 1).padStart(4, '0') + '-12'
+    : month.slice(0, 5) + String(m - 1).padStart(2, '0')
+}
+
+export function SaldoCard({
+  month,
+  settings,
+  open,
+}: {
+  month: string
+  settings: Settings
+  open: () => void
+}) {
+  const { state, step, noOpening } = useCierre(month, settings)
+  const label = 'Saldo a favor de ' + monthLabel(previousMonth(month))
+  const amount = step ? money(step.carriedIn, 'MXN') : '—'
+  return (
+    <button
+      className="summary-card gradient-card neutral"
+      onClick={open}
+      aria-label={label + ': ' + amount + ', ver cierre de IVA'}
+    >
+      <div>
+        <span className="metric-icon">
+          <Landmark size={18} />
+        </span>
+        <b>{label}</b>
+      </div>
+      <strong>
+        <span className="metric-amount">{amount}</span>
+      </strong>
+      <small>
+        {state === 'cargando'
+          ? 'Cargando'
+          : state === 'error'
+            ? 'No se pudo calcular'
+            : !step
+              ? noOpening
+                ? 'Captura tu saldo a favor inicial'
+                : 'No hay datos para este mes.'
+              : (step.provisional ? 'provisional · ' : '') +
+                (noOpening
+                  ? 'Captura tu saldo a favor inicial'
+                  : 'Ver cierre de IVA')}
+      </small>
+    </button>
+  )
+}
+
+export function CierrePanel({
+  month,
+  settings,
+  close,
+  select,
+}: {
+  month: string
+  settings: Settings
+  close: () => void
+  select: (e: Entry) => void
+}) {
+  const { state, error, receipts, noOpening, step, steps } = useCierre(
+    month,
+    settings,
+  )
+  const diff = step ? declaredDiff(step, receipts.get(month)) : null
+  const lists: [string, Entry[]][] = step
+    ? [
+        ['Pendientes de fecha de pago', step.close.pending],
+        ['Falta tipo de cambio', step.close.missingRate],
+        ['Faltan impuestos', step.close.missingTaxes],
+        ['No acreditables', step.close.noAcreditable],
+        ['Método de pago supuesto', step.close.assumed],
+      ]
+    : []
+  return (
+    <Modal title="Cierre de IVA" close={close}>
+      <p className="hint">
+        {monthLabel(month)} · Por fecha de pago, en pesos mexicanos.
+      </p>
+      {state === 'cargando' ? (
+        <p role="status">Calculando el cierre…</p>
+      ) : state === 'error' ? (
+        <>
+          <p role="alert" className="error">
+            {error}
+          </p>
+          <button onClick={refreshCierre}>Reintentar</button>
+        </>
+      ) : (
+        <>
+          {noOpening && (
+            <p role="alert" className="error">
+              Captura tu saldo a favor inicial
+            </p>
+          )}
+          {step ? (
+            <>
+              {missingDeclarations(steps, month).map((m) => (
+                <p key={m} className="error">
+                  Falta declarar {monthLabel(m)}
+                </p>
+              ))}
+              {diff && (
+                <p className="error">
+                  Declaraste {money(diff.declared, 'MXN')}, miconta calcula{' '}
+                  {money(diff.computed, 'MXN')}
+                </p>
+              )}
+              <dl>
+                {(
+                  [
+                    ['IVA trasladado cobrado', step.close.salesVAT],
+                    ['IVA retenido por tus clientes', step.close.salesVATWithheld],
+                    ['IVA acreditable pagado', step.close.purchaseVAT],
+                    [
+                      'IVA que retuviste a proveedores',
+                      step.close.purchaseVATWithheld,
+                    ],
+                    [
+                      'Saldo a favor de periodos anteriores' +
+                        (step.provisional ? ' (provisional)' : ''),
+                      step.carriedIn,
+                    ],
+                    step.computedFavorOut > 0n
+                      ? [
+                          'Saldo a favor para el siguiente mes',
+                          step.computedFavorOut,
+                        ]
+                      : ['IVA a cargo', step.payable],
+                    ...(step.declared !== null
+                      ? [['Saldo a favor declarado en el acuse', step.declared]]
+                      : []),
+                  ] as [string, bigint][]
+                ).map(([label, value]) => (
+                  <div key={label}>
+                    <dt>{label}</dt>
+                    <dd>{money(value, 'MXN')}</dd>
+                  </div>
+                ))}
+              </dl>
+              {lists.map(
+                ([title, entries]) =>
+                  entries.length > 0 && (
+                    <section key={title}>
+                      <h4>{title}</h4>
+                      <ul className="member-list">
+                        {entries.map((e) => (
+                          <li key={e.id}>
+                            <button
+                              className="text-btn"
+                              onClick={() => select(e)}
+                            >
+                              {partyName(e)} · {dateLabel(e.issued)}{' '}
+                              {e.issued.slice(0, 4)}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  ),
+              )}
+            </>
+          ) : (
+            !noOpening && <p className="hint">No hay datos para este mes.</p>
+          )}
+        </>
+      )}
+      <p className="hint">
+        Verifica los nombres de los campos con tu contador o en el portal del
+        SAT.
+      </p>
+    </Modal>
+  )
+}

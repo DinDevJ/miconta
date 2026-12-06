@@ -3,7 +3,9 @@ import test from 'node:test'
 import {
   carryChain,
   declaredCarry,
+  declaredDiff,
   latestByMonth,
+  missingDeclarations,
   monthClose,
   paidDate,
   paymentDefaults,
@@ -426,4 +428,41 @@ test('carryChain ignora fechas inválidas y formatos de mes inválidos sin cicla
   )
   const last = entry({ issued: '9999-12-01' })
   assert.equal(carryChain([last], new Map(), null, '9999-12').steps.length, 1)
+})
+
+test('declaredDiff compara el saldo a favor declarado o el IVA a pagar', () => {
+  const opening = { mes: '2026-10', monto: '404' }
+  const favor = { month: '2026-11', vat: '0', favor: '300' }
+  const conFavor = carryChain(nov100(), new Map([['2026-11', favor]]), opening, '2026-11')
+  assert.deepEqual(declaredDiff(conFavor.steps[0], favor), {
+    declared: 300_000000n,
+    computed: 304_000000n,
+  })
+  const entries = [entry({ direction: 'venta', vat: '500', issued: '2026-11-10' })]
+  const aPagar = { month: '2026-11', vat: '120', favor: '' }
+  const conIVA = carryChain(entries, new Map([['2026-11', aPagar]]), opening, '2026-11')
+  assert.deepEqual(declaredDiff(conIVA.steps[0], aPagar), {
+    declared: 120_000000n,
+    computed: 96_000000n,
+  })
+  const igual = { month: '2026-11', vat: '0', favor: '303' }
+  const sin = carryChain(nov100(), new Map([['2026-11', igual]]), opening, '2026-11')
+  assert.equal(declaredDiff(sin.steps[0], igual), null)
+  assert.equal(declaredDiff(sin.steps[0], undefined), null)
+})
+
+test('missingDeclarations lista los meses sin acuse que vuelven provisional el saldo', () => {
+  const opening = { mes: '2026-08', monto: '404' }
+  const receipts = new Map([
+    ['2026-10', { month: '2026-10', vat: '0', favor: '404' }],
+  ])
+  const { steps } = carryChain([], receipts, opening, '2027-01')
+  assert.deepEqual(
+    steps.map((s) => s.month),
+    ['2026-09', '2026-10', '2026-11', '2026-12', '2027-01'],
+  )
+  assert.deepEqual(missingDeclarations(steps, '2027-01'), ['2026-11', '2026-12'])
+  assert.deepEqual(missingDeclarations(steps, '2026-11'), [])
+  assert.deepEqual(missingDeclarations(steps, '2026-10'), ['2026-09'])
+  assert.deepEqual(missingDeclarations(steps, '2030-01'), [])
 })

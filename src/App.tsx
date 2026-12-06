@@ -47,6 +47,7 @@ import {
   type Settings,
 } from './settings'
 import { paidDate } from './cierre'
+import { CierrePanel, SaldoCard, refreshCierre } from './Cierre'
 import ImportDialog, { Modal } from './ImportDialog'
 import {
   dateLabel,
@@ -534,7 +535,10 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
   const [adminOpen, setAdminOpen] = useState(false),
     [settingsOpen, setSettingsOpen] = useState(false),
     [taxOpen, setTaxOpen] = useState(false),
+    [cierreOpen, setCierreOpen] = useState(false),
     [graphs, setGraphs] = useState(false)
+  // An invoice opened from the VAT close may belong to another month.
+  const [outside, setOutside] = useState<Entry | null>(null)
   const [settings, setSettings] = useState<Settings>(() => readSettings({}))
   const [settingsState, setSettingsState] = useState<
       'cargando' | 'listo' | 'error'
@@ -568,6 +572,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
           setRows(data)
           setLoaded(month)
           void (async () => {
+            let recovered = false
             for (const entry of data) {
               if (!active) break
               if (
@@ -578,6 +583,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                 continue
               try {
                 const updated = await recoverTaxes(entry)
+                recovered = true
                 if (active)
                   setRows((current) =>
                     current.map((r) =>
@@ -592,6 +598,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                 failedRecovery.current.add(entry.id)
               }
             }
+            if (recovered) refreshCierre()
           })()
         }
       })
@@ -606,11 +613,15 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
     }
   }, [month, reload])
   const ready = loaded === month && !error
-  const selected = rows.find((r) => r.id === selectedId) ?? null
+  const selected =
+    rows.find((r) => r.id === selectedId) ??
+    (outside?.id === selectedId ? outside : null)
   const all = ready ? rows : []
   const purchases = all.filter((e) => e.direction === 'compra'),
     sales = all.filter((e) => e.direction === 'venta'),
-    outstanding = sales.filter((e) => e.payment === 'abierta')
+    outstanding = sales.filter(
+      (e) => e.details.cfdiType !== 'E' && paidDate(e).date === null,
+    )
   const group =
     view === 'Compras'
       ? purchases
@@ -877,6 +888,28 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                       : 'Neto de ventas, compras y retenciones'}
                   </small>
                 </button>
+                {settingsState === 'listo' ? (
+                  <SaldoCard
+                    month={month}
+                    settings={settings}
+                    open={() => setCierreOpen(true)}
+                  />
+                ) : (
+                  <button
+                    className="summary-card gradient-card neutral"
+                    disabled
+                  >
+                    <div>
+                      <b>Saldo a favor</b>
+                    </div>
+                    <strong>—</strong>
+                    <small>
+                      {settingsState === 'cargando'
+                        ? 'Cargando'
+                        : 'No se pudo cargar la configuración'}
+                    </small>
+                  </button>
+                )}
               </div>
               {view === 'Libro mensual' && (
                 <Receipts
@@ -884,6 +917,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                   userId={user.$id}
                   month={month}
                   selectMonth={selectMonth}
+                  changed={refreshCierre}
                 />
               )}
               {view === 'Libro mensual' && !error && (
@@ -1085,6 +1119,26 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
             setTaxOpen(false)
             setSelected(e.id)
           }}
+          openCierre={
+            settingsState === 'listo'
+              ? () => {
+                  setTaxOpen(false)
+                  setCierreOpen(true)
+                }
+              : undefined
+          }
+        />
+      )}
+      {cierreOpen && (
+        <CierrePanel
+          month={month}
+          settings={settings}
+          close={() => setCierreOpen(false)}
+          select={(e) => {
+            setCierreOpen(false)
+            setOutside(e)
+            setSelected(e.id)
+          }}
         />
       )}
       {importing && (
@@ -1101,6 +1155,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
             setSearch('')
             setMonth(m)
             refresh((n) => n + 1)
+            refreshCierre()
             setNotice('Factura guardada en ' + monthLabel(m) + '.')
           }}
         />
@@ -1115,11 +1170,15 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
             setRows((previous) =>
               previous.map((row) => (row.id === updated.id ? updated : row)),
             )
+            setOutside((o) => (o?.id === updated.id ? updated : o))
+            refreshCierre()
             setNotice('Factura actualizada.')
           }}
           removed={() => {
             setRows((previous) => previous.filter((r) => r.id !== selected.id))
+            setOutside(null)
             setSelected(null)
+            refreshCierre()
             setNotice('Factura eliminada.')
           }}
         />

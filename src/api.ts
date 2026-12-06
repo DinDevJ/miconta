@@ -199,9 +199,6 @@ export async function saveInvoice(
     throw err
   }
 }
-export async function setPayment(id: string, payment: Payment) {
-  await db.updateRow({ ...table, rowId: id, data: { payment } })
-}
 async function readOriginal(file: Attachment): Promise<ArrayBuffer> {
   const url = new URL(storage.getFileDownload({ bucketId, fileId: file.id }))
   return client.call('get', url, {}, {}, 'arrayBuffer')

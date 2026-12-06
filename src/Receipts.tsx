@@ -219,10 +219,12 @@ export function Receipts({
   userId,
   month,
   selectMonth,
+  changed,
 }: {
   userId: string
   month: string
   selectMonth: (month: string) => void
+  changed?: () => void
 }) {
   const [items, setItems] = useState<Receipt[]>([]),
     [loading, setLoading] = useState(true),
@@ -382,6 +384,7 @@ export function Receipts({
             setEditing(null)
             selectMonth(m)
             setVersion((v) => v + 1)
+            changed?.()
           }}
         />
       )}

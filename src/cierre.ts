@@ -205,3 +205,27 @@ export function carryChain(
   }
   return { steps, noOpening: !opening }
 }
+
+// The amounts behind `step.diff`: the declared "saldo a favor" against the
+// computed one or, failing that, the declared VAT against `payable`.
+export function declaredDiff(
+  step: CarryStep,
+  receipt: DeclaredReceipt | undefined,
+): { declared: bigint; computed: bigint } | null {
+  if (!step.diff || !receipt) return null
+  if (step.declared !== null && abs(step.declared - step.computedFavorOut) > ONE)
+    return { declared: step.declared, computed: step.computedFavorOut }
+  if (receipt.vat && abs(units(receipt.vat) - step.payable) > ONE)
+    return { declared: units(receipt.vat), computed: step.payable }
+  return null
+}
+
+// Undeclared months since the last declared one that make the "saldo a
+// favor" carried into `month` provisional.
+export function missingDeclarations(steps: CarryStep[], month: string): string[] {
+  const index = steps.findIndex((s) => s.month === month)
+  const missing: string[] = []
+  for (let i = index - 1; i >= 0 && steps[i + 1].provisional; i--)
+    missing.unshift(steps[i].month)
+  return missing
+}

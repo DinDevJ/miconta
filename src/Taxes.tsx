@@ -18,11 +18,13 @@ export function TaxReport({
   month,
   close,
   select,
+  openCierre,
 }: {
   rows: Entry[]
   month: string
   close: () => void
   select: (row: Entry) => void
+  openCierre?: () => void
 }) {
   const groups = monthlyTaxes(rows)
   const pending = rows.filter(missingTaxes)
@@ -32,6 +34,11 @@ export function TaxReport({
         {month} · Por fecha de emisión. Las notas de crédito restan en su
         movimiento.
       </p>
+      {openCierre && (
+        <button className="secondary" onClick={openCierre}>
+          Ver cierre de IVA por fecha de pago
+        </button>
+      )}
       {groups.map(([currency, t]) => (
         <section key={currency}>
           <h4>{currency}</h4>

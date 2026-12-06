@@ -7,6 +7,7 @@ import {
   CircleDollarSign,
 } from 'lucide-react'
 import { type Entry } from './model'
+import { paidDate } from './cierre'
 
 type Day = { compra: number; venta: number }
 const dayFormatter = new Intl.NumberFormat('es-MX')
@@ -204,8 +205,10 @@ export function Analytics({ rows, month }: { rows: Entry[]; month: string }) {
       e.details.platform,
       (platforms.get(e.details.platform) ?? 0) + 1,
     )
-    if (e.payment === 'cobrada') paid++
-    if (e.payment === 'abierta') open++
+    if (e.direction === 'venta' && e.details.cfdiType !== 'E') {
+      if (paidDate(e).date === null) open++
+      else paid++
+    }
   }
   const ranked = [...platforms].sort(
     (a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'es'),
