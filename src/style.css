@@ -138,6 +138,11 @@ small,
   background: #22283e;
   border: 1px solid var(--line);
 }
+.secondary.danger {
+  color: #ffc8d0;
+  border-color: #6b3448;
+  margin-right: auto;
+}
 .icon {
   display: inline-grid;
   place-content: center;

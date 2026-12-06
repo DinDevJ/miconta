@@ -4,6 +4,7 @@ export type Party = { name: string; rfc: string }
 export type Line = { description: string; code: string; quantity: string }
 export type Fiscal = {
   vat?: string
+  vatWithheld?: string
   isr?: string
   uuid: string
   issued: string
@@ -115,24 +116,32 @@ export function message(error: unknown) {
 }
 
 export const taxAmount = /^\d{1,18}(\.\d{1,6})?$/
-export const missingTaxes = (e: Entry) => !e.details.vat || !e.details.isr
+// An empty amount is pending; "0" means the invoice has no such tax.
+export const missingTaxes = (e: Entry) =>
+  !e.details.vat || !e.details.vatWithheld || !e.details.isr
+type TaxSums = {
+  salesVAT: bigint
+  purchaseVAT: bigint
+  salesVATWithheld: bigint
+  purchaseVATWithheld: bigint
+  salesISR: bigint
+  purchaseISR: bigint
+  count: number
+  missingVAT: number
+  missingISR: number
+}
+// VAT withheld by customers reduces the seller's balance. VAT the user
+// withheld from suppliers must be paid to the SAT, so it adds to the balance.
+export const netVAT = (t: TaxSums) =>
+  t.salesVAT - t.salesVATWithheld - t.purchaseVAT + t.purchaseVATWithheld
 export function monthlyTaxes(rows: Entry[]) {
-  const byCurrency = new Map<
-    string,
-    {
-      salesVAT: bigint
-      purchaseVAT: bigint
-      salesISR: bigint
-      purchaseISR: bigint
-      count: number
-      missingVAT: number
-      missingISR: number
-    }
-  >()
+  const byCurrency = new Map<string, TaxSums>()
   for (const { details: d, direction } of rows) {
     const sum = byCurrency.get(d.currency) ?? {
       salesVAT: 0n,
       purchaseVAT: 0n,
+      salesVATWithheld: 0n,
+      purchaseVATWithheld: 0n,
       salesISR: 0n,
       purchaseISR: 0n,
       count: 0,
@@ -141,13 +150,13 @@ export function monthlyTaxes(rows: Entry[]) {
     }
     sum.count++
     const sign = d.cfdiType === 'E' ? -1n : 1n
-    if (d.vat)
-      sum[direction === 'venta' ? 'salesVAT' : 'purchaseVAT'] +=
-        sign * units(d.vat)
-    else sum.missingVAT++
-    if (d.isr)
-      sum[direction === 'venta' ? 'salesISR' : 'purchaseISR'] +=
-        sign * units(d.isr)
+    const sale = direction === 'venta'
+    if (d.vat && d.vatWithheld) {
+      sum[sale ? 'salesVAT' : 'purchaseVAT'] += sign * units(d.vat)
+      sum[sale ? 'salesVATWithheld' : 'purchaseVATWithheld'] +=
+        sign * units(d.vatWithheld)
+    } else sum.missingVAT++
+    if (d.isr) sum[sale ? 'salesISR' : 'purchaseISR'] += sign * units(d.isr)
     else sum.missingISR++
     byCurrency.set(d.currency, sum)
   }

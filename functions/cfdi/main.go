@@ -49,16 +49,17 @@ func sumTax(items []tax, code string) (string, error) {
 }
 
 type Invoice struct {
-	VAT      string `json:"vat"`
-	ISR      string `json:"isr"`
-	UUID     string `json:"uuid"`
-	Date     string `json:"issued"`
-	Currency string `json:"currency"`
-	Total    string `json:"total"`
-	Type     string `json:"cfdiType"`
-	Issuer   Party  `json:"issuer"`
-	Receiver Party  `json:"receiver"`
-	Lines    []Line `json:"lines"`
+	VAT         string `json:"vat"`
+	VATWithheld string `json:"vatWithheld"`
+	ISR         string `json:"isr"`
+	UUID        string `json:"uuid"`
+	Date        string `json:"issued"`
+	Currency    string `json:"currency"`
+	Total       string `json:"total"`
+	Type        string `json:"cfdiType"`
+	Issuer      Party  `json:"issuer"`
+	Receiver    Party  `json:"receiver"`
+	Lines       []Line `json:"lines"`
 }
 type document struct {
 	Taxes      taxes    `xml:"Impuestos"`
@@ -135,11 +136,15 @@ func parse(body []byte) (Invoice, error) {
 	if err != nil {
 		return empty, err
 	}
+	vatWithheld, err := sumTax(withheld, "002")
+	if err != nil {
+		return empty, err
+	}
 	isr, err := sumTax(withheld, "001")
 	if err != nil {
 		return empty, err
 	}
-	return Invoice{VAT: vat, ISR: isr, UUID: strings.ToUpper(doc.Complement.Stamp.UUID), Date: date.Format("2006-01-02"), Currency: doc.Currency, Total: doc.Total, Type: doc.Type, Issuer: doc.Issuer, Receiver: doc.Receiver, Lines: doc.Lines}, nil
+	return Invoice{VAT: vat, VATWithheld: vatWithheld, ISR: isr, UUID: strings.ToUpper(doc.Complement.Stamp.UUID), Date: date.Format("2006-01-02"), Currency: doc.Currency, Total: doc.Total, Type: doc.Type, Issuer: doc.Issuer, Receiver: doc.Receiver, Lines: doc.Lines}, nil
 }
 
 func Main(ctx openruntimes.Context) openruntimes.Response {

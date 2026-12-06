@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowDownLeft,
   ArrowRight,
@@ -19,6 +19,7 @@ import {
   ReceiptText,
   Search,
   ShoppingBag,
+  Trash2,
   Calculator,
   UsersRound,
   ChartNoAxesCombined,
@@ -26,6 +27,7 @@ import {
 } from 'lucide-react'
 import {
   account,
+  deleteInvoice,
   download,
   listMonth,
   sessionMissing,
@@ -40,6 +42,7 @@ import {
   money,
   monthLabel,
   monthlyTaxes,
+  netVAT,
   missingTaxes,
   partyName,
   today,
@@ -188,10 +191,12 @@ function Detail({
   entry,
   close,
   changed,
+  removed,
 }: {
   entry: Entry
   close: () => void
   changed: (entry: Entry) => void
+  removed: () => void
 }) {
   const [error, setError] = useState(''),
     [busy, setBusy] = useState(false)
@@ -234,6 +239,12 @@ function Detail({
           [
             'IVA trasladado',
             d.vat ? money(units(d.vat), d.currency) : 'Por completar',
+          ],
+          [
+            'IVA retenido',
+            d.vatWithheld
+              ? money(units(d.vatWithheld), d.currency)
+              : 'Por completar',
           ],
           [
             'ISR retenido',
@@ -288,8 +299,26 @@ function Detail({
           {error}
         </p>
       )}
-      {entry.payment !== 'na' && (
-        <div className="actions">
+      <div className="actions">
+        <button
+          disabled={busy}
+          className="secondary danger"
+          onClick={() => {
+            if (
+              confirm(
+                'Se eliminará esta factura y sus archivos originales. Esta acción no se puede deshacer.',
+              )
+            )
+              act(async () => {
+                await deleteInvoice(entry)
+                removed()
+              })
+          }}
+        >
+          <Trash2 size={15} />
+          Eliminar factura
+        </button>
+        {entry.payment !== 'na' && (
           <button
             disabled={busy}
             className="primary"
@@ -306,8 +335,8 @@ function Detail({
               ? 'Marcar como cobrada'
               : 'Volver a marcar por cobrar'}
           </button>
-        </div>
-      )}
+        )}
+      </div>
     </Modal>
   )
 }
@@ -321,10 +350,12 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
   const [reload, refresh] = useState(0),
     [search, setSearch] = useState(''),
     [importing, setImporting] = useState(false),
-    [selected, setSelected] = useState<Entry | null>(null)
+    [selectedId, setSelected] = useState<string | null>(null)
   const [adminOpen, setAdminOpen] = useState(false),
     [taxOpen, setTaxOpen] = useState(false),
     [graphs, setGraphs] = useState(false)
+  // XML files that failed to yield taxes this session; retry only on demand.
+  const failedRecovery = useRef(new Set<string>())
   const [notice, setNotice] = useState(''),
     [accountError, setAccountError] = useState('')
   useEffect(() => {
@@ -341,6 +372,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
               if (!active) break
               if (
                 !missingTaxes(entry) ||
+                failedRecovery.current.has(entry.id) ||
                 !entry.details.attachments.some((f) => f.type === 'XML')
               )
                 continue
@@ -354,8 +386,10 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                         : r,
                     ),
                   )
-              } catch {
-                /* Keep the invoice pending and allow retry from its detail. */
+              } catch (e) {
+                if (sessionMissing(e)) break
+                // Keep the invoice pending and allow retry from its detail.
+                failedRecovery.current.add(entry.id)
               }
             }
           })()
@@ -372,6 +406,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
     }
   }, [month, reload])
   const ready = loaded === month && !error
+  const selected = rows.find((r) => r.id === selectedId) ?? null
   const all = ready ? rows : []
   const purchases = all.filter((e) => e.direction === 'compra'),
     sales = all.filter((e) => e.direction === 'venta'),
@@ -578,15 +613,15 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                             <span className="metric-amount" key={currency}>
                               {t.missingVAT === t.count
                                 ? 'Pendiente'
-                                : money(t.salesVAT - t.purchaseVAT, currency)}
+                                : money(netVAT(t), currency)}
                             </span>
                           ))
                         : '$0.00 MXN'}
                   </strong>
                   <small>
-                    {all.some((e) => !e.details.vat)
+                    {all.some(missingTaxes)
                       ? 'Hay importes pendientes'
-                      : 'IVA de ventas − compras'}
+                      : 'Neto de ventas, compras y retenciones'}
                   </small>
                 </button>
               </div>
@@ -723,7 +758,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                             <td>
                               <button
                                 className="row-link"
-                                onClick={() => setSelected(e)}
+                                onClick={() => setSelected(e.id)}
                               >
                                 <span className="doc-icon">
                                   <FileText size={17} />
@@ -770,7 +805,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                               <button
                                 className="icon"
                                 aria-label={'Ver factura de ' + partyName(e)}
-                                onClick={() => setSelected(e)}
+                                onClick={() => setSelected(e.id)}
                               >
                                 <ChevronRight size={16} />
                               </button>
@@ -793,7 +828,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
           close={() => setTaxOpen(false)}
           select={(e) => {
             setTaxOpen(false)
-            setSelected(e)
+            setSelected(e.id)
           }}
         />
       )}
@@ -816,14 +851,19 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
       )}
       {selected && (
         <Detail
+          key={selected.id}
           entry={selected}
           close={() => setSelected(null)}
           changed={(updated) => {
             setRows((previous) =>
               previous.map((row) => (row.id === updated.id ? updated : row)),
             )
-            setSelected(updated)
             setNotice('Factura actualizada.')
+          }}
+          removed={() => {
+            setRows((previous) => previous.filter((r) => r.id !== selected.id))
+            setSelected(null)
+            setNotice('Factura eliminada.')
           }}
         />
       )}

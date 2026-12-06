@@ -19,6 +19,7 @@ import type {
   Fiscal,
   Payment,
 } from './model'
+import { taxAmount } from './model'
 
 const client = new Client()
   .setEndpoint(
@@ -41,6 +42,19 @@ export async function signIn(email: string, password: string) {
   await account.createEmailPasswordSession({ email, password })
   return account.get()
 }
+// Rows are written by the client, so never trust their amounts when rendering.
+function cleanDetails(d: Details): Details {
+  const valid = (v?: string) => (v && taxAmount.test(v) ? v : undefined)
+  return {
+    ...d,
+    total: valid(d.total) ?? '0',
+    vat: valid(d.vat),
+    vatWithheld: valid(d.vatWithheld),
+    isr: valid(d.isr),
+    lines: Array.isArray(d.lines) ? d.lines : [],
+    attachments: Array.isArray(d.attachments) ? d.attachments : [],
+  }
+}
 export async function listMonth(month: string): Promise<Entry[]> {
   const result: Entry[] = []
   let cursor = ''
@@ -58,7 +72,7 @@ export async function listMonth(month: string): Promise<Entry[]> {
         issued: row.issued,
         direction: row.direction,
         payment: row.payment,
-        details: JSON.parse(row.payload),
+        details: cleanDetails(JSON.parse(row.payload)),
       })
     if (rows.length < 100) break
     cursor = rows[rows.length - 1].$id
@@ -226,18 +240,17 @@ export async function sendAccessLink(email: string) {
       throw e
   }
 }
-export async function saveTaxes(
-  entry: Entry,
-  vat: string,
-  isr: string,
-): Promise<Entry> {
-  const updated = { ...entry, details: { ...entry.details, vat, isr } }
+export type Taxes = Pick<Details, 'vat' | 'vatWithheld' | 'isr'>
+export async function saveTaxes(entry: Entry, taxes: Taxes): Promise<Entry> {
+  // Merge into the stored payload so a second tab's changes are not lost.
+  const stored = await db.getRow({ ...table, rowId: entry.id })
+  const details: Details = { ...JSON.parse(stored.payload), ...taxes }
   await db.updateRow({
     ...table,
     rowId: entry.id,
-    data: { payload: JSON.stringify(updated.details) },
+    data: { payload: JSON.stringify(details) },
   })
-  return updated
+  return { ...entry, payment: stored.payment, details }
 }
 export async function recoverTaxes(entry: Entry): Promise<Entry> {
   const xml = entry.details.attachments.find((f) => f.type === 'XML')
@@ -245,9 +258,22 @@ export async function recoverTaxes(entry: Entry): Promise<Entry> {
   const parsed = await readXML(
     new File([await readOriginal(xml)], xml.name, { type: 'application/xml' }),
   )
-  if (parsed.vat == null || parsed.isr == null)
+  if (parsed.vat == null || parsed.vatWithheld == null || parsed.isr == null)
     throw new Error('El lector del CFDI no devolvió el desglose fiscal.')
-  return saveTaxes(entry, parsed.vat, parsed.isr)
+  return saveTaxes(entry, {
+    vat: parsed.vat,
+    vatWithheld: parsed.vatWithheld,
+    isr: parsed.isr,
+  })
+}
+export async function deleteInvoice(entry: Entry) {
+  // Remove the row first so the ledger never lists missing files.
+  await db.deleteRow({ ...table, rowId: entry.id })
+  await Promise.allSettled(
+    entry.details.attachments.map((f) =>
+      storage.deleteFile({ bucketId, fileId: f.id }),
+    ),
+  )
 }
 
 const receiptTable = { databaseId: table.databaseId, tableId: 'acuses' }

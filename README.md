@@ -8,7 +8,7 @@ Libro mensual de compras y ventas para México. Cada persona entra con su correo
 2. Elige compra o venta y carga los archivos de un comprobante. Se admite un XML CFDI 3.3 o 4.0 de ingreso o egreso, un PDF o ambos. Para un PDF solo, captura los datos manualmente.
 3. Revisa los conceptos y selecciona producto, servicio o ambos. Elige Mercado Libre, Amazon, Syscom u otra plataforma.
 4. En una venta, indica si fue a un cliente o al público en general. Las facturas de ingreso se pueden marcar por cobrar o cobradas.
-5. Consulta el mes correspondiente, busca por contraparte, concepto, plataforma o UUID y abre el detalle para descargar los originales.
+5. Consulta el mes correspondiente, busca por contraparte, concepto, plataforma o UUID y abre el detalle para descargar los originales. Desde el detalle también puedes eliminar una factura importada por error y volver a cargarla.
 
 Las notas de crédito restan del total de compras o ventas. Los totales se calculan por moneda. El seguimiento de cobro registra el estado de la factura completa. La importación extrae los datos del XML y conserva el original, sin hacer validación fiscal ante el SAT.
 
@@ -16,7 +16,7 @@ Las notas de crédito restan del total de compras o ventas. Los totales se calcu
 
 En **Usuarios**, el administrador crea cuentas con nombre y correo. Cada persona recibe un enlace para elegir su contraseña. Desde el inicio de sesión puede pedir otro enlace con **Activar o recuperar mi acceso**.
 
-La tarjeta **IVA acumulado** suma el IVA trasladado en ventas y resta el de compras por mes de emisión y moneda. Su detalle separa el ISR retenido en ventas y compras. El lector usa los impuestos globales del CFDI y evita sumar dos veces los impuestos por concepto. En archivos PDF, un importe vacío sigue pendiente y un cero representa ausencia del impuesto.
+La tarjeta **IVA acumulado** suma el IVA trasladado en ventas y resta el de compras por mes de emisión y moneda. También resta el IVA que te retuvieron tus clientes y suma el que retuviste a tus proveedores. Su detalle separa el ISR retenido en ventas y compras. El lector usa los impuestos globales del CFDI y evita sumar dos veces los impuestos por concepto. En archivos PDF, un importe vacío sigue pendiente y un cero representa ausencia del impuesto.
 
 ## Desarrollo
 
@@ -32,6 +32,7 @@ Usa el endpoint regional y el ID público de tu proyecto en `.env.local`. El pro
 
 ```sh
 npm run build
+npm test
 cd functions/cfdi
 go test ./...
 ```

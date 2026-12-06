@@ -126,8 +126,8 @@ export default function ImportDialog({ userId, initial, close, saved }: Props) {
       setError('Completa el concepto y el nombre del proveedor o cliente.')
       return
     }
-    if (!xml && [fiscal.vat, fiscal.isr].some((v) => v && !taxAmount.test(v))) {
-      setError('Revisa los importes de IVA e ISR.')
+    if (!xml && [fiscal.vat, fiscal.vatWithheld, fiscal.isr].some((v) => v && !taxAmount.test(v))) {
+      setError('Revisa los importes de IVA, IVA retenido e ISR.')
       return
     }
     const details: Details = {
@@ -345,6 +345,19 @@ export default function ImportDialog({ userId, initial, close, saved }: Props) {
                 onChange={(e) => change('vat', e.target.value)}
               />
             </label>
+            <label>
+              IVA retenido
+              <input
+                inputMode="decimal"
+                maxLength={25}
+                readOnly={!!xml}
+                placeholder="Importe o 0"
+                value={fiscal.vatWithheld ?? ''}
+                onChange={(e) => change('vatWithheld', e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="two">
             <label>
               ISR retenido
               <input

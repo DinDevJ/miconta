@@ -17,10 +17,10 @@ npm run dev                    # Vite dev server
 npm run build                  # tsc --noEmit (type check) + vite build → dist/
 ```
 
-Tests (there is no npm test script and no linter configured):
+Tests (no linter is configured):
 
 ```sh
-node --test tests/receipt.test.mjs            # frontend unit tests; imports src/*.ts directly via Node type stripping
+npm test                                      # frontend unit tests (node --test tests/*.test.mjs); imports src/*.ts directly via Node type stripping
 node --test --test-name-pattern="distingue" tests/receipt.test.mjs   # single test
 (cd functions/cfdi && go test ./...)
 (cd functions/usuarios && go test -run TestName ./...)
@@ -50,11 +50,13 @@ No custom backend server: a React 19 + Vite SPA talks directly to **Appwrite Clo
 - `leer-cfdi` (`functions/cfdi`): receives raw CFDI 3.3/4.0 XML (≤ 1 MB), returns the `Fiscal` JSON. Uses global CFDI taxes and avoids double-counting per-line taxes; amounts are handled as `big.Rat` strings. No API scopes; no SAT validation.
 - `gestionar-usuarios` (`functions/usuarios`): admin panel backend (`list`/`create` actions). Executable only by users with label `admin`; re-verifies the caller's session JWT and uses `users.read`/`users.write`. Public sign-up is meant to be blocked at the Appwrite level (see README); new users activate via a password recovery link.
 
+`vercel.json` sets a strict CSP (`connect-src` only allows `*.cloud.appwrite.io`). Adding any external host, inline script/style or CDN requires updating it. Appwrite functions are deployed manually (not via Git), so changing `functions/*` also requires a redeploy (`infra/setup.mjs` or the Appwrite console).
+
 The frontend shows admin UI when `user.labels` includes `admin`, but the real check is the function's execute permission.
 
 ### Domain conventions
 
 - Credit notes (CFDI type `E`) subtract from purchase/sales totals; totals are always computed per currency.
-- "IVA acumulado" = VAT transferred in sales minus VAT in purchases, by issue month and currency; ISR withheld shown separately.
+- "IVA acumulado" (`netVAT` in `model.ts`) = sales VAT − VAT withheld by customers − purchase VAT + VAT the user withheld from suppliers, by issue month and currency; ISR withheld shown separately. Taxes in `Details` are `vat`, `vatWithheld`, `isr`.
 - For manually captured (PDF-only) invoices, an empty tax amount means "pending" while `0` means "no tax" — preserve this distinction (`vat`/`isr` are optional strings).
 - SAT receipt parsing (`parseReceipt.ts`) must leave a field undefined rather than guess when values are ambiguous.

@@ -37,6 +37,26 @@ async function ensure(path, id, definition) {
         )
       }
     }
+    for (const field of [
+      'maximumFileSize',
+      'allowedFileExtensions',
+      'encryption',
+      'antivirus',
+    ]) {
+      if (!(field in definition)) continue
+      if (JSON.stringify(stored[field]) !== JSON.stringify(definition[field]))
+        throw new Error(
+          'El recurso existente ' + id + ' tiene otro valor en ' + field + '.',
+        )
+    }
+    // Existing tables are not migrated: report columns that still need adding.
+    const missing = (definition.columns ?? [])
+      .map((c) => c.key)
+      .filter((key) => !(stored.columns ?? []).some((c) => c.key === key))
+    if (missing.length)
+      throw new Error(
+        'Agrega a la tabla ' + id + ' las columnas: ' + missing.join(', '),
+      )
     return
   }
   if (current.status !== 404)
