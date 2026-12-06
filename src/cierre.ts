@@ -251,3 +251,103 @@ export function declarationWarnings(
     receipt: receipts.has(m),
   }))
 }
+
+// Rounds to whole pesos for amounts to be typed in: up to .50 goes down,
+// from .51 goes up. Symmetric for negatives.
+export function roundPesos(v: bigint): bigint {
+  const abs = v < 0n ? -v : v
+  const rest = abs % ONE
+  const pesos = abs - rest + (rest > ONE / 2n ? ONE : 0n)
+  return v < 0n ? -pesos : pesos
+}
+
+// RESICO monthly ISR rate (millionths: 1% = 10000n) applied to the whole
+// month's base, not by brackets.
+export function resicoRate(base: bigint): { rate: bigint; overLimit: boolean } {
+  const tiers: [bigint, bigint][] = [
+    [25_000_000000n, 10000n],
+    [50_000_000000n, 11000n],
+    [83_333_330000n, 15000n],
+    [208_333_330000n, 20000n],
+    [3_500_000_000000n, 25000n],
+  ]
+  for (const [limit, rate] of tiers) if (base <= limit) return { rate, overLimit: false }
+  return { rate: 25000n, overLimit: true }
+}
+
+export type IsrClose = {
+  base: bigint
+  rate: bigint
+  overLimit: boolean
+  computed: bigint
+  withheld: bigint
+  payable: bigint
+  missingRate: Entry[]
+}
+
+// Sales paid in `month`: base = total − VAT + VAT withheld + ISR withheld,
+// in MXN. Credit notes subtract. Sales without a rate go to `missingRate`.
+export function isrClose(entries: Entry[], month: string): IsrClose {
+  let base = 0n
+  let withheld = 0n
+  const missingRate: Entry[] = []
+  const mxn = (v: bigint, r: bigint) => {
+    const product = v * r
+    const abs = product < 0n ? -product : product
+    const rounded = (abs + ONE / 2n) / ONE
+    return product < 0n ? -rounded : rounded
+  }
+  for (const e of entries) {
+    if (e.direction !== 'venta') continue
+    if (paidDate(e).date?.slice(0, 7) !== month) continue
+    const r = rate(e)
+    if (r === null) {
+      missingRate.push(e)
+      continue
+    }
+    const d = e.details
+    const sign = d.cfdiType === 'E' ? -1n : 1n
+    const isr = units(d.isr || '0')
+    base +=
+      sign *
+      mxn(units(d.total || '0') - units(d.vat || '0') + units(d.vatWithheld || '0') + isr, r)
+    withheld += sign * mxn(isr, r)
+  }
+  const { rate: tasa, overLimit } = resicoRate(base)
+  const product = base * tasa
+  const abs = product < 0n ? -product : product
+  const rounded = (abs + ONE / 2n) / ONE
+  const computed = product < 0n ? -rounded : rounded
+  const payable = computed - withheld
+  return {
+    base,
+    rate: tasa,
+    overLimit,
+    computed,
+    withheld,
+    payable: payable > 0n ? payable : 0n,
+    missingRate,
+  }
+}
+
+export type DeclaredPayment = {
+  vat: bigint
+  isr: bigint | null
+  isrDerived: boolean
+  total: bigint | null
+}
+
+// What the SAT receipt says was paid. A missing ISR is derived as
+// amount − vat only when both are present and amount ≥ vat.
+export function declaredPayment(r: {
+  vat: string
+  isr: string
+  amount: string
+}): DeclaredPayment {
+  const vat = r.vat ? units(r.vat) : 0n
+  const total = r.amount ? units(r.amount) : null
+  if (r.isr) return { vat, isr: units(r.isr), isrDerived: false, total }
+  if (r.amount && r.vat && total !== null && total >= vat)
+    return { vat, isr: total - vat, isrDerived: true, total }
+  return { vat, isr: null, isrDerived: false, total }
+}

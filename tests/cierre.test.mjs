@@ -3,8 +3,10 @@ import test from 'node:test'
 import {
   carryChain,
   declaredCarry,
+  declaredPayment,
   declaredDiff,
   declarationWarnings,
+  isrClose,
   latestByMonth,
   missingDeclarations,
   monthClose,
@@ -12,6 +14,8 @@ import {
   paymentDefaults,
   paymentPatch,
   rate,
+  resicoRate,
+  roundPesos,
   toMXN,
 } from '../src/cierre.ts'
 
@@ -28,6 +32,8 @@ const entry = (opts = {}) => {
     currency = 'MXN',
     exchangeRate,
     noAcreditable,
+    total = '0',
+    isr = '0',
   } = opts
   // An explicit `paymentMethod: undefined` means the invoice has no method.
   const paymentMethod = 'paymentMethod' in opts ? opts.paymentMethod : 'PUE'
@@ -39,7 +45,7 @@ const entry = (opts = {}) => {
     details: {
       uuid: '',
       issued,
-      total: '0',
+      total,
       currency,
       cfdiType,
       issuer: { name: '', rfc: '' },
@@ -51,7 +57,7 @@ const entry = (opts = {}) => {
       attachments: [],
       vat,
       vatWithheld,
-      isr: '0',
+      isr,
       paymentMethod,
       ...(paidOn === undefined ? {} : { paidOn }),
       ...(exchangeRate === undefined ? {} : { exchangeRate }),
@@ -559,4 +565,84 @@ test('declarationWarnings distingue el mes sin acuse del acuse sin saldo a favor
     { month: '2026-11', receipt: true },
   ])
   assert.deepEqual(declarationWarnings(steps, receipts, '2026-09'), [])
+})
+
+test('roundPesos baja hasta 0.50 y sube desde 0.51', () => {
+  assert.equal(roundPesos(129_400000n), 129_000000n)
+  assert.equal(roundPesos(561_500000n), 561_000000n)
+  assert.equal(roundPesos(561_510000n), 562_000000n)
+  assert.equal(roundPesos(-561_510000n), -562_000000n)
+  assert.equal(roundPesos(-561_500000n), -561_000000n)
+})
+
+test('resicoRate aplica la tasa al total de la base', () => {
+  assert.deepEqual(resicoRate(25_000_000000n), { rate: 10000n, overLimit: false })
+  assert.deepEqual(resicoRate(25_000_000001n), { rate: 11000n, overLimit: false })
+  assert.deepEqual(resicoRate(50_000_000000n), { rate: 11000n, overLimit: false })
+  assert.deepEqual(resicoRate(83_333_330000n), { rate: 15000n, overLimit: false })
+  assert.deepEqual(resicoRate(208_333_330000n), { rate: 20000n, overLimit: false })
+  assert.deepEqual(resicoRate(3_500_000_000000n), { rate: 25000n, overLimit: false })
+  assert.deepEqual(resicoRate(3_500_000_000001n), { rate: 25000n, overLimit: true })
+  assert.deepEqual(resicoRate(-5_000000n), { rate: 10000n, overLimit: false })
+})
+
+test('isrClose calcula el ISR sobre las ventas cobradas del mes', () => {
+  const c = isrClose(
+    [
+      entry({ total: '15010.40', vat: '2070.40', vatWithheld: '0', isr: '0', issued: '2026-11-10' }),
+      entry({ direction: 'compra', total: '9999', issued: '2026-11-10' }),
+      entry({ total: '5000', payment: 'abierta', issued: '2026-11-10' }),
+      entry({ total: '5000', issued: '2026-10-10' }),
+    ],
+    '2026-11',
+  )
+  assert.equal(c.base, 12_940_000000n)
+  assert.equal(c.rate, 10000n)
+  assert.equal(c.overLimit, false)
+  assert.equal(c.computed, 129_400000n)
+  assert.equal(c.withheld, 0n)
+  assert.equal(c.payable, 129_400000n)
+  assert.deepEqual(c.missingRate, [])
+})
+
+test('isrClose convierte divisas y marca las ventas sin tipo de cambio', () => {
+  const usd = entry({ total: '116', vat: '16', currency: 'USD', exchangeRate: '17.5', issued: '2026-11-10' })
+  assert.equal(isrClose([usd], '2026-11').base, 1_750_000000n)
+  const sin = entry({ total: '116', vat: '16', currency: 'USD', issued: '2026-11-10' })
+  const c = isrClose([sin], '2026-11')
+  assert.deepEqual(c.missingRate, [sin])
+  assert.equal(c.base, 0n)
+})
+
+test('isrClose resta las notas de crédito y descuenta el ISR retenido', () => {
+  const venta = entry({ total: '11600', vat: '1600', issued: '2026-11-10' })
+  const nota = entry({ cfdiType: 'E', total: '1160', vat: '160', issued: '2026-11-12' })
+  assert.equal(isrClose([venta, nota], '2026-11').base, 9_000_000000n)
+  const ret = entry({ total: '12940', isr: '200', issued: '2026-11-10' })
+  const c = isrClose([ret, entry({ total: '0', issued: '2026-11-10' })], '2026-11')
+  assert.equal(c.base, 13_140_000000n)
+  assert.equal(c.withheld, 200_000000n)
+  const bajo = entry({ total: '13040', isr: '200', issued: '2026-11-10' })
+  // base 13,240 -> 132.40 ; retenido 200 -> a pagar 0
+  const d = isrClose([bajo], '2026-11')
+  assert.equal(d.computed, 132_400000n)
+  assert.equal(d.payable, 0n)
+})
+
+test('declaredPayment lee lo declarado y deriva el ISR si falta', () => {
+  assert.deepEqual(declaredPayment({ vat: '561', isr: '', amount: '690' }), {
+    vat: 561_000000n,
+    isr: 129_000000n,
+    isrDerived: true,
+    total: 690_000000n,
+  })
+  assert.equal(declaredPayment({ vat: '561', isr: '129', amount: '690' }).isrDerived, false)
+  assert.deepEqual(declaredPayment({ vat: '', isr: '', amount: '' }), {
+    vat: 0n,
+    isr: null,
+    isrDerived: false,
+    total: null,
+  })
+  assert.equal(declaredPayment({ vat: '700', isr: '', amount: '690' }).isr, null)
+  assert.equal(declaredPayment({ vat: '', isr: '', amount: '690' }).isr, null)
 })
