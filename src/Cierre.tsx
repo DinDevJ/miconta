@@ -10,9 +10,9 @@ import {
 } from './api'
 import {
   carryChain,
+  declarationWarnings,
   declaredDiff,
   latestByMonth,
-  missingDeclarations,
 } from './cierre'
 import {
   dateLabel,
@@ -35,6 +35,15 @@ const slots = new Map<string, Slot>()
 const listeners = new Set<() => void>()
 // XML files that failed to yield the payment method this session.
 const failedRecovery = new Set<string>()
+// Views outside the close (the ledger) that show recovered invoices.
+const recoveryListeners = new Set<(entry: Entry) => void>()
+
+export function onPaymentRecovered(listener: (entry: Entry) => void) {
+  recoveryListeners.add(listener)
+  return () => {
+    recoveryListeners.delete(listener)
+  }
+}
 
 function emit() {
   for (const listener of listeners) listener()
@@ -56,7 +65,9 @@ export function resetCierre() {
   refreshCierre()
 }
 
-function load(key: string, from: string, month: string) {
+// Entries load from the start: an invoice issued before the opening month
+// can be paid after it. Receipts before the opening month are ignored.
+function load(key: string, receiptsFrom: string, month: string) {
   let slot: Slot = {
     state: 'cargando',
     entries: [],
@@ -71,7 +82,10 @@ function load(key: string, from: string, month: string) {
   }
   slots.set(key, slot)
   emit()
-  Promise.all([listSince(from, month), listReceiptsSince(from, month)])
+  Promise.all([
+    listSince('0000-01', month),
+    listReceiptsSince(receiptsFrom, month),
+  ])
     .then(async ([entries, receipts]) => {
       if (!current()) return
       update({ ...slot, state: 'listo', entries, receipts: latestByMonth(receipts) })
@@ -85,6 +99,7 @@ function load(key: string, from: string, month: string) {
           continue
         try {
           const updated = await recoverPayment(entry)
+          for (const listener of recoveryListeners) listener(updated)
           if (current())
             update({
               ...slot,
@@ -194,13 +209,18 @@ export function CierrePanel({
     settings,
   )
   const diff = step ? declaredDiff(step, receipts.get(month)) : null
-  const lists: [string, Entry[]][] = step
+  const lists: [string, Entry[], string?][] = step
     ? [
         ['Pendientes de fecha de pago', step.close.pending],
         ['Falta tipo de cambio', step.close.missingRate],
         ['Faltan impuestos', step.close.missingTaxes],
         ['No acreditables', step.close.noAcreditable],
         ['Método de pago supuesto', step.close.assumed],
+        [
+          'PPD en moneda extranjera',
+          step.close.foreignPPD,
+          'Se usó el tipo de cambio del CFDI; el correcto podría ser el de la fecha de pago. Verifica con tu contador.',
+        ],
       ]
     : []
   return (
@@ -226,9 +246,12 @@ export function CierrePanel({
           )}
           {step ? (
             <>
-              {missingDeclarations(steps, month).map((m) => (
-                <p key={m} className="error">
-                  Falta declarar {monthLabel(m)}
+              {declarationWarnings(steps, receipts, month).map((w) => (
+                <p key={w.month} className="error">
+                  {w.receipt
+                    ? 'Completa el saldo a favor del acuse de '
+                    : 'Falta declarar '}
+                  {monthLabel(w.month)}
                 </p>
               ))}
               {diff && (
@@ -270,10 +293,11 @@ export function CierrePanel({
                 ))}
               </dl>
               {lists.map(
-                ([title, entries]) =>
+                ([title, entries, hint]) =>
                   entries.length > 0 && (
                     <section key={title}>
                       <h4>{title}</h4>
+                      {hint && <p className="hint">{hint}</p>}
                       <ul className="member-list">
                         {entries.map((e) => (
                           <li key={e.id}>

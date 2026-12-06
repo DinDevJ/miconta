@@ -10,6 +10,7 @@ import { readXML, saveInvoice, validatePDF } from './api'
 import { paymentDefaults } from './cierre'
 import {
   categories,
+  exchangeRateValid,
   taxAmount,
   freshFiscal,
   message,
@@ -83,6 +84,8 @@ export default function ImportDialog({ userId, initial, platforms, close, saved 
     [description, setDescription] = useState('')
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('')
+  // An XML rate is final; without one the user may type it.
+  const [xmlRate, setXMLRate] = useState(false)
   const partyKey = direction === 'compra' ? 'issuer' : 'receiver'
   const change = <K extends keyof Fiscal>(key: K, value: Fiscal[K]) =>
     setFiscal((prev) => ({ ...prev, [key]: value }))
@@ -94,6 +97,7 @@ export default function ImportDialog({ userId, initial, platforms, close, saved 
       if (type === 'XML') {
         const data = await readXML(file)
         setFiscal(data)
+        setXMLRate(!!data.exchangeRate)
         setXML(file)
         setGeneral(data.receiver.rfc === 'XAXX010101000')
       } else {
@@ -133,6 +137,11 @@ export default function ImportDialog({ userId, initial, platforms, close, saved 
       setError('Revisa los importes de IVA, IVA retenido e ISR.')
       return
     }
+    const foreign = fiscal.currency !== 'MXN'
+    if (foreign && fiscal.exchangeRate && !exchangeRateValid(fiscal.exchangeRate)) {
+      setError('Revisa el tipo de cambio.')
+      return
+    }
     // With XML the CFDI method decides; manual capture uses the form fields.
     let payment: Payment, paid: string | undefined
     if (xml) ({ payment, paidOn: paid } = paymentDefaults(fiscal))
@@ -143,8 +152,10 @@ export default function ImportDialog({ userId, initial, platforms, close, saved 
       payment = paidOn ? 'cobrada' : 'abierta'
       paid = paidOn || undefined
     }
+    const { exchangeRate, ...rest } = fiscal
     const details: Details = {
-      ...fiscal,
+      ...rest,
+      ...(foreign && exchangeRate ? { exchangeRate } : {}),
       ...(xml ? {} : { paymentMethod: method }),
       ...(paid ? { paidOn: paid } : {}),
       lines: xml
@@ -224,6 +235,7 @@ export default function ImportDialog({ userId, initial, platforms, close, saved 
                         if (type === 'XML') {
                           setXML(null)
                           setFiscal(freshFiscal())
+                          setXMLRate(false)
                           setGeneral(false)
                         } else setPDF(null)
                       }}
@@ -394,6 +406,19 @@ export default function ImportDialog({ userId, initial, platforms, close, saved 
               />
             </label>
           </div>
+          {fiscal.currency !== 'MXN' && (
+            <label>
+              Tipo de cambio a pesos
+              <input
+                inputMode="decimal"
+                maxLength={25}
+                readOnly={xmlRate}
+                placeholder="Ej. 17.25"
+                value={fiscal.exchangeRate ?? ''}
+                onChange={(e) => change('exchangeRate', e.target.value.trim())}
+              />
+            </label>
+          )}
           {!xml && (
             <p className="hint">
               Puedes completar los impuestos después. Escribe 0 si el

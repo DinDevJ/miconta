@@ -175,7 +175,7 @@ function ReceiptForm({
             <input
               inputMode="decimal"
               maxLength={25}
-              placeholder="Vacío si no hay saldo a favor"
+              placeholder="0 si no queda saldo a favor"
               value={fields.favor}
               onChange={(e) => change('favor', e.target.value)}
             />

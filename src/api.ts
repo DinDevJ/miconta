@@ -19,7 +19,7 @@ import type {
   Fiscal,
   Payment,
 } from './model'
-import { taxAmount } from './model'
+import { exchangeRateValid, taxAmount } from './model'
 import { paymentDefaults, paymentPatch } from './cierre'
 import { readSettings, type Settings } from './settings'
 
@@ -324,6 +324,13 @@ export function setPaid(entry: Entry, paidOn: string | null): Promise<Entry> {
   return updatePayload(entry, (details, payment) =>
     paymentPatch({ ...entry, payment, details }, paidOn),
   )
+}
+export async function setExchangeRate(entry: Entry, rate: string): Promise<Entry> {
+  if (!exchangeRateValid(rate)) throw new Error('Revisa el tipo de cambio.')
+  return updatePayload(entry, (details, payment) => ({
+    payment,
+    details: { ...details, exchangeRate: rate },
+  }))
 }
 export function setNoAcreditable(entry: Entry, value: boolean): Promise<Entry> {
   return updatePayload(entry, (details, payment) => {

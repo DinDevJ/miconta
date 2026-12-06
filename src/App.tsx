@@ -32,6 +32,7 @@ import {
   download,
   listMonth,
   sessionMissing,
+  setExchangeRate,
   setPaid,
   setNoAcreditable,
   recoverPayment,
@@ -47,10 +48,17 @@ import {
   type Settings,
 } from './settings'
 import { paidDate } from './cierre'
-import { CierrePanel, SaldoCard, refreshCierre, resetCierre } from './Cierre'
+import {
+  CierrePanel,
+  SaldoCard,
+  onPaymentRecovered,
+  refreshCierre,
+  resetCierre,
+} from './Cierre'
 import ImportDialog, { Modal } from './ImportDialog'
 import {
   dateLabel,
+  exchangeRateValid,
   message,
   money,
   monthLabel,
@@ -223,7 +231,10 @@ function Detail({
 }) {
   const [error, setError] = useState(''),
     [busy, setBusy] = useState(false)
-  const [paidOn, setPaidOn] = useState(today())
+  const [paidOn, setPaidOn] = useState(
+    () => paidDate(entry).date ?? today(),
+  )
+  const [rate, setRate] = useState(entry.details.exchangeRate ?? '')
   const [editing, setEditing] = useState(false),
     [labels, setLabels] = useState({
       platform: entry.details.platform,
@@ -441,6 +452,46 @@ function Detail({
             Leer método de pago
           </button>
         )}
+      {d.currency !== 'MXN' && (
+        <form
+          className="labels-form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!exchangeRateValid(rate)) {
+              setError('Revisa el tipo de cambio.')
+              return
+            }
+            void act(async () => {
+              changed(await setExchangeRate(entry, rate))
+            })
+          }}
+        >
+          <label>
+            Tipo de cambio a pesos
+            <input
+              inputMode="decimal"
+              maxLength={25}
+              placeholder="Ej. 17.25"
+              value={rate}
+              disabled={busy}
+              onChange={(e) => setRate(e.target.value.trim())}
+            />
+          </label>
+          {!d.exchangeRate && (
+            <p className="hint">
+              Sin tipo de cambio, esta factura no cuenta en el cierre de IVA.
+            </p>
+          )}
+          <div className="actions">
+            <button
+              className="secondary"
+              disabled={busy || !rate || rate === d.exchangeRate}
+            >
+              Guardar tipo de cambio
+            </button>
+          </div>
+        </form>
+      )}
       {missingTaxes(entry) && <TaxEditor entry={entry} changed={changed} />}
       <h4>Archivos originales</h4>
       <div className="downloads">
@@ -482,17 +533,41 @@ function Detail({
           Eliminar factura
         </button>
         {paid.date !== null ? (
-          <button
-            disabled={busy}
-            className="primary"
-            onClick={() =>
-              act(async () => {
-                changed(await setPaid(entry, null))
-              })
-            }
-          >
-            {sale ? 'Volver a marcar por cobrar' : 'Volver a marcar por pagar'}
-          </button>
+          <>
+            <label>
+              {sale ? 'Fecha de cobro' : 'Fecha de pago'}
+              <input
+                type="date"
+                value={paidOn}
+                disabled={busy}
+                onChange={(e) => setPaidOn(e.target.value)}
+              />
+            </label>
+            <button
+              disabled={
+                busy || !paidOn || (paidOn === paid.date && !paid.assumed)
+              }
+              className="secondary"
+              onClick={() =>
+                act(async () => {
+                  changed(await setPaid(entry, paidOn))
+                })
+              }
+            >
+              Guardar fecha
+            </button>
+            <button
+              disabled={busy}
+              className="primary"
+              onClick={() =>
+                act(async () => {
+                  changed(await setPaid(entry, null))
+                })
+              }
+            >
+              {sale ? 'Volver a marcar por cobrar' : 'Volver a marcar por pagar'}
+            </button>
+          </>
         ) : (
           <>
             <label>
@@ -549,6 +624,17 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
     resetCierre()
     return resetCierre
   }, [])
+  // The VAT close may recover a legacy payment method; show it in the ledger.
+  useEffect(
+    () =>
+      onPaymentRecovered((updated) => {
+        setRows((current) =>
+          current.map((r) => (r.id === updated.id ? updated : r)),
+        )
+        setOutside((o) => (o?.id === updated.id ? updated : o))
+      }),
+    [],
+  )
   useEffect(() => {
     let active = true
     setSettingsState('cargando')
