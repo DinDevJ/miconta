@@ -39,11 +39,29 @@ go test ./...
 
 ## Recursos en Appwrite
 
-Las definiciones de la base, tabla, índice, bucket y función están en [infra/resources.json](infra/resources.json). La tabla y el bucket conceden creación a usuarios autenticados. La seguridad por fila y por archivo está activa y las cargas conceden lectura, actualización y eliminación al propietario. La función de lectura del CFDI se ejecuta sin permisos administrativos. La función de altas solo acepta ejecuciones con la etiqueta de servidor `admin`, verifica la sesión de Appwrite y dispone de `users.read` y `users.write`. Las cuentas creadas desde el panel son usuarios normales.
+Las definiciones de la base, tabla, índice, bucket y función están en [infra/resources.json](infra/resources.json). La tabla y el bucket conceden creación a usuarios autenticados. La seguridad por fila y por archivo está activa y las cargas conceden lectura, actualización y eliminación al propietario. La función `leer-cfdi` lee el XML del CFDI para el navegador y también recibe las facturas que envía Muse. Las dos tareas comparten una sola función porque el plan Free de Appwrite solo permite dos. Por eso cualquiera puede ejecutarla (`execute: any`). Leer el XML no toca datos. La API exige un token válido y usa los scopes `users.read`, `rows.read`, `rows.write`, `files.read` y `files.write`. La función de altas solo acepta ejecuciones con la etiqueta de servidor `admin`, verifica la sesión de Appwrite y dispone de `users.read` y `users.write`. Las cuentas creadas desde el panel son usuarios normales.
 
 En un proyecto nuevo de Appwrite, crea la primera cuenta desde **Auth → Users** y asigna la etiqueta `admin` a su ID. Configura la política `user-limit` en 1 para bloquear altas públicas mientras exista esa cuenta. La API de servidor `Users` permite al panel dar de alta a las demás personas. Desactiva los métodos de alta anónima, OTP, Magic URL, teléfono, invitaciones y passkey. Deja activos el acceso por contraseña y JWT. En el firewall del API configura una regla permanente de denegación con las condiciones `method = POST` y `path = /v1/account`. Registra el dominio de la aplicación para que Appwrite acepte los enlaces de recuperación.
 
 Para instalar en un proyecto propio, define `APPWRITE_ENDPOINT`, `APPWRITE_PROJECT_ID` y `APPWRITE_API_KEY` en la terminal y ejecuta `node infra/setup.mjs`. El script requiere `tar` y permisos de lectura y creación de bases, tablas, columnas, índices, buckets, funciones y despliegues. Verifica los permisos de los recursos existentes y despliega la versión de la función incluida en el repositorio. La clave se usa únicamente durante el aprovisionamiento.
+
+## API para Muse
+
+En **Configuración** (engrane junto a tu cuenta) eliges tus plataformas de venta y compra, tu RFC y régimen, y generas el token para Muse. El token solo se muestra una vez. Miconta guarda su hash y no el token.
+
+- Endpoint: `POST https://miconta.danaus.dev/api/v1/facturas`. Vercel lo reenvía a la función en `miconta-facturas.sfo.appwrite.run`.
+- Encabezado: `Authorization: Bearer <token>` o `X-Api-Key: <token>`.
+- Cuerpo `multipart/form-data`: `xml` (obligatorio, hasta 1 MB), `pdf` (opcional, hasta 10 MB), `uuid`, `origen` y `gmail_message_id`.
+- Cuerpo JSON alternativo: `xml_base64`, `pdf_base64`, `uuid`, `origen` y `gmail_message_id`.
+- Respuestas:
+  - `201 created` y `200 duplicate`, con `id` (texto), `uuid` y, al crear, `total` (número).
+  - `401` si el token no es válido.
+  - `413` si un archivo supera el límite.
+  - `415` si el `Content-Type` no es multipart ni JSON.
+  - `422` si el XML no es un CFDI válido, no corresponde a tu RFC o el UUID no coincide.
+- `GET /api/v1/facturas?uuid=<UUID>` responde `200 exists` o `404 not_found`.
+
+Una regla del firewall de Appwrite limita la API a 60 peticiones por hora por IP. Las facturas recibidas quedan con plataforma **Por revisar** hasta que las clasifiques.
 
 ## Frontend en Vercel
 

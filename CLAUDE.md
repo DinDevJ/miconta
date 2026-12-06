@@ -47,7 +47,14 @@ No custom backend server: a React 19 + Vite SPA talks directly to **Appwrite Clo
 
 ### Appwrite functions (Go, `functions/*/main.go`, package `handler`)
 
-- `leer-cfdi` (`functions/cfdi`): receives raw CFDI 3.3/4.0 XML (≤ 1 MB), returns the `Fiscal` JSON. Uses global CFDI taxes and avoids double-counting per-line taxes; amounts are handled as `big.Rat` strings. No API scopes; no SAT validation.
+- `leer-cfdi` (`functions/cfdi`), one function with two routes, because the Appwrite Free plan allows only 2 functions. `execute: ["any"]`.
+  - Any path other than `/api/v1/facturas` (`main.go`): receives raw CFDI 3.3/4.0 XML (≤ 1 MB) from the browser and returns the `Fiscal` JSON. It uses global CFDI taxes and avoids double-counting per-line taxes; amounts are handled as `big.Rat` strings. It reads no data and does no SAT validation.
+  - `/api/v1/facturas` (`api.go`, `request.go`): the API Muse uses to upload invoices it finds in Gmail. It accepts a POST as multipart (`xml`, `pdf`) or as JSON (`xml_base64`, `pdf_base64`), and a GET with `?uuid=`.
+    - Token `mc_<userId>_<secret>` in `Authorization: Bearer` or `X-Api-Key`. Only the sha256 of the secret is stored, in the account prefs (`apiToken.hash`).
+    - Responses: 201 `created`, 200 `duplicate`/`exists`, 401, 413, 415, 422.
+    - It saves the row and files with the owner's permissions, using the dynamic key's scopes (`users.read`, `rows.*`, `files.*`).
+    - Appwrite lowercases the `content-type` value, so the multipart boundary is taken from the body.
+  - Vercel rewrites `/api/v1/facturas` to the function domain `miconta-facturas.sfo.appwrite.run`. A WAF rule limits it to 60 requests/hour per IP.
 - `gestionar-usuarios` (`functions/usuarios`): admin panel backend (`list`/`create` actions). Executable only by users with label `admin`; re-verifies the caller's session JWT and uses `users.read`/`users.write`. Public sign-up is meant to be blocked at the Appwrite level (see README); new users activate via a password recovery link.
 
 `vercel.json` sets a strict CSP (`connect-src` only allows `*.cloud.appwrite.io`). Adding any external host, inline script/style or CDN requires updating it. Appwrite functions are deployed manually (not via Git), so changing `functions/*` also requires a redeploy (`infra/setup.mjs` or the Appwrite console).
