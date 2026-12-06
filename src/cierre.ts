@@ -1,0 +1,193 @@
+// Monthly VAT close on a cash-flow basis (by payment date) and the chain of
+// "saldo a favor" carried from month to month. Amounts are bigint millionths.
+import type { Entry, Fiscal, Payment } from './model.ts'
+import { units } from './model.ts'
+
+const ONE = 1000000n
+
+export function paymentDefaults(f: Fiscal): {
+  payment: Payment
+  paidOn?: string
+} {
+  if (f.paymentMethod === 'PPD') return { payment: 'abierta' }
+  return { payment: 'cobrada', paidOn: f.issued }
+}
+
+export function paidDate(e: Entry): { date: string | null; assumed: boolean } {
+  if (e.payment === 'abierta') return { date: null, assumed: false }
+  if (e.details.paidOn) return { date: e.details.paidOn, assumed: false }
+  const method = e.details.paymentMethod
+  if (method === 'PPD') return { date: null, assumed: false }
+  return { date: e.issued, assumed: !method }
+}
+
+export function rate(e: Entry): bigint | null {
+  if (e.details.currency === 'MXN') return ONE
+  return e.details.exchangeRate ? units(e.details.exchangeRate) : null
+}
+
+// Rounds to the nearest millionth, halves away from zero.
+export function toMXN(amount: string, r: bigint): bigint {
+  const product = units(amount) * r
+  const abs = product < 0n ? -product : product
+  const rounded = (abs + ONE / 2n) / ONE
+  return product < 0n ? -rounded : rounded
+}
+
+export type MonthClose = {
+  month: string
+  salesVAT: bigint
+  salesVATWithheld: bigint
+  purchaseVAT: bigint
+  purchaseVATWithheld: bigint
+  result: bigint
+  included: Entry[]
+  pending: Entry[]
+  missingRate: Entry[]
+  missingTaxes: Entry[]
+  noAcreditable: Entry[]
+  assumed: Entry[]
+}
+
+// `included` holds every entry paid in `month`; the other lists flag the
+// ones among them that did not add to the totals (or whose date is assumed).
+// `pending` holds entries issued by the end of `month` and not paid by then.
+export function monthClose(entries: Entry[], month: string): MonthClose {
+  const close: MonthClose = {
+    month,
+    salesVAT: 0n,
+    salesVATWithheld: 0n,
+    purchaseVAT: 0n,
+    purchaseVATWithheld: 0n,
+    result: 0n,
+    included: [],
+    pending: [],
+    missingRate: [],
+    missingTaxes: [],
+    noAcreditable: [],
+    assumed: [],
+  }
+  for (const e of entries) {
+    const paid = paidDate(e)
+    const paidMonth = paid.date?.slice(0, 7)
+    if (paidMonth !== month) {
+      if (e.issued.slice(0, 7) <= month && (!paidMonth || paidMonth > month))
+        close.pending.push(e)
+      continue
+    }
+    close.included.push(e)
+    if (paid.assumed) close.assumed.push(e)
+    const sale = e.direction === 'venta'
+    if (!sale && e.details.noAcreditable) {
+      close.noAcreditable.push(e)
+      continue
+    }
+    const { vat, vatWithheld, cfdiType } = e.details
+    const r = rate(e)
+    if (!vat || !vatWithheld) close.missingTaxes.push(e)
+    if (r === null) close.missingRate.push(e)
+    if (!vat || !vatWithheld || r === null) continue
+    const sign = cfdiType === 'E' ? -1n : 1n
+    close[sale ? 'salesVAT' : 'purchaseVAT'] += sign * toMXN(vat, r)
+    close[sale ? 'salesVATWithheld' : 'purchaseVATWithheld'] +=
+      sign * toMXN(vatWithheld, r)
+  }
+  // Same formula as netVAT in model.ts.
+  close.result =
+    close.salesVAT -
+    close.salesVATWithheld -
+    close.purchaseVAT +
+    close.purchaseVATWithheld
+  return close
+}
+
+export type DeclaredReceipt = { month: string; vat: string; favor: string }
+
+export function latestByMonth<T extends { month: string }>(
+  receiptsNewestFirst: T[],
+): Map<string, T> {
+  const latest = new Map<string, T>()
+  for (const r of receiptsNewestFirst)
+    if (!latest.has(r.month)) latest.set(r.month, r)
+  return latest
+}
+
+export function declaredCarry(r: DeclaredReceipt): bigint | null {
+  if (r.favor) return units(r.favor)
+  if (r.vat && units(r.vat) > 0n) return 0n
+  return null
+}
+
+export type Opening = { mes: string; monto: string } | null
+
+export type CarryStep = {
+  month: string
+  carriedIn: bigint
+  provisional: boolean
+  close: MonthClose
+  payable: bigint
+  favorOut: bigint
+  computedFavorOut: bigint
+  declared: bigint | null
+  diff: boolean
+}
+
+function nextMonth(month: string) {
+  const year = Number(month.slice(0, 4))
+  const m = Number(month.slice(5, 7))
+  return m === 12
+    ? `${String(year + 1).padStart(4, '0')}-01`
+    : `${month.slice(0, 4)}-${String(m + 1).padStart(2, '0')}`
+}
+
+const max0 = (v: bigint) => (v > 0n ? v : 0n)
+const abs = (v: bigint) => (v < 0n ? -v : v)
+
+export function carryChain(
+  entries: Entry[],
+  receipts: Map<string, DeclaredReceipt>,
+  opening: Opening,
+  target: string,
+): { steps: CarryStep[]; noOpening: boolean } {
+  let month: string
+  let carriedIn = 0n
+  if (opening) {
+    month = nextMonth(opening.mes)
+    const receipt = receipts.get(opening.mes)
+    carriedIn =
+      (receipt ? declaredCarry(receipt) : null) ?? units(opening.monto)
+  } else {
+    month = target
+    for (const e of entries) {
+      const issued = e.issued.slice(0, 7)
+      if (issued < month) month = issued
+    }
+  }
+  let provisional = false
+  const steps: CarryStep[] = []
+  for (; month <= target; month = nextMonth(month)) {
+    const close = monthClose(entries, month)
+    const payable = max0(close.result - carriedIn)
+    const computedFavorOut = max0(carriedIn - close.result)
+    const receipt = receipts.get(month)
+    const declared = receipt ? declaredCarry(receipt) : null
+    let diff = declared !== null && abs(declared - computedFavorOut) > ONE
+    if (receipt?.vat && units(receipt.vat) > 0n)
+      diff ||= abs(units(receipt.vat) - payable) > ONE
+    const favorOut = declared ?? computedFavorOut
+    steps.push({
+      month,
+      carriedIn,
+      provisional,
+      close,
+      payable,
+      favorOut,
+      computedFavorOut,
+      declared,
+      diff,
+    })
+    carriedIn = favorOut
+    provisional = declared === null
+  }
+  return { steps, noOpening: !opening }
+}

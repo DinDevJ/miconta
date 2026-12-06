@@ -1,0 +1,404 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  carryChain,
+  declaredCarry,
+  latestByMonth,
+  monthClose,
+  paidDate,
+  paymentDefaults,
+  rate,
+  toMXN,
+} from '../src/cierre.ts'
+
+let next = 0
+const entry = (opts = {}) => {
+  const {
+    direction = 'venta',
+    cfdiType = 'I',
+    vat = '0',
+    vatWithheld = '0',
+    issued = '2026-10-15',
+    payment = 'cobrada',
+    paidOn,
+    currency = 'MXN',
+    exchangeRate,
+    noAcreditable,
+  } = opts
+  // An explicit `paymentMethod: undefined` means the invoice has no method.
+  const paymentMethod = 'paymentMethod' in opts ? opts.paymentMethod : 'PUE'
+  return {
+    id: 'e' + next++,
+    issued,
+    direction,
+    payment,
+    details: {
+      uuid: '',
+      issued,
+      total: '0',
+      currency,
+      cfdiType,
+      issuer: { name: '', rfc: '' },
+      receiver: { name: '', rfc: '' },
+      lines: [],
+      platform: '',
+      category: '',
+      general: false,
+      attachments: [],
+      vat,
+      vatWithheld,
+      isr: '0',
+      paymentMethod,
+      ...(paidOn === undefined ? {} : { paidOn }),
+      ...(exchangeRate === undefined ? {} : { exchangeRate }),
+      ...(noAcreditable === undefined ? {} : { noAcreditable }),
+    },
+  }
+}
+
+test('paymentDefaults deja abiertas las PPD y cobradas las PUE o sin método', () => {
+  const f = { issued: '2026-10-15' }
+  assert.deepEqual(paymentDefaults({ ...f, paymentMethod: 'PPD' }), {
+    payment: 'abierta',
+  })
+  assert.deepEqual(paymentDefaults({ ...f, paymentMethod: 'PUE' }), {
+    payment: 'cobrada',
+    paidOn: '2026-10-15',
+  })
+  assert.deepEqual(paymentDefaults({ ...f, paymentMethod: '' }), {
+    payment: 'cobrada',
+    paidOn: '2026-10-15',
+  })
+})
+
+test('paidDate sigue la regla de pagada del cierre', () => {
+  assert.equal(paidDate(entry({ payment: 'abierta' })).date, null)
+  assert.deepEqual(
+    paidDate(entry({ payment: 'na', paymentMethod: undefined })),
+    {
+      date: '2026-10-15',
+      assumed: true,
+    },
+  )
+  assert.deepEqual(paidDate(entry({ payment: 'na', paymentMethod: '' })), {
+    date: '2026-10-15',
+    assumed: true,
+  })
+  assert.deepEqual(paidDate(entry({ paymentMethod: 'PUE' })), {
+    date: '2026-10-15',
+    assumed: false,
+  })
+  assert.equal(paidDate(entry({ paymentMethod: 'PPD' })).date, null)
+  assert.deepEqual(
+    paidDate(entry({ paymentMethod: 'PPD', paidOn: '2026-11-03' })),
+    {
+      date: '2026-11-03',
+      assumed: false,
+    },
+  )
+})
+
+test('rate y toMXN convierten con millonésimas y redondeo al más cercano', () => {
+  assert.equal(rate(entry()), 1000000n)
+  assert.equal(
+    rate(entry({ currency: 'USD', exchangeRate: '17.25' })),
+    17250000n,
+  )
+  assert.equal(rate(entry({ currency: 'USD' })), null)
+  assert.equal(rate(entry({ currency: 'USD', exchangeRate: '' })), null)
+  assert.equal(toMXN('10', 17500000n), 175000000n)
+  // 0.000001 × 17.5 = 0.0000175 → 0.000018 (mitad hacia arriba en valor absoluto)
+  assert.equal(toMXN('0.000001', 17500000n), 18n)
+  assert.equal(toMXN('0.000001', 17400000n), 17n)
+})
+
+test('monthClose: ventas menos compras en el mes de pago', () => {
+  const c = monthClose(
+    [
+      entry({ direction: 'venta', vat: '160' }),
+      entry({ direction: 'compra', vat: '60' }),
+    ],
+    '2026-10',
+  )
+  assert.equal(c.salesVAT, 160_000000n)
+  assert.equal(c.purchaseVAT, 60_000000n)
+  assert.equal(c.result, 100_000000n)
+  assert.equal(c.included.length, 2)
+})
+
+test('monthClose: una nota de crédito de venta pagada en el mes resta', () => {
+  const c = monthClose(
+    [
+      entry({ direction: 'venta', vat: '160' }),
+      entry({ direction: 'venta', cfdiType: 'E', vat: '16' }),
+    ],
+    '2026-10',
+  )
+  assert.equal(c.salesVAT, 144_000000n)
+  assert.equal(c.result, 144_000000n)
+})
+
+test('monthClose: retenciones con la fórmula de netVAT', () => {
+  const c = monthClose(
+    [
+      entry({ direction: 'venta', vat: '160', vatWithheld: '106.67' }),
+      entry({ direction: 'compra', vat: '80', vatWithheld: '10' }),
+    ],
+    '2026-10',
+  )
+  assert.equal(c.salesVATWithheld, 106_670000n)
+  assert.equal(c.purchaseVATWithheld, 10_000000n)
+  assert.equal(c.result, -16_670000n)
+})
+
+test('monthClose: una compra No acreditable no resta', () => {
+  const noAcred = entry({
+    direction: 'compra',
+    vat: '60',
+    vatWithheld: '5',
+    noAcreditable: true,
+  })
+  const c = monthClose(
+    [entry({ direction: 'venta', vat: '160' }), noAcred],
+    '2026-10',
+  )
+  assert.equal(c.purchaseVAT, 0n)
+  assert.equal(c.purchaseVATWithheld, 0n)
+  assert.equal(c.result, 160_000000n)
+  assert.deepEqual(c.noAcreditable, [noAcred])
+})
+
+test('monthClose: una venta en USD se convierte con su tipo de cambio', () => {
+  const c = monthClose(
+    [
+      entry({
+        direction: 'venta',
+        vat: '10',
+        currency: 'USD',
+        exchangeRate: '17.5',
+      }),
+    ],
+    '2026-10',
+  )
+  assert.equal(c.salesVAT, 175_000000n)
+  assert.equal(c.result, 175_000000n)
+})
+
+test('monthClose: USD sin tipo de cambio queda en missingRate sin sumar', () => {
+  const usd = entry({ direction: 'venta', vat: '10', currency: 'USD' })
+  const c = monthClose(
+    [entry({ direction: 'venta', vat: '16' }), usd],
+    '2026-10',
+  )
+  assert.equal(c.salesVAT, 16_000000n)
+  assert.deepEqual(c.missingRate, [usd])
+})
+
+test('monthClose: sin IVA o IVA retenido queda en missingTaxes sin sumar', () => {
+  const sinIVA = entry({ direction: 'venta', vat: '' })
+  const sinRet = entry({ direction: 'compra', vat: '30', vatWithheld: '' })
+  const c = monthClose(
+    [entry({ direction: 'venta', vat: '16' }), sinIVA, sinRet],
+    '2026-10',
+  )
+  assert.equal(c.salesVAT, 16_000000n)
+  assert.equal(c.purchaseVAT, 0n)
+  assert.deepEqual(c.missingTaxes, [sinIVA, sinRet])
+})
+
+test('monthClose: el pago supuesto se marca en assumed', () => {
+  const sinMetodo = entry({
+    payment: 'na',
+    paymentMethod: undefined,
+    vat: '16',
+  })
+  const c = monthClose([sinMetodo, entry({ vat: '16' })], '2026-10')
+  assert.equal(c.salesVAT, 32_000000n)
+  assert.deepEqual(c.assumed, [sinMetodo])
+})
+
+test('monthClose: una PPD de octubre pagada en noviembre cuenta en noviembre', () => {
+  const ppd = entry({
+    direction: 'venta',
+    vat: '16',
+    paymentMethod: 'PPD',
+    paidOn: '2026-11-03',
+  })
+  const oct = monthClose([ppd], '2026-10')
+  assert.equal(oct.salesVAT, 0n)
+  assert.deepEqual(oct.included, [])
+  assert.deepEqual(oct.pending, [ppd])
+  const nov = monthClose([ppd], '2026-11')
+  assert.equal(nov.salesVAT, 16_000000n)
+  assert.deepEqual(nov.included, [ppd])
+  assert.deepEqual(nov.pending, [])
+})
+
+test('monthClose: pending incluye las no pagadas emitidas hasta el mes, no las posteriores', () => {
+  const abierta = entry({ payment: 'abierta', issued: '2026-09-20' })
+  const futura = entry({ payment: 'abierta', issued: '2026-11-02' })
+  const c = monthClose([abierta, futura], '2026-10')
+  assert.deepEqual(c.pending, [abierta])
+})
+
+test('latestByMonth se queda con el acuse más reciente de cada mes', () => {
+  const nuevo = { month: '2026-10', vat: '0', favor: '300' }
+  const viejo = { month: '2026-10', vat: '0', favor: '404' }
+  const nov = { month: '2026-11', vat: '5', favor: '' }
+  const m = latestByMonth([nuevo, nov, viejo])
+  assert.equal(m.get('2026-10'), nuevo)
+  assert.equal(m.get('2026-11'), nov)
+  assert.equal(m.size, 2)
+})
+
+test('declaredCarry toma el saldo a favor declarado o 0 si hubo IVA a pagar', () => {
+  assert.equal(
+    declaredCarry({ month: '2026-10', vat: '0', favor: '404' }),
+    404_000000n,
+  )
+  assert.equal(declaredCarry({ month: '2026-10', vat: '120', favor: '' }), 0n)
+  assert.equal(declaredCarry({ month: '2026-10', vat: '0', favor: '' }), null)
+  assert.equal(declaredCarry({ month: '2026-10', vat: '', favor: '' }), null)
+})
+
+const nov100 = () => [
+  entry({ direction: 'venta', vat: '100', issued: '2026-11-10' }),
+]
+
+test('carryChain arrastra el saldo inicial y deja provisional lo no declarado', () => {
+  const { steps, noOpening } = carryChain(
+    nov100(),
+    new Map(),
+    { mes: '2026-10', monto: '404' },
+    '2026-12',
+  )
+  assert.equal(noOpening, false)
+  assert.deepEqual(
+    steps.map((s) => s.month),
+    ['2026-11', '2026-12'],
+  )
+  const [nov, dic] = steps
+  assert.equal(nov.close.result, 100_000000n)
+  assert.equal(nov.carriedIn, 404_000000n)
+  assert.equal(nov.payable, 0n)
+  assert.equal(nov.computedFavorOut, 304_000000n)
+  assert.equal(nov.favorOut, 304_000000n)
+  assert.equal(nov.provisional, false)
+  assert.equal(nov.declared, null)
+  assert.equal(nov.diff, false)
+  assert.equal(dic.carriedIn, 304_000000n)
+  assert.equal(dic.provisional, true)
+})
+
+test('carryChain usa el acuse declarado y avisa la diferencia', () => {
+  const receipts = new Map([
+    ['2026-11', { month: '2026-11', vat: '0', favor: '300' }],
+  ])
+  const { steps } = carryChain(
+    nov100(),
+    receipts,
+    { mes: '2026-10', monto: '404' },
+    '2026-12',
+  )
+  const [nov, dic] = steps
+  assert.equal(nov.declared, 300_000000n)
+  assert.equal(nov.favorOut, 300_000000n)
+  assert.equal(nov.diff, true)
+  assert.equal(dic.carriedIn, 300_000000n)
+  assert.equal(dic.provisional, false)
+})
+
+test('carryChain no avisa diferencias de hasta un peso', () => {
+  const receipts = new Map([
+    ['2026-11', { month: '2026-11', vat: '0', favor: '303' }],
+  ])
+  const { steps } = carryChain(
+    nov100(),
+    receipts,
+    { mes: '2026-10', monto: '404' },
+    '2026-11',
+  )
+  assert.equal(steps[0].diff, false)
+})
+
+test('carryChain compara el IVA a pagar declarado contra el calculado', () => {
+  const entries = [
+    entry({ direction: 'venta', vat: '500', issued: '2026-11-10' }),
+  ]
+  const ok = carryChain(
+    entries,
+    new Map([['2026-11', { month: '2026-11', vat: '96', favor: '' }]]),
+    { mes: '2026-10', monto: '404' },
+    '2026-11',
+  )
+  assert.equal(ok.steps[0].payable, 96_000000n)
+  assert.equal(ok.steps[0].declared, 0n)
+  assert.equal(ok.steps[0].diff, false)
+  const mal = carryChain(
+    entries,
+    new Map([['2026-11', { month: '2026-11', vat: '120', favor: '' }]]),
+    { mes: '2026-10', monto: '404' },
+    '2026-11',
+  )
+  assert.equal(mal.steps[0].diff, true)
+})
+
+test('carryChain: el acuse del mes del saldo inicial manda sobre el monto', () => {
+  const receipts = new Map([
+    ['2026-10', { month: '2026-10', vat: '0', favor: '410' }],
+  ])
+  const { steps } = carryChain(
+    nov100(),
+    receipts,
+    { mes: '2026-10', monto: '404' },
+    '2026-11',
+  )
+  assert.equal(steps[0].carriedIn, 410_000000n)
+  assert.equal(steps[0].provisional, false)
+})
+
+test('carryChain ignora los meses anteriores al saldo inicial', () => {
+  const entries = [
+    ...nov100(),
+    entry({ direction: 'venta', vat: '999', issued: '2026-09-10' }),
+  ]
+  const { steps } = carryChain(
+    entries,
+    new Map(),
+    { mes: '2026-10', monto: '404' },
+    '2026-11',
+  )
+  assert.deepEqual(
+    steps.map((s) => s.month),
+    ['2026-11'],
+  )
+  assert.equal(steps[0].computedFavorOut, 304_000000n)
+})
+
+test('carryChain sin saldo inicial empieza en el primer mes con facturas', () => {
+  const entries = [
+    entry({ direction: 'compra', vat: '50', issued: '2026-10-05' }),
+    entry({ direction: 'venta', vat: '20', issued: '2026-11-10' }),
+  ]
+  const { steps, noOpening } = carryChain(entries, new Map(), null, '2027-01')
+  assert.equal(noOpening, true)
+  assert.deepEqual(
+    steps.map((s) => s.month),
+    ['2026-10', '2026-11', '2026-12', '2027-01'],
+  )
+  assert.equal(steps[0].carriedIn, 0n)
+  assert.equal(steps[0].computedFavorOut, 50_000000n)
+  assert.equal(steps[1].carriedIn, 50_000000n)
+  assert.equal(steps[1].provisional, true)
+  assert.equal(steps[1].computedFavorOut, 30_000000n)
+  assert.equal(steps[3].carriedIn, 30_000000n)
+})
+
+test('carryChain sin facturas ni saldo inicial calcula solo el mes pedido', () => {
+  const { steps, noOpening } = carryChain([], new Map(), null, '2026-12')
+  assert.equal(noOpening, true)
+  assert.deepEqual(
+    steps.map((s) => [s.month, s.carriedIn]),
+    [['2026-12', 0n]],
+  )
+})

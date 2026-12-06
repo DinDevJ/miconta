@@ -14,6 +14,8 @@ export type Fiscal = {
   issuer: Party
   receiver: Party
   lines: Line[]
+  paymentMethod?: 'PUE' | 'PPD' | ''
+  exchangeRate?: string
 }
 export type Attachment = { id: string; name: string; type: 'XML' | 'PDF' }
 export type Details = Fiscal & {
@@ -22,6 +24,8 @@ export type Details = Fiscal & {
   general: boolean
   attachments: Attachment[]
   fuente?: { origen: string; gmailMessageId: string; recibido: string }
+  paidOn?: string
+  noAcreditable?: boolean
 }
 export type Entry = {
   id: string
