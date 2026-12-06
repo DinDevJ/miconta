@@ -459,15 +459,24 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
     [taxOpen, setTaxOpen] = useState(false),
     [graphs, setGraphs] = useState(false)
   const [settings, setSettings] = useState<Settings>(() => readSettings({}))
+  const [settingsState, setSettingsState] = useState<
+      'cargando' | 'listo' | 'error'
+    >('cargando'),
+    [settingsTry, setSettingsTry] = useState(0)
   useEffect(() => {
     let active = true
+    setSettingsState('cargando')
     loadSettings()
-      .then((s) => active && setSettings(s))
-      .catch(() => {})
+      .then((s) => {
+        if (!active) return
+        setSettings(s)
+        setSettingsState('listo')
+      })
+      .catch(() => active && setSettingsState('error'))
     return () => {
       active = false
     }
-  }, [])
+  }, [settingsTry])
   // XML files that failed to yield taxes this session; retry only on demand.
   const failedRecovery = useRef(new Set<string>())
   const [notice, setNotice] = useState(''),
@@ -643,13 +652,31 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
       </aside>
       <main className="workspace">
         {settingsOpen ? (
-          <SettingsPanel
-            userId={user.$id}
-            settings={settings}
-            rows={rows}
-            saved={setSettings}
-            close={() => setSettingsOpen(false)}
-          />
+          settingsState === 'listo' ? (
+            <SettingsPanel
+              userId={user.$id}
+              settings={settings}
+              rows={rows}
+              saved={setSettings}
+              close={() => setSettingsOpen(false)}
+            />
+          ) : (
+            <section className="panel">
+              {settingsState === 'cargando' ? (
+                <p role="status">Cargando configuración…</p>
+              ) : (
+                <>
+                  <p role="alert" className="error">
+                    No se pudo cargar la configuración.
+                  </p>
+                  <button onClick={() => setSettingsTry((n) => n + 1)}>
+                    Reintentar
+                  </button>
+                </>
+              )}
+              <button onClick={() => setSettingsOpen(false)}>Cerrar</button>
+            </section>
+          )
         ) : adminOpen && user.labels?.includes('admin') ? (
           <AdminPanel close={() => setAdminOpen(false)} />
         ) : (
@@ -693,7 +720,18 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                 <div>
                   <h1>{view}</h1>
                 </div>
-                <button className="primary" onClick={() => setImporting(true)}>
+                <button
+                  className="primary"
+                  disabled={settingsState !== 'listo'}
+                  title={
+                    settingsState === 'cargando'
+                      ? 'Cargando configuración…'
+                      : settingsState === 'error'
+                        ? 'No se pudo cargar la configuración'
+                        : undefined
+                  }
+                  onClick={() => setImporting(true)}
+                >
                   <Plus size={17} />
                   Importar factura
                 </button>
@@ -871,6 +909,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                     {!query && view !== 'Por cobrar' && (
                       <button
                         className="text-btn"
+                        disabled={settingsState !== 'listo'}
                         onClick={() => setImporting(true)}
                       >
                         Importar factura <ArrowRight size={14} />

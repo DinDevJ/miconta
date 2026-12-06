@@ -61,7 +61,7 @@ En **Configuración** (engrane junto a tu cuenta) eliges tus plataformas de vent
   - `422` si el XML no es un CFDI válido, no corresponde a tu RFC o el UUID no coincide.
 - `GET /api/v1/facturas?uuid=<UUID>` responde `200 exists` o `404 not_found`.
 
-Una regla del firewall de Appwrite limita la API a 60 peticiones por hora por IP. Las facturas recibidas quedan con plataforma **Por revisar** hasta que las clasifiques.
+Una regla del firewall de Appwrite limita la API a 60 peticiones por hora por IP. El límite es aproximado: Appwrite puede ver la IP de Vercel, así que puede compartirse entre todas las peticiones que pasan por Vercel. Bloquear una cuenta no revoca su token. Si bloqueas una cuenta, revoca también su token de Muse desde su Configuración o borra `apiToken` de sus preferencias en Appwrite. La URL `https://miconta.danaus.dev/api/v1/facturas` (`src/Settings.tsx`) y el destino de la reescritura `miconta-facturas.sfo.appwrite.run` (`vercel.json`) están fijos: quien instale en su propio proyecto debe cambiar ambos. Las facturas recibidas quedan con plataforma **Por revisar** hasta que las clasifiques.
 
 ## Frontend en Vercel
 
