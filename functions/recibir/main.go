@@ -306,7 +306,28 @@ func handle(c client, method string, headers, query map[string]string, body []by
 		cleanup()
 		return 200, map[string]string{"id": id, "uuid": f.UUID, "status": "duplicate"}
 	}
-	cleanup()
+	// La respuesta pudo perderse después de guardar la fila: se revisa antes
+	// de borrar los archivos para no dejarla con adjuntos inexistentes.
+	var stored struct {
+		Payload string `json:"payload"`
+	}
+	switch c.call("GET", rowsPath+"/"+id, "", nil, &stored) {
+	case 200:
+		var existing struct {
+			Attachments []attachment `json:"attachments"`
+		}
+		json.Unmarshal([]byte(stored.Payload), &existing)
+		for _, old := range existing.Attachments {
+			if slices.ContainsFunc(files, func(file attachment) bool { return file.ID == old.ID }) {
+				return 201, map[string]any{"id": id, "uuid": f.UUID, "status": "created", "total": json.Number(f.Total)}
+			}
+		}
+		// La fila existe con otros archivos: llegó antes otra copia.
+		cleanup()
+		return 200, map[string]string{"id": id, "uuid": f.UUID, "status": "duplicate"}
+	case 404:
+		cleanup()
+	}
 	return 500, failure{"No se pudo guardar la factura."}
 }
 

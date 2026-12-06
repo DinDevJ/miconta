@@ -31,6 +31,8 @@ type fake struct {
 	mu           sync.Mutex
 	rfc          string
 	rowExists    bool
+	afterCreate  int  // estado del GET de la fila después de intentar crearla
+	storedFiles  bool // la fila guardada referencia los archivos subidos
 	listRows     []map[string]any
 	createStatus int
 	paths        []string
@@ -60,6 +62,24 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(201)
 		json.NewEncoder(w).Encode(map[string]any{"responseStatusCode": 200, "responseBody": fiscalJSON})
 	case r.Method == "GET" && strings.HasPrefix(r.URL.Path, rowPrefix):
+		if f.created != nil && f.afterCreate != 0 {
+			if f.afterCreate != 200 {
+				w.WriteHeader(f.afterCreate)
+				w.Write([]byte(`{}`))
+				return
+			}
+			var attachments []map[string]string
+			if f.storedFiles {
+				for _, id := range f.uploaded {
+					attachments = append(attachments, map[string]string{"id": id})
+				}
+			} else {
+				attachments = append(attachments, map[string]string{"id": "previo"})
+			}
+			payload, _ := json.Marshal(map[string]any{"attachments": attachments})
+			json.NewEncoder(w).Encode(map[string]any{"$id": strings.TrimPrefix(r.URL.Path, rowPrefix), "payload": string(payload)})
+			return
+		}
 		if f.rowExists {
 			json.NewEncoder(w).Encode(map[string]any{"$id": strings.TrimPrefix(r.URL.Path, rowPrefix)})
 			return
@@ -339,5 +359,45 @@ func TestOtherMethodsRejected(t *testing.T) {
 	defer done()
 	if status, _ := handle(c, "DELETE", goodToken, nil, nil); status != 405 {
 		t.Fatalf("status %d", status)
+	}
+}
+
+func TestLostResponseKeepsStoredRow(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	f.createStatus, f.afterCreate, f.storedFiles = 500, 200, true
+	status, out := post(t, c, nil, true)
+	if status != 201 || out["status"] != "created" || out["total"] != json.Number("1160.00") || len(f.deleted) != 0 {
+		t.Fatalf("status %d, %v, borrados %v", status, out, f.deleted)
+	}
+}
+
+func TestRowCheckFailureKeepsFiles(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	f.createStatus, f.afterCreate = 500, 503
+	status, out := post(t, c, nil, true)
+	if status != 500 || out["error"] == nil || len(f.uploaded) != 2 || len(f.deleted) != 0 {
+		t.Fatalf("status %d, %v, borrados %v", status, out, f.deleted)
+	}
+}
+
+func TestRowCheckNotFoundCleansFiles(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	f.createStatus, f.afterCreate = 500, 404
+	status, _ := post(t, c, nil, true)
+	if status != 500 || len(f.uploaded) != 2 || !slices.Equal(f.deleted, f.uploaded) {
+		t.Fatalf("status %d, subidos %v, borrados %v", status, f.uploaded, f.deleted)
+	}
+}
+
+func TestRowStoredByAnotherCopyIsDuplicate(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	f.createStatus, f.afterCreate = 500, 200
+	status, out := post(t, c, nil, false)
+	if status != 200 || out["status"] != "duplicate" || !slices.Equal(f.deleted, f.uploaded) {
+		t.Fatalf("status %d, %v, borrados %v", status, out, f.deleted)
 	}
 }
