@@ -116,10 +116,10 @@
     "functionId": "leer-cfdi",
     "name": "Leer CFDI",
     "runtime": "go-1.26",
-    "execute": ["users"],
-    "scopes": [],
+    "execute": ["any"],
+    "scopes": ["users.read", "rows.read", "rows.write", "files.read", "files.write"],
     "entrypoint": "main.go",
-    "timeout": 15,
+    "timeout": 30,
     "logging": false
   },
   "adminFunction": {

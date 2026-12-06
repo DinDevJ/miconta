@@ -1,5 +1,5 @@
 // Provision a fresh Appwrite project from the checked-in definitions.
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
@@ -87,14 +87,17 @@ for (const [folder, fn] of [
 ]) {
   await ensure('/functions', fn.functionId, fn)
 
+  const dir = fileURLToPath(
+    new URL('../functions/' + folder + '/', import.meta.url),
+  )
+  // Empaqueta todo el código Go de la función, sin las pruebas.
+  const sources = readdirSync(dir).filter(
+    (name) => name.endsWith('.go') && !name.endsWith('_test.go'),
+  )
   const archive = execFileSync(
     'tar',
-    ['-czf', '-', 'main.go', 'go.mod', 'go.sum'],
-    {
-      cwd: fileURLToPath(
-        new URL('../functions/' + folder + '/', import.meta.url),
-      ),
-    },
+    ['-czf', '-', ...sources, 'go.mod', 'go.sum'],
+    { cwd: dir },
   )
   const form = new FormData()
   form.set(

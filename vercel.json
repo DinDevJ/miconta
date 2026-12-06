@@ -1,5 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/api/v1/facturas",
+      "destination": "https://miconta-facturas.sfo.appwrite.run/api/v1/facturas"
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",
