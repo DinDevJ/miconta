@@ -50,6 +50,12 @@ export function refreshCierre() {
   emit()
 }
 
+// Drop everything learned from the current account (logout or user change).
+export function resetCierre() {
+  failedRecovery.clear()
+  refreshCierre()
+}
+
 function load(key: string, from: string, month: string) {
   let slot: Slot = {
     state: 'cargando',

@@ -47,7 +47,7 @@ import {
   type Settings,
 } from './settings'
 import { paidDate } from './cierre'
-import { CierrePanel, SaldoCard, refreshCierre } from './Cierre'
+import { CierrePanel, SaldoCard, refreshCierre, resetCierre } from './Cierre'
 import ImportDialog, { Modal } from './ImportDialog'
 import {
   dateLabel,
@@ -544,6 +544,11 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
       'cargando' | 'listo' | 'error'
     >('cargando'),
     [settingsTry, setSettingsTry] = useState(0)
+  // The VAT close cache is module-level: never let it outlive this user.
+  useEffect(() => {
+    resetCierre()
+    return resetCierre
+  }, [])
   useEffect(() => {
     let active = true
     setSettingsState('cargando')

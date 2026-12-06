@@ -215,7 +215,11 @@ export function declaredDiff(
   if (!step.diff || !receipt) return null
   if (step.declared !== null && abs(step.declared - step.computedFavorOut) > ONE)
     return { declared: step.declared, computed: step.computedFavorOut }
-  if (receipt.vat && abs(units(receipt.vat) - step.payable) > ONE)
+  if (
+    receipt.vat &&
+    units(receipt.vat) > 0n &&
+    abs(units(receipt.vat) - step.payable) > ONE
+  )
     return { declared: units(receipt.vat), computed: step.payable }
   return null
 }

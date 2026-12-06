@@ -466,3 +466,27 @@ test('missingDeclarations lista los meses sin acuse que vuelven provisional el s
   assert.deepEqual(missingDeclarations(steps, '2026-10'), ['2026-09'])
   assert.deepEqual(missingDeclarations(steps, '2030-01'), [])
 })
+
+test('declaredDiff explica todo step.diff con la misma regla que carryChain', () => {
+  const opening = { mes: '2026-10', monto: '404' }
+  const entries = [entry({ direction: 'venta', vat: '500', issued: '2026-11-10' })]
+  const cases = [
+    { vat: '0', favor: '300' },
+    { vat: '0', favor: '303' },
+    { vat: '0', favor: '302.999999' },
+    { vat: '120', favor: '' },
+    { vat: '97', favor: '' },
+    { vat: '97.000001', favor: '' },
+    { vat: '0', favor: '' },
+    { vat: '', favor: '' },
+    { vat: '96', favor: '5' },
+  ]
+  for (const list of [nov100(), entries])
+    for (const c of cases) {
+      const receipt = { month: '2026-11', ...c }
+      const [step] = carryChain(list, new Map([['2026-11', receipt]]), opening, '2026-11').steps
+      const d = declaredDiff(step, receipt)
+      assert.equal(d !== null, step.diff, JSON.stringify(c))
+      if (d) assert.ok(d.declared - d.computed > 1_000000n || d.computed - d.declared > 1_000000n)
+    }
+})
