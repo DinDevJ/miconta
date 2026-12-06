@@ -199,7 +199,7 @@ func TestCreatesSale(t *testing.T) {
 		t.Fatalf("rowId %v, id %v; se esperaba %s", f.created["rowId"], out["id"], wantID)
 	}
 	data := f.created["data"].(map[string]any)
-	if data["direction"] != "venta" || data["payment"] != "abierta" || data["month"] != "2026-11" || data["issued"] != "2026-11-15" {
+	if data["direction"] != "venta" || data["payment"] != "cobrada" || data["month"] != "2026-11" || data["issued"] != "2026-11-15" {
 		t.Fatalf("data: %v", data)
 	}
 	var perms []string
@@ -240,7 +240,7 @@ func TestPurchaseDirection(t *testing.T) {
 	f.rfc = "rec010101aaa"
 	status, _ := post(t, c, nil, false)
 	data := f.created["data"].(map[string]any)
-	if status != 201 || data["direction"] != "compra" || data["payment"] != "na" || len(f.uploaded) != 1 {
+	if status != 201 || data["direction"] != "compra" || data["payment"] != "cobrada" || len(f.uploaded) != 1 {
 		t.Fatalf("status %d, data %v, archivos %v", status, data, f.uploaded)
 	}
 }
@@ -419,5 +419,42 @@ func TestIsAPIPath(t *testing.T) {
 		if isAPIPath(path) != want {
 			t.Errorf("isAPIPath(%q) debía ser %v", path, want)
 		}
+	}
+}
+
+func postXML(t *testing.T, c client, xml string) (int, map[string]any) {
+	ct, body := uploadXML(t, xml, nil, false)
+	headers := map[string]string{"authorization": goodToken["authorization"], "content-type": ct}
+	status, out := handle(c, "POST", headers, map[string]string{}, body)
+	return status, toMap(t, out)
+}
+
+func storedPayload(t *testing.T, f *fake) (map[string]any, map[string]any) {
+	data := f.created["data"].(map[string]any)
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(data["payload"].(string)), &payload); err != nil {
+		t.Fatal(err)
+	}
+	return data, payload
+}
+
+func TestAPIStoresPaymentPUE(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	f.rfc = "rec010101aaa"
+	status, _ := postXML(t, c, strings.Replace(testXML, `Moneda="MXN"`, `Moneda="MXN" MetodoPago="PUE"`, 1))
+	data, payload := storedPayload(t, f)
+	if status != 201 || data["direction"] != "compra" || data["payment"] != "cobrada" || payload["paidOn"] != "2026-11-15" || payload["paymentMethod"] != "PUE" {
+		t.Fatalf("status %d, data %v, payload %v", status, data, payload)
+	}
+}
+
+func TestAPIStoresPaymentPPD(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	status, _ := postXML(t, c, strings.Replace(testXML, `Moneda="MXN"`, `Moneda="USD" MetodoPago="PPD" TipoCambio="17.250000"`, 1))
+	data, payload := storedPayload(t, f)
+	if _, has := payload["paidOn"]; status != 201 || data["direction"] != "venta" || data["payment"] != "abierta" || has || payload["paymentMethod"] != "PPD" || payload["exchangeRate"] != "17.250000" {
+		t.Fatalf("status %d, data %v, payload %v", status, data, payload)
 	}
 }

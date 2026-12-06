@@ -56,6 +56,8 @@ type fiscal struct {
 	Type     string `json:"cfdiType"`
 	Issuer   party  `json:"issuer"`
 	Receiver party  `json:"receiver"`
+
+	PaymentMethod string `json:"paymentMethod"`
 }
 
 type attachment struct {
@@ -264,9 +266,11 @@ func handle(c client, method string, headers, query map[string]string, body []by
 	}
 
 	// Crear la fila.
-	payment := "na"
-	if direction == "venta" && f.Type == "I" {
+	payment := "cobrada"
+	if f.PaymentMethod == "PPD" {
 		payment = "abierta"
+	} else {
+		doc["paidOn"] = f.Issued
 	}
 	doc["platform"] = porRevisar
 	doc["category"] = porRevisar

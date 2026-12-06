@@ -60,19 +60,24 @@ type Invoice struct {
 	Issuer      Party  `json:"issuer"`
 	Receiver    Party  `json:"receiver"`
 	Lines       []Line `json:"lines"`
+
+	PaymentMethod string `json:"paymentMethod"`
+	ExchangeRate  string `json:"exchangeRate"`
 }
 type document struct {
-	Taxes      taxes    `xml:"Impuestos"`
-	XMLName    xml.Name `xml:"Comprobante"`
-	Version    string   `xml:"Version,attr"`
-	Date       string   `xml:"Fecha,attr"`
-	Total      string   `xml:"Total,attr"`
-	Currency   string   `xml:"Moneda,attr"`
-	Type       string   `xml:"TipoDeComprobante,attr"`
-	Issuer     Party    `xml:"Emisor"`
-	Receiver   Party    `xml:"Receptor"`
-	Lines      []Line   `xml:"Conceptos>Concepto"`
-	Complement struct {
+	Taxes         taxes    `xml:"Impuestos"`
+	XMLName       xml.Name `xml:"Comprobante"`
+	Version       string   `xml:"Version,attr"`
+	Date          string   `xml:"Fecha,attr"`
+	Total         string   `xml:"Total,attr"`
+	Currency      string   `xml:"Moneda,attr"`
+	Type          string   `xml:"TipoDeComprobante,attr"`
+	PaymentMethod string   `xml:"MetodoPago,attr"`
+	ExchangeRate  string   `xml:"TipoCambio,attr"`
+	Issuer        Party    `xml:"Emisor"`
+	Receiver      Party    `xml:"Receptor"`
+	Lines         []Line   `xml:"Conceptos>Concepto"`
+	Complement    struct {
 		Stamp struct {
 			UUID string `xml:"UUID,attr"`
 		} `xml:"http://www.sat.gob.mx/TimbreFiscalDigital TimbreFiscalDigital"`
@@ -120,6 +125,12 @@ func parse(body []byte) (Invoice, error) {
 	if err != nil || !amount.MatchString(doc.Total) || !currency.MatchString(doc.Currency) || !uuid.MatchString(doc.Complement.Stamp.UUID) || doc.Issuer.RFC == "" || doc.Receiver.RFC == "" || len(doc.Lines) == 0 {
 		return empty, errors.New("Revisa que el CFDI tenga fecha, total, moneda, RFC, conceptos y UUID de timbrado.")
 	}
+	if doc.PaymentMethod != "" && doc.PaymentMethod != "PUE" && doc.PaymentMethod != "PPD" {
+		return empty, errors.New("Método de pago no reconocido.")
+	}
+	if doc.ExchangeRate != "" && !amount.MatchString(doc.ExchangeRate) {
+		return empty, errors.New("El tipo de cambio no es válido.")
+	}
 	// Global totals already contain the concepts. Only fall back when a group is absent.
 	transfers, withheld := doc.Taxes.Transfers, doc.Taxes.Withheld
 	if len(transfers) == 0 {
@@ -144,7 +155,7 @@ func parse(body []byte) (Invoice, error) {
 	if err != nil {
 		return empty, err
 	}
-	return Invoice{VAT: vat, VATWithheld: vatWithheld, ISR: isr, UUID: strings.ToUpper(doc.Complement.Stamp.UUID), Date: date.Format("2006-01-02"), Currency: doc.Currency, Total: doc.Total, Type: doc.Type, Issuer: doc.Issuer, Receiver: doc.Receiver, Lines: doc.Lines}, nil
+	return Invoice{VAT: vat, VATWithheld: vatWithheld, ISR: isr, UUID: strings.ToUpper(doc.Complement.Stamp.UUID), Date: date.Format("2006-01-02"), Currency: doc.Currency, Total: doc.Total, Type: doc.Type, Issuer: doc.Issuer, Receiver: doc.Receiver, Lines: doc.Lines, PaymentMethod: doc.PaymentMethod, ExchangeRate: doc.ExchangeRate}, nil
 }
 
 func Main(ctx openruntimes.Context) openruntimes.Response {

@@ -34,3 +34,21 @@ func TestTaxTotals(t *testing.T) {
 		}
 	}
 }
+
+func TestPaymentMethodAndRate(t *testing.T) {
+	withBoth := strings.Replace(sample, `Moneda="MXN"`, `Moneda="USD" MetodoPago="PPD" TipoCambio="17.250000"`, 1)
+	got, err := parse([]byte(withBoth))
+	if err != nil || got.PaymentMethod != "PPD" || got.ExchangeRate != "17.250000" {
+		t.Fatalf("método %q, tipo de cambio %q, error %v", got.PaymentMethod, got.ExchangeRate, err)
+	}
+	got, err = parse([]byte(sample))
+	if err != nil || got.PaymentMethod != "" || got.ExchangeRate != "" {
+		t.Fatalf("sin atributos: método %q, tipo de cambio %q, error %v", got.PaymentMethod, got.ExchangeRate, err)
+	}
+	if _, err = parse([]byte(strings.Replace(sample, `Moneda="MXN"`, `Moneda="MXN" MetodoPago="XYZ"`, 1))); err == nil || err.Error() != "Método de pago no reconocido." {
+		t.Fatalf("método inválido: %v", err)
+	}
+	if _, err = parse([]byte(strings.Replace(sample, `Moneda="MXN"`, `Moneda="MXN" TipoCambio="abc"`, 1))); err == nil || err.Error() != "El tipo de cambio no es válido." {
+		t.Fatalf("tipo de cambio inválido: %v", err)
+	}
+}
