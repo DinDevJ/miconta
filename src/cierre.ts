@@ -283,14 +283,18 @@ export type IsrClose = {
   withheld: bigint
   payable: bigint
   missingRate: Entry[]
+  missingTaxes: Entry[]
 }
 
 // Sales paid in `month`: base = total − VAT + VAT withheld + ISR withheld,
-// in MXN. Credit notes subtract. Sales without a rate go to `missingRate`.
+// in MXN. Credit notes subtract. Sales without a rate go to `missingRate`;
+// sales with VAT, VAT withheld or ISR still pending (empty) go to
+// `missingTaxes`. Neither adds to the base.
 export function isrClose(entries: Entry[], month: string): IsrClose {
   let base = 0n
   let withheld = 0n
   const missingRate: Entry[] = []
+  const missingTaxes: Entry[] = []
   const mxn = (v: bigint, r: bigint) => {
     const product = v * r
     const abs = product < 0n ? -product : product
@@ -300,17 +304,14 @@ export function isrClose(entries: Entry[], month: string): IsrClose {
   for (const e of entries) {
     if (e.direction !== 'venta') continue
     if (paidDate(e).date?.slice(0, 7) !== month) continue
+    const { total, vat, vatWithheld, isr: isrText, cfdiType } = e.details
     const r = rate(e)
-    if (r === null) {
-      missingRate.push(e)
-      continue
-    }
-    const d = e.details
-    const sign = d.cfdiType === 'E' ? -1n : 1n
-    const isr = units(d.isr || '0')
-    base +=
-      sign *
-      mxn(units(d.total || '0') - units(d.vat || '0') + units(d.vatWithheld || '0') + isr, r)
+    if (!vat || !vatWithheld || !isrText) missingTaxes.push(e)
+    if (r === null) missingRate.push(e)
+    if (!vat || !vatWithheld || !isrText || r === null) continue
+    const sign = cfdiType === 'E' ? -1n : 1n
+    const isr = units(isrText)
+    base += sign * mxn(units(total || '0') - units(vat) + units(vatWithheld) + isr, r)
     withheld += sign * mxn(isr, r)
   }
   const { rate: tasa, overLimit } = resicoRate(base)
@@ -327,27 +328,29 @@ export function isrClose(entries: Entry[], month: string): IsrClose {
     withheld,
     payable: payable > 0n ? payable : 0n,
     missingRate,
+    missingTaxes,
   }
 }
 
 export type DeclaredPayment = {
-  vat: bigint
+  vat: bigint | null
   isr: bigint | null
   isrDerived: boolean
   total: bigint | null
 }
 
-// What the SAT receipt says was paid. A missing ISR is derived as
-// amount − vat only when both are present and amount ≥ vat.
+// What the SAT receipt says was paid. An empty VAT is pending (null), not 0.
+// A missing ISR is derived as amount − vat only when both are present and
+// amount ≥ vat.
 export function declaredPayment(r: {
   vat: string
   isr: string
   amount: string
 }): DeclaredPayment {
-  const vat = r.vat ? units(r.vat) : 0n
+  const vat = r.vat ? units(r.vat) : null
   const total = r.amount ? units(r.amount) : null
   if (r.isr) return { vat, isr: units(r.isr), isrDerived: false, total }
-  if (r.amount && r.vat && total !== null && total >= vat)
+  if (vat !== null && total !== null && total >= vat)
     return { vat, isr: total - vat, isrDerived: true, total }
   return { vat, isr: null, isrDerived: false, total }
 }

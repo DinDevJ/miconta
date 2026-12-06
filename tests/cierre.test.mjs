@@ -638,11 +638,37 @@ test('declaredPayment lee lo declarado y deriva el ISR si falta', () => {
   })
   assert.equal(declaredPayment({ vat: '561', isr: '129', amount: '690' }).isrDerived, false)
   assert.deepEqual(declaredPayment({ vat: '', isr: '', amount: '' }), {
-    vat: 0n,
+    vat: null,
     isr: null,
     isrDerived: false,
     total: null,
   })
   assert.equal(declaredPayment({ vat: '700', isr: '', amount: '690' }).isr, null)
   assert.equal(declaredPayment({ vat: '', isr: '', amount: '690' }).isr, null)
+})
+
+test('declaredPayment deja pendiente el IVA vacío y respeta el 0 declarado', () => {
+  assert.deepEqual(declaredPayment({ vat: '', isr: '129', amount: '690' }), {
+    vat: null,
+    isr: 129_000000n,
+    isrDerived: false,
+    total: 690_000000n,
+  })
+  assert.equal(declaredPayment({ vat: '0', isr: '', amount: '' }).vat, 0n)
+  assert.equal(declaredPayment({ vat: '0', isr: '', amount: '129' }).isr, 129_000000n)
+})
+
+test('isrClose deja fuera las ventas con impuestos pendientes', () => {
+  const ok = entry({ total: '11600', vat: '1600', issued: '2026-11-10' })
+  const sinIVA = entry({ total: '11600', vat: '', issued: '2026-11-10' })
+  const sinRet = entry({ total: '11600', vat: '1600', vatWithheld: '', issued: '2026-11-10' })
+  const sinISR = entry({ total: '11600', vat: '1600', isr: '', issued: '2026-11-10' })
+  const compra = entry({ direction: 'compra', total: '11600', vat: '', issued: '2026-11-10' })
+  const otroMes = entry({ total: '11600', vat: '', issued: '2026-10-10' })
+  const c = isrClose([ok, sinIVA, sinRet, sinISR, compra, otroMes], '2026-11')
+  assert.deepEqual(c.missingTaxes, [sinIVA, sinRet, sinISR])
+  assert.equal(c.base, 10_000_000000n)
+  assert.equal(c.withheld, 0n)
+  assert.deepEqual(c.missingRate, [])
+  assert.deepEqual(isrClose([ok], '2026-11').missingTaxes, [])
 })
