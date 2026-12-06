@@ -32,10 +32,8 @@ type upload struct {
 // Las llaves de headers vienen en minúsculas; authorization gana sobre x-api-key.
 func readToken(headers map[string]string) (userID, secret string, ok bool) {
 	raw := ""
-	if auth := strings.TrimSpace(headers["authorization"]); auth != "" {
-		if len(auth) < 7 || !strings.EqualFold(auth[:7], "bearer ") {
-			return "", "", false
-		}
+	auth := strings.TrimSpace(headers["authorization"])
+	if len(auth) >= 7 && strings.EqualFold(auth[:7], "bearer ") {
 		raw = strings.TrimSpace(auth[7:])
 	} else {
 		raw = strings.TrimSpace(headers["x-api-key"])
@@ -107,9 +105,9 @@ func readMultipart(boundary string, body []byte) (upload, int, error) {
 		}
 		switch name {
 		case "xml":
-			up.XML, up.XMLName = data, part.FileName()
+			up.XML, up.XMLName = data, nameOr(part.FileName(), "factura.xml")
 		case "pdf":
-			up.PDF, up.PDFName = data, part.FileName()
+			up.PDF, up.PDFName = data, nameOr(part.FileName(), "factura.pdf")
 		case "uuid":
 			up.UUID = string(data)
 		case "origen":
@@ -160,4 +158,11 @@ func finish(up upload) (upload, int, error) {
 		return up, 422, errors.New("El PDF no es válido: no empieza con %PDF-")
 	}
 	return up, 0, nil
+}
+
+func nameOr(name, def string) string {
+	if name == "" {
+		return def
+	}
+	return name
 }

@@ -21,6 +21,7 @@ func TestReadToken(t *testing.T) {
 		{"bearer sin distinguir mayúsculas", map[string]string{"authorization": "bearer mc_u1_xyz"}, "u1", "xyz", true},
 		{"x-api-key", map[string]string{"x-api-key": "mc_u1_xyz"}, "u1", "xyz", true},
 		{"authorization gana", map[string]string{"authorization": "Bearer mc_a_b", "x-api-key": "mc_c_d"}, "a", "b", true},
+		{"authorization ajeno cae a x-api-key", map[string]string{"authorization": "Basic abc", "x-api-key": "mc_u1_xyz"}, "u1", "xyz", true},
 		{"vacío", map[string]string{}, "", "", false},
 		{"sin prefijo mc_", map[string]string{"authorization": "Bearer otro"}, "", "", false},
 		{"usuario vacío", map[string]string{"authorization": "Bearer mc__x"}, "", "", false},
@@ -68,6 +69,24 @@ func TestReadUploadMultipart(t *testing.T) {
 	if string(up.XML) != "<xml/>" || string(up.PDF) != "%PDF-1.4 x" || up.XMLName != "a.xml" || up.PDFName != "a.pdf" ||
 		up.Origen != "gmail" || up.UUID != "ABC" || up.GmailID != "g1" {
 		t.Fatalf("upload inesperado: %+v", up)
+	}
+}
+
+func TestReadUploadMultipartSinNombre(t *testing.T) {
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	for _, n := range []string{"xml", "pdf"} {
+		fw, _ := w.CreateFormField(n)
+		if n == "xml" {
+			fw.Write([]byte("<x/>"))
+		} else {
+			fw.Write([]byte("%PDF-1"))
+		}
+	}
+	w.Close()
+	up, status, err := readUpload(w.FormDataContentType(), buf.Bytes())
+	if err != nil || status != 0 || up.XMLName != "factura.xml" || up.PDFName != "factura.pdf" {
+		t.Fatalf("status %d err %v up %+v", status, err, up)
 	}
 }
 
