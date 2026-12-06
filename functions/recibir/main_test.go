@@ -1,0 +1,343 @@
+package handler
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+)
+
+const testUUID = "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"
+
+func hexHash(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+var fiscalJSON = `{"vat":"160.00","vatWithheld":"","isr":"","uuid":"` + testUUID + `","issued":"2026-11-15","currency":"MXN","total":"1160.00","cfdiType":"I","issuer":{"name":"Emisor","rfc":"EMI010101AAA"},"receiver":{"name":"Receptor","rfc":"REC010101AAA"},"lines":[{"description":"Servicio","code":"81111500","quantity":"1"}]}`
+
+// fake simula Appwrite y guarda lo que recibe.
+type fake struct {
+	t            *testing.T
+	mu           sync.Mutex
+	rfc          string
+	rowExists    bool
+	listRows     []map[string]any
+	createStatus int
+	paths        []string
+	uploaded     []string
+	uploadPerms  [][]string
+	deleted      []string
+	created      map[string]any
+}
+
+func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.paths = append(f.paths, r.Method+" "+r.URL.Path)
+	if r.Header.Get("X-Appwrite-Key") != "server" || r.Header.Get("X-Appwrite-Project") != "project" {
+		f.t.Errorf("credenciales incorrectas en %s", r.URL.Path)
+	}
+	rowPrefix := "/tablesdb/miconta/tables/facturas/rows/"
+	switch {
+	case r.Method == "GET" && r.URL.Path == "/users/u1/prefs":
+		json.NewEncoder(w).Encode(map[string]any{"rfc": f.rfc, "apiToken": map[string]string{"hash": hexHash("secreto_1"), "creado": "2026-12-01"}})
+	case r.Method == "POST" && r.URL.Path == "/functions/leer-cfdi/executions":
+		var in map[string]any
+		json.NewDecoder(r.Body).Decode(&in)
+		if in["body"] != "<cfdi/>" || in["async"] != false || in["method"] != "POST" {
+			f.t.Errorf("ejecución inesperada: %v", in)
+		}
+		w.WriteHeader(201)
+		json.NewEncoder(w).Encode(map[string]any{"responseStatusCode": 200, "responseBody": fiscalJSON})
+	case r.Method == "GET" && strings.HasPrefix(r.URL.Path, rowPrefix):
+		if f.rowExists {
+			json.NewEncoder(w).Encode(map[string]any{"$id": strings.TrimPrefix(r.URL.Path, rowPrefix)})
+			return
+		}
+		w.WriteHeader(404)
+		w.Write([]byte(`{"message":"not found"}`))
+	case r.Method == "GET" && r.URL.Path == "/tablesdb/miconta/tables/facturas/rows":
+		queries := r.URL.Query()["queries[]"]
+		if !slices.Contains(queries, `{"attribute":"month","method":"equal","values":["2026-11"]}`) {
+			f.t.Errorf("consulta sin filtro de mes: %v", queries)
+		}
+		rows := f.listRows
+		if slices.ContainsFunc(queries, func(q string) bool { return strings.Contains(q, "cursorAfter") }) {
+			rows = nil
+		}
+		json.NewEncoder(w).Encode(map[string]any{"total": len(rows), "rows": rows})
+	case r.Method == "POST" && r.URL.Path == "/storage/buckets/comprobantes/files":
+		if err := r.ParseMultipartForm(32 << 20); err != nil {
+			f.t.Fatalf("multipart inválido: %v", err)
+		}
+		if r.FormValue("fileId") != "unique()" {
+			f.t.Error("fileId debe ser unique()")
+		}
+		f.uploadPerms = append(f.uploadPerms, r.MultipartForm.Value["permissions[]"])
+		id := fmt.Sprintf("file%d", len(f.uploaded)+1)
+		f.uploaded = append(f.uploaded, id)
+		w.WriteHeader(201)
+		json.NewEncoder(w).Encode(map[string]string{"$id": id})
+	case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/storage/buckets/comprobantes/files/"):
+		f.deleted = append(f.deleted, strings.TrimPrefix(r.URL.Path, "/storage/buckets/comprobantes/files/"))
+		w.WriteHeader(204)
+	case r.Method == "POST" && r.URL.Path == "/tablesdb/miconta/tables/facturas/rows":
+		json.NewDecoder(r.Body).Decode(&f.created)
+		status := f.createStatus
+		if status == 0 {
+			status = 201
+		}
+		w.WriteHeader(status)
+		w.Write([]byte(`{}`))
+	default:
+		f.t.Errorf("ruta inesperada: %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(500)
+	}
+}
+
+func newFake(t *testing.T) (*fake, client, func()) {
+	f := &fake{t: t, rfc: " emi010101aaa "}
+	svc := httptest.NewServer(f)
+	return f, client{svc.URL, "project", "server", svc.Client()}, svc.Close
+}
+
+var goodToken = map[string]string{"authorization": "Bearer mc_u1_secreto_1"}
+
+func uploadBody(t *testing.T, fields map[string]string, pdf bool) (string, []byte) {
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, _ := mw.CreateFormFile("xml", "factura.xml")
+	io.WriteString(fw, "<cfdi/>")
+	if pdf {
+		fw, _ = mw.CreateFormFile("pdf", "factura.pdf")
+		io.WriteString(fw, "%PDF-1.4 contenido")
+	}
+	for k, v := range fields {
+		mw.WriteField(k, v)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return mw.FormDataContentType(), buf.Bytes()
+}
+
+func post(t *testing.T, c client, fields map[string]string, pdf bool) (int, map[string]any) {
+	ct, body := uploadBody(t, fields, pdf)
+	headers := map[string]string{"authorization": goodToken["authorization"], "content-type": ct}
+	status, out := handle(c, "POST", headers, map[string]string{}, body)
+	return status, toMap(t, out)
+}
+
+func toMap(t *testing.T, v any) map[string]any {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("respuesta no serializable: %v", err)
+	}
+	var m map[string]any
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if err := d.Decode(&m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func ownPerms(id string) []string {
+	return []string{`read("user:` + id + `")`, `update("user:` + id + `")`, `delete("user:` + id + `")`}
+}
+
+func TestRejectsBadToken(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	ct, body := uploadBody(t, nil, false)
+	status, out := handle(c, "POST", map[string]string{"authorization": "Bearer mc_u1_otro", "content-type": ct}, nil, body)
+	if status != 401 || toMap(t, out)["error"] != "Token inválido." {
+		t.Fatalf("status %d, %v", status, out)
+	}
+	if !slices.Equal(f.paths, []string{"GET /users/u1/prefs"}) {
+		t.Fatalf("rutas: %v", f.paths)
+	}
+}
+
+func TestCreatesSale(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	status, out := post(t, c, map[string]string{"uuid": strings.ToLower(testUUID) + " ", "origen": "gmail", "gmail_message_id": "m1"}, true)
+	if status != 201 || out["status"] != "created" || out["total"] != json.Number("1160.00") || out["uuid"] != testUUID {
+		t.Fatalf("status %d, %v", status, out)
+	}
+	wantID := hexHash("u1|" + testUUID)[:36]
+	if f.created["rowId"] != wantID || out["id"] != wantID {
+		t.Fatalf("rowId %v, id %v; se esperaba %s", f.created["rowId"], out["id"], wantID)
+	}
+	data := f.created["data"].(map[string]any)
+	if data["direction"] != "venta" || data["payment"] != "abierta" || data["month"] != "2026-11" || data["issued"] != "2026-11-15" {
+		t.Fatalf("data: %v", data)
+	}
+	var perms []string
+	for _, p := range f.created["permissions"].([]any) {
+		perms = append(perms, p.(string))
+	}
+	if !slices.Equal(perms, ownPerms("u1")) {
+		t.Fatalf("permisos de la fila: %v", perms)
+	}
+	if len(f.uploaded) != 2 {
+		t.Fatalf("archivos subidos: %v", f.uploaded)
+	}
+	for _, p := range f.uploadPerms {
+		if !slices.Equal(p, ownPerms("u1")) {
+			t.Fatalf("permisos del archivo: %v", p)
+		}
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(data["payload"].(string)), &payload); err != nil {
+		t.Fatal(err)
+	}
+	fuente := payload["fuente"].(map[string]any)
+	if payload["platform"] != "Por revisar" || payload["category"] != "Por revisar" || payload["general"] != false ||
+		fuente["origen"] != "gmail" || fuente["gmailMessageId"] != "m1" || fuente["recibido"] == "" ||
+		payload["uuid"] != testUUID || payload["total"] != "1160.00" || payload["lines"] == nil {
+		t.Fatalf("payload: %v", payload)
+	}
+	attachments := payload["attachments"].([]any)
+	if len(attachments) != 2 || attachments[0].(map[string]any)["type"] != "XML" || attachments[1].(map[string]any)["type"] != "PDF" ||
+		attachments[0].(map[string]any)["id"] != "file1" || attachments[0].(map[string]any)["name"] != "factura.xml" {
+		t.Fatalf("adjuntos: %v", attachments)
+	}
+}
+
+func TestPurchaseDirection(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	f.rfc = "rec010101aaa"
+	status, _ := post(t, c, nil, false)
+	data := f.created["data"].(map[string]any)
+	if status != 201 || data["direction"] != "compra" || data["payment"] != "na" || len(f.uploaded) != 1 {
+		t.Fatalf("status %d, data %v, archivos %v", status, data, f.uploaded)
+	}
+}
+
+func TestUnknownRFC(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	f.rfc = "OTR010101AAA"
+	status, out := post(t, c, nil, true)
+	if status != 422 || out["error"] != "Esta factura no está emitida ni recibida por tu RFC." || len(f.uploaded) != 0 || f.created != nil {
+		t.Fatalf("status %d, %v, archivos %v", status, out, f.uploaded)
+	}
+}
+
+func TestEmptyRFCNeverMatches(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	f.rfc = "  "
+	if status, _ := post(t, c, nil, false); status != 422 || len(f.uploaded) != 0 {
+		t.Fatalf("status %d", status)
+	}
+}
+
+func TestUUIDMismatch(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	status, out := post(t, c, map[string]string{"uuid": "BBBBBBBB-AAAA-AAAA-AAAA-AAAAAAAAAAAA"}, false)
+	if status != 422 || out["error"] != "El UUID no coincide con el XML." || len(f.uploaded) != 0 {
+		t.Fatalf("status %d, %v", status, out)
+	}
+}
+
+func TestDuplicateByRowID(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	f.rowExists = true
+	status, out := post(t, c, nil, true)
+	if status != 200 || out["status"] != "duplicate" || out["id"] != hexHash("u1|" + testUUID)[:36] || len(f.uploaded) != 0 || f.created != nil {
+		t.Fatalf("status %d, %v, archivos %v", status, out, f.uploaded)
+	}
+}
+
+func manualRow(id, owner string) map[string]any {
+	payload, _ := json.Marshal(map[string]any{"uuid": "", "issued": "2026-11-15", "total": "1160",
+		"issuer": map[string]string{"rfc": "emi010101aaa"}, "receiver": map[string]string{"rfc": "REC010101AAA"}})
+	return map[string]any{"$id": id, "$permissions": ownPerms(owner), "month": "2026-11", "issued": "2026-11-15", "payload": string(payload)}
+}
+
+func TestDuplicateManualPDF(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	f.listRows = []map[string]any{manualRow("ajena", "otro"), manualRow("manual1", "u1")}
+	status, out := post(t, c, nil, true)
+	if status != 200 || out["status"] != "duplicate" || out["id"] != "manual1" || len(f.uploaded) != 0 || f.created != nil {
+		t.Fatalf("status %d, %v", status, out)
+	}
+}
+
+func TestManualDuplicateOfOtherUserIgnored(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	f.listRows = []map[string]any{manualRow("ajena", "otro")}
+	status, out := post(t, c, nil, false)
+	if status != 201 || out["status"] != "created" {
+		t.Fatalf("status %d, %v", status, out)
+	}
+}
+
+func TestCleansFilesOnRowFailure(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	f.createStatus = 500
+	status, out := post(t, c, nil, true)
+	if status != 500 || out["error"] == nil {
+		t.Fatalf("status %d, %v", status, out)
+	}
+	if len(f.uploaded) != 2 || !slices.Equal(f.deleted, f.uploaded) {
+		t.Fatalf("subidos %v, borrados %v", f.uploaded, f.deleted)
+	}
+}
+
+func TestRowConflictIsDuplicate(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	f.createStatus = 409
+	status, out := post(t, c, nil, false)
+	if status != 200 || out["status"] != "duplicate" {
+		t.Fatalf("status %d, %v", status, out)
+	}
+}
+
+func TestGetByUUID(t *testing.T) {
+	for _, exists := range []bool{true, false} {
+		f, c, done := newFake(t)
+		f.rowExists = exists
+		status, out := handle(c, "GET", goodToken, map[string]string{"uuid": strings.ToLower(testUUID)}, nil)
+		m := toMap(t, out)
+		wantPath := "GET /tablesdb/miconta/tables/facturas/rows/" + hexHash("u1|" + testUUID)[:36]
+		if !slices.Contains(f.paths, wantPath) {
+			t.Fatalf("rutas: %v", f.paths)
+		}
+		if exists && (status != 200 || m["status"] != "exists" || m["uuid"] != testUUID) {
+			t.Fatalf("status %d, %v", status, m)
+		}
+		if !exists && (status != 404 || m["status"] != "not_found") {
+			t.Fatalf("status %d, %v", status, m)
+		}
+		done()
+	}
+}
+
+func TestOtherMethodsRejected(t *testing.T) {
+	_, c, done := newFake(t)
+	defer done()
+	if status, _ := handle(c, "DELETE", goodToken, nil, nil); status != 405 {
+		t.Fatalf("status %d", status)
+	}
+}
