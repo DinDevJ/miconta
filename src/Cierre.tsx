@@ -12,8 +12,14 @@ import {
   carryChain,
   declarationWarnings,
   declaredDiff,
+  declaredPayment,
+  isrClose,
   latestByMonth,
   nextMonth,
+  roundPesos,
+  type CarryStep,
+  type DeclaredPayment,
+  type IsrClose,
 } from './cierre'
 import {
   dateLabel,
@@ -131,10 +137,15 @@ export function useCierre(month: string, settings: Settings) {
         : null,
     [slot, opening?.mes, opening?.monto, month],
   )
+  const isr = useMemo(
+    () => (slot?.state === 'listo' ? isrClose(slot.entries, month) : null),
+    [slot, month],
+  )
   return {
     state: slot?.state ?? 'cargando',
     error: slot?.error ?? '',
     receipts: slot?.receipts ?? new Map<string, Receipt>(),
+    isr,
     noOpening: !opening,
     step: chain?.steps.find((s) => s.month === month) ?? null,
     steps: chain?.steps ?? [],
@@ -149,6 +160,51 @@ function previousMonth(month: string) {
     : month.slice(0, 5) + String(m - 1).padStart(2, '0')
 }
 
+// What to type in the SAT for the month: the receipt's declared values when
+// the month has one (frozen), otherwise the computed amounts in whole pesos.
+// `isr` is null when it is unknown (régimen other than 626, or not declared).
+type SatPayment = {
+  vat: bigint
+  isr: bigint | null
+  total: bigint
+  declared: DeclaredPayment | null
+}
+
+function satPayment(
+  step: CarryStep | null,
+  isr: IsrClose | null,
+  receipt: Receipt | undefined,
+  resico: boolean,
+): SatPayment | null {
+  if (receipt) {
+    const declared = declaredPayment(receipt)
+    return {
+      vat: declared.vat,
+      isr: declared.isr,
+      total:
+        declared.total ?? roundPesos(declared.vat) + (declared.isr ?? 0n),
+      declared,
+    }
+  }
+  if (!step) return null
+  const vat = roundPesos(step.payable)
+  const isrPayable = resico && isr ? roundPesos(isr.payable) : null
+  return { vat, isr: isrPayable, total: vat + (isrPayable ?? 0n), declared: null }
+}
+
+// Rate in millionths as a percentage: 10000n → "1.00 %".
+function percent(rate: bigint) {
+  const hundredths = rate / 100n
+  return (
+    String(hundredths / 100n) +
+    '.' +
+    String(hundredths % 100n).padStart(2, '0') +
+    ' %'
+  )
+}
+
+const RESICO_MISSING = 'Configura tu régimen RESICO (626) para calcular el ISR'
+
 export function SaldoCard({
   month,
   settings,
@@ -158,31 +214,48 @@ export function SaldoCard({
   settings: Settings
   open: () => void
 }) {
-  const { state, step, noOpening } = useCierre(month, settings)
+  const { state, step, noOpening, receipts, isr } = useCierre(month, settings)
   const name = (m: string) => monthLabel(m).split(' de ')[0]
-  const prev = name(previousMonth(month))
-  const owes = !step || step.payable > 0n || step.computedFavorOut === 0n
-  const label = owes
-    ? 'IVA a pagar de ' + name(month)
-    : 'Saldo a favor para ' + name(nextMonth(month))
-  const amount = step
-    ? money(owes ? step.payable : step.computedFavorOut, 'MXN')
-    : '—'
-  const result = step?.close.result ?? 0n
-  const detail = step
-    ? (result >= 0n
-        ? 'IVA del mes ' + money(result, 'MXN') + ' − '
-        : 'Saldo del mes ' + money(-result, 'MXN') + ' + ') +
-      'saldo a favor de ' +
-      prev +
-      ' ' +
-      money(step.carriedIn, 'MXN')
-    : ''
+  const prevMonth = previousMonth(month)
+  const resico = settings.regimen === '626'
+  const pay = satPayment(step, isr, receipts.get(month), resico)
+  const label = 'A pagar al SAT · ' + name(month)
+  const amount = pay ? money(pay.total, 'MXN') : '—'
+  const favor = !step
+    ? 0n
+    : pay?.declared
+      ? pay.vat === 0n
+        ? step.favorOut
+        : 0n
+      : step.payable === 0n
+        ? step.computedFavorOut
+        : 0n
+  const parts: string[] = []
+  if (pay) {
+    parts.push(
+      favor > 0n
+        ? 'IVA a favor para ' + name(nextMonth(month)) + ' ' + money(favor, 'MXN')
+        : 'IVA ' + money(pay.vat, 'MXN'),
+    )
+    if (pay.declared)
+      parts.push('ISR ' + (pay.isr === null ? '—' : money(pay.isr, 'MXN')))
+    else if (resico) parts.push('ISR ' + money(pay.isr ?? 0n, 'MXN'))
+    else parts.push('ISR sin calcular')
+    if (pay.declared) parts.push('declarado')
+  }
+  if (step && step.carriedIn > 0n)
+    parts.push(
+      'saldo a favor de ' + name(prevMonth) + ' ' + money(step.carriedIn, 'MXN'),
+    )
+  if (step?.provisional && !pay?.declared) parts.push('provisional')
+  const askOpening =
+    noOpening && (!step || step.provisional || !receipts.has(prevMonth))
+  if (step && askOpening) parts.push('Captura tu saldo a favor inicial')
   return (
     <button
       className="summary-card gradient-card neutral"
       onClick={open}
-      aria-label={label + ': ' + amount + ', ver cierre de IVA'}
+      aria-label={label + ': ' + amount + ', ver pago mensual al SAT'}
     >
       <div>
         <span className="metric-icon">
@@ -198,13 +271,11 @@ export function SaldoCard({
           ? 'Cargando'
           : state === 'error'
             ? 'No se pudo calcular'
-            : !step
+            : !step && !pay
               ? noOpening
                 ? 'Captura tu saldo a favor inicial'
                 : 'No hay datos para este mes.'
-              : detail +
-                (step.provisional ? ' · provisional' : '') +
-                (noOpening ? ' · Captura tu saldo a favor inicial' : '')}
+              : parts.join(' · ')}
       </small>
     </button>
   )
@@ -221,15 +292,30 @@ export function CierrePanel({
   close: () => void
   select: (e: Entry) => void
 }) {
-  const { state, error, receipts, noOpening, step, steps } = useCierre(
+  const { state, error, receipts, noOpening, step, steps, isr } = useCierre(
     month,
     settings,
   )
-  const diff = step ? declaredDiff(step, receipts.get(month)) : null
+  const receipt = receipts.get(month)
+  const resico = settings.regimen === '626'
+  const diff = step ? declaredDiff(step, receipt) : null
+  const pay = satPayment(step, isr, receipt, resico)
+  const isrDiff =
+    resico &&
+    isr &&
+    pay?.declared?.isr != null &&
+    (pay.declared.isr - roundPesos(isr.payable) > 1_000_000n ||
+      roundPesos(isr.payable) - pay.declared.isr > 1_000_000n)
+      ? { declared: pay.declared.isr, computed: roundPesos(isr.payable) }
+      : null
+  const missingRate = step ? [...step.close.missingRate] : []
+  if (resico && isr)
+    for (const e of isr.missingRate)
+      if (!missingRate.some((m) => m.id === e.id)) missingRate.push(e)
   const lists: [string, Entry[], string?][] = step
     ? [
         ['Pendientes de fecha de pago', step.close.pending],
-        ['Falta tipo de cambio', step.close.missingRate],
+        ['Falta tipo de cambio', missingRate],
         ['Faltan impuestos', step.close.missingTaxes],
         ['No acreditables', step.close.noAcreditable],
         ['Método de pago supuesto', step.close.assumed],
@@ -241,7 +327,7 @@ export function CierrePanel({
       ]
     : []
   return (
-    <Modal title="Cierre de IVA" close={close}>
+    <Modal title="Pago mensual al SAT" close={close}>
       <p className="hint">
         {monthLabel(month)} · Por fecha de pago, en pesos mexicanos.
       </p>
@@ -277,6 +363,13 @@ export function CierrePanel({
                   {money(diff.computed, 'MXN')}
                 </p>
               )}
+              {isrDiff && (
+                <p className="error">
+                  Declaraste ISR {money(isrDiff.declared, 'MXN')}, miconta
+                  calcula {money(isrDiff.computed, 'MXN')}
+                </p>
+              )}
+              <h4>IVA</h4>
               <dl>
                 {(
                   [
@@ -309,6 +402,57 @@ export function CierrePanel({
                   </div>
                 ))}
               </dl>
+              <h4>ISR (RESICO)</h4>
+              {!resico ? (
+                <p className="hint">{RESICO_MISSING}</p>
+              ) : (
+                isr && (
+                  <>
+                    {isr.overLimit && (
+                      <p className="error">Superas el límite de RESICO</p>
+                    )}
+                    <dl>
+                      {(
+                        [
+                          ['Ingresos cobrados sin IVA', money(isr.base, 'MXN')],
+                          ['Tasa', percent(isr.rate)],
+                          ['ISR del mes', money(isr.computed, 'MXN')],
+                          ['ISR que te retuvieron', money(isr.withheld, 'MXN')],
+                          ['ISR a pagar', money(isr.payable, 'MXN')],
+                        ] as [string, string][]
+                      ).map(([label, value]) => (
+                        <div key={label}>
+                          <dt>{label}</dt>
+                          <dd>{value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </>
+                )
+              )}
+              {pay && (
+                <>
+                  <h4>A capturar en el SAT</h4>
+                  {pay.declared && <p className="hint">Declarado (acuse)</p>}
+                  <dl>
+                    {(
+                      [
+                        ['IVA', money(pay.vat, 'MXN')],
+                        ['ISR', pay.isr === null ? '—' : money(pay.isr, 'MXN')],
+                        ['Total', money(pay.total, 'MXN')],
+                      ] as [string, string][]
+                    ).map(([label, value]) => (
+                      <div key={label}>
+                        <dt>{label}</dt>
+                        <dd>{value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  {pay.declared?.isrDerived && (
+                    <p className="hint">ISR derivado del total del acuse</p>
+                  )}
+                </>
+              )}
               {lists.map(
                 ([title, entries, hint]) =>
                   entries.length > 0 && (

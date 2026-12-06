@@ -36,7 +36,7 @@ export function TaxReport({
       </p>
       {openCierre && (
         <button className="secondary" onClick={openCierre}>
-          Ver cierre de IVA por fecha de pago
+          Ver pago mensual al SAT
         </button>
       )}
       {groups.map(([currency, t]) => (

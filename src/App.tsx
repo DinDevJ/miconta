@@ -991,7 +991,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                     disabled
                   >
                     <div>
-                      <b>Saldo a favor</b>
+                      <b>A pagar al SAT</b>
                     </div>
                     <strong>—</strong>
                     <small>
