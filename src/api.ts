@@ -379,6 +379,7 @@ export type ReceiptFields = {
   amount: string
   vat: string
   favor: string
+  isr: string
   captureLine: string
   dueDate: string
 }
@@ -409,6 +410,7 @@ async function listReceiptsWhere(filters: string[]): Promise<Receipt[]> {
         amount: row.amount,
         vat: row.vat || '',
         favor: row.favor || '',
+        isr: row.isr || '',
         paid: row.paid === true,
         captureLine: row.captureLine || '',
         dueDate: row.dueDate || '',

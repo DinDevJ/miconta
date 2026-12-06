@@ -35,13 +35,14 @@ function ReceiptForm({
   close: () => void
   saved: (month: string) => void
 }) {
-  const initial = { month, amount: '', vat: '', favor: '', dueDate: '', captureLine: '' }
+  const initial = { month, amount: '', vat: '', isr: '', favor: '', dueDate: '', captureLine: '' }
   const [fields, setFields] = useState<ReceiptFields>(
     receipt
       ? {
           month,
           amount: receipt.amount,
           vat: receipt.vat,
+          isr: receipt.isr,
           favor: receipt.favor,
           dueDate: receipt.dueDate,
           captureLine: receipt.captureLine,
@@ -79,6 +80,7 @@ function ReceiptForm({
         month: found.month || month,
         amount: found.amount ?? '',
         vat: found.vat ?? '',
+        isr: found.isr ?? '',
         favor: found.favor ?? '',
         captureLine: found.captureLine ?? '',
         dueDate: found.dueDate ?? '',
@@ -104,6 +106,10 @@ function ReceiptForm({
     const line = fields.captureLine.replace(/\s+/g, '').toUpperCase()
     if (line && !/^[A-Z0-9]{20}$/.test(line)) {
       setError('La línea de captura debe tener 20 letras o números.')
+      return
+    }
+    if (fields.isr && !taxAmount.test(fields.isr)) {
+      setError('Revisa el ISR declarado a pagar.')
       return
     }
     if (fields.favor && !taxAmount.test(fields.favor)) {
@@ -170,6 +176,16 @@ function ReceiptForm({
               </label>
             ))}
           </div>
+          <label>
+            ISR declarado a pagar (MXN, opcional)
+            <input
+              inputMode="decimal"
+              maxLength={25}
+              placeholder="Vacío si no lo declaraste"
+              value={fields.isr}
+              onChange={(e) => change('isr', e.target.value)}
+            />
+          </label>
           <label>
             Saldo a favor que queda (MXN, opcional)
             <input

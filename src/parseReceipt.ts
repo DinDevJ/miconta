@@ -57,7 +57,7 @@ export function receiptSuggestions(raw: string): Partial<ReceiptFields> {
     'retenciones',
   )
   const vatLabel = '(?:impuesto al valor agregado|\\bIVA)\\s+'
-  const vatBlocks = text
+  const conceptBlocks = text
     .split(/concepto de pago\s*\d*\s*:/i)
     .slice(1)
     .map(
@@ -65,10 +65,14 @@ export function receiptSuggestions(raw: string): Partial<ReceiptFields> {
         section.split(/linea de captura|importe total a pagar|detalle del pago/i)[0],
     )
     .filter(
-      (block) =>
-        /^(?:\s*impuesto al valor agregado|\s*IVA\b)/i.test(block) &&
-        !/reten|retencion/i.test(block.split(/a cargo|cantidad|a favor/i)[0]),
+      (block) => !/reten/i.test(block.split(/a cargo|cantidad|a favor/i)[0]),
     )
+  const vatBlocks = conceptBlocks.filter((block) =>
+    /^(?:\s*impuesto al valor agregado|\s*IVA\b)/i.test(block),
+  )
+  const isrBlocks = conceptBlocks.filter((block) =>
+    /^(?:\s*impuesto sobre la renta|\s*ISR\b)/i.test(block),
+  )
   const vatOnly = (direct: string, inBlock: string) => {
     const amounts = new Set<string>()
     const value = uniqueAmount(ownVAT, vatLabel + '(?:' + direct + ')')
@@ -86,6 +90,12 @@ export function receiptSuggestions(raw: string): Partial<ReceiptFields> {
     'saldo a favor|cantidad a favor',
   )
   if (favor !== undefined) fields.favor = favor
+  const isrAmounts = new Set<string>()
+  for (const block of isrBlocks) {
+    const v = uniqueAmount(block, 'cantidad a pagar|importe a pagar')
+    if (v !== undefined) isrAmounts.add(v)
+  }
+  if (isrAmounts.size === 1) fields.isr = [...isrAmounts][0]
   const period = text.match(
     /periodo(?: de la declaracion)?\s*:\s*([a-z]+)\b(?:\s+(?:de\s+)?(20\d{2}))?/i,
   )

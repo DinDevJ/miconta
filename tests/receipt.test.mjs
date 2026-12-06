@@ -11,6 +11,7 @@ test('extrae el IVA propio y el total correspondientes al periodo declarado', ()
   Línea de captura: 1234 ABCD 5678 EFGH 9012 Importe total a pagar: $2,200 Vigente hasta el 17 de diciembre de 2026`)
   assert.deepEqual(r, {
     vat: '2000',
+    isr: '150',
     amount: '2200',
     month: '2026-11',
     captureLine: '1234ABCD5678EFGH9012',
@@ -66,5 +67,29 @@ test('toma el saldo a favor solo del IVA propio, no del ISR ni de retenciones', 
   assert.equal(
     receiptSuggestions('ISR Saldo a favor: 150 IVA Saldo a favor: 404').favor,
     '404',
+  )
+})
+
+test('sugiere el ISR del bloque de ISR sin afectar el IVA', () => {
+  const r = receiptSuggestions(`Concepto de pago 1: ISR Cantidad a pagar: 129
+  Concepto de pago 2: Impuesto al Valor Agregado Cantidad a pagar: 561`)
+  assert.equal(r.isr, '129')
+  assert.equal(r.vat, '561')
+})
+
+test('omite el ISR ambiguo, ausente o de retenciones', () => {
+  assert.equal(
+    receiptSuggestions(`Concepto de pago 1: ISR Cantidad a pagar: 129
+    Concepto de pago 2: Impuesto sobre la renta Cantidad a pagar: 130`).isr,
+    undefined,
+  )
+  assert.equal(
+    receiptSuggestions('Concepto de pago 1: IVA Cantidad a pagar: 561').isr,
+    undefined,
+  )
+  assert.equal(
+    receiptSuggestions('Concepto de pago 1: ISR retenciones Cantidad a pagar: 9')
+      .isr,
+    undefined,
   )
 })
