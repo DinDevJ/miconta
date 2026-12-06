@@ -1,0 +1,60 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project
+
+miconta is a private monthly purchase/sales ledger for Mexico (CFDI invoices). The UI, user-facing strings, error messages, README and commit messages are all in Spanish — keep new text in Spanish. The issue date of an invoice (`issued`) determines its month.
+
+## Commands
+
+Requires Node.js ≥ 22.12 and npm. Go functions target the Appwrite `go-1.26` runtime (`go.mod` declares 1.23).
+
+```sh
+npm ci
+cp .env.example .env.local     # VITE_APPWRITE_ENDPOINT, VITE_APPWRITE_PROJECT_ID
+npm run dev                    # Vite dev server
+npm run build                  # tsc --noEmit (type check) + vite build → dist/
+```
+
+Tests (there is no npm test script and no linter configured):
+
+```sh
+node --test tests/receipt.test.mjs            # frontend unit tests; imports src/*.ts directly via Node type stripping
+node --test --test-name-pattern="distingue" tests/receipt.test.mjs   # single test
+(cd functions/cfdi && go test ./...)
+(cd functions/usuarios && go test -run TestName ./...)
+```
+
+Code imported by `tests/*.mjs` must be pure TypeScript with no Vite-only imports (e.g. `?url`) — that is why PDF text extraction (`readReceipt.ts`, uses pdfjs worker) is separated from the parsing logic (`parseReceipt.ts`, tested).
+
+Provisioning a new Appwrite project (needs `tar`): `APPWRITE_ENDPOINT=... APPWRITE_PROJECT_ID=... APPWRITE_API_KEY=... node infra/setup.mjs`. It creates resources from `infra/resources.json`, refuses to continue if an existing resource's permissions differ from the definitions, and deploys both Go functions.
+
+## Architecture
+
+No custom backend server: a React 19 + Vite SPA talks directly to **Appwrite Cloud** via the `appwrite` web SDK. Frontend deploys to Vercel (root dir, `npm run build`, output `dist`).
+
+- `src/api.ts` — the only module that talks to Appwrite (Account, TablesDB, Storage, Functions). Endpoint/project fall back to hardcoded defaults if env vars are missing. All other components go through it.
+- `src/model.ts` — shared types (`Fiscal`, `Details`, `Entry`, `Direction`, `Payment`) and formatting helpers.
+- `src/App.tsx` — app shell, auth flow, month navigation, views; delegates to `ImportDialog`, `Analytics`, `Taxes`, `Receipts` (SAT monthly acknowledgements), `AdminPanel`, `Access` (activation/recovery links).
+
+### Data model (database `miconta`)
+
+- Table `facturas`: only `month`, `issued`, `direction` (`compra`/`venta`), `payment` (`abierta`/`cobrada`/`na`) are real columns (indexed/queryable). Everything else — parties, lines, taxes, platform, category, attachments — is a JSON blob in the `payload` mediumtext column (`Details` type). Adding a field to an invoice usually means changing `Details`/`Fiscal` in `model.ts`, not the schema.
+- Table `acuses`: SAT monthly declaration PDFs with extracted VAT, amount, capture line, due date and `paid` flag.
+- Bucket `comprobantes`: original XML/PDF files.
+- Privacy relies on Appwrite row/file security: tables and bucket only grant `create("users")`; each created row/file gets read/update/delete for `Role.user(<owner>)`. Keep passing these permissions on every create in `api.ts`. Schema changes go in `infra/resources.json` (and `setup.mjs` if new resource types).
+
+### Appwrite functions (Go, `functions/*/main.go`, package `handler`)
+
+- `leer-cfdi` (`functions/cfdi`): receives raw CFDI 3.3/4.0 XML (≤ 1 MB), returns the `Fiscal` JSON. Uses global CFDI taxes and avoids double-counting per-line taxes; amounts are handled as `big.Rat` strings. No API scopes; no SAT validation.
+- `gestionar-usuarios` (`functions/usuarios`): admin panel backend (`list`/`create` actions). Executable only by users with label `admin`; re-verifies the caller's session JWT and uses `users.read`/`users.write`. Public sign-up is meant to be blocked at the Appwrite level (see README); new users activate via a password recovery link.
+
+The frontend shows admin UI when `user.labels` includes `admin`, but the real check is the function's execute permission.
+
+### Domain conventions
+
+- Credit notes (CFDI type `E`) subtract from purchase/sales totals; totals are always computed per currency.
+- "IVA acumulado" = VAT transferred in sales minus VAT in purchases, by issue month and currency; ISR withheld shown separately.
+- For manually captured (PDF-only) invoices, an empty tax amount means "pending" while `0` means "no tax" — preserve this distinction (`vat`/`isr` are optional strings).
+- SAT receipt parsing (`parseReceipt.ts`) must leave a field undefined rather than guess when values are ambiguous.
