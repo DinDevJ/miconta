@@ -30,6 +30,20 @@ La tarjeta **A pagar al SAT** y el panel **Pago mensual al SAT** (también desde
 - **Un mes con acuse queda congelado:** se muestran el IVA, el ISR y el total del acuse. Si el acuse no trae ISR, se toma total − IVA (marcado "derivado del total"). Un IVA vacío en el acuse se muestra pendiente, no como $0.
 - Si lo declarado difiere del cálculo en más de $1, el panel lo avisa. Verifica los nombres de los campos con tu contador o en el portal del SAT.
 
+## Libro anual
+
+La vista **Libro anual**, junto a *Libro mensual*, muestra el año elegido con el selector `‹ 2026 ›`. Es para preparar la declaración anual de RESICO (régimen 626). Verifica las cifras con tu contador.
+
+- **Fecha de alta en RESICO:** se captura en Configuración. Los meses anteriores aparecen en gris con el estatus *Antes del alta* y no entran en el Total, la base, la tasa ni el simulador, ni generan avisos de acuse faltante. Si hubo ventas en esos meses, el libro lo avisa. Sin fecha de alta, ningún mes queda fuera.
+- **Estatus de cada mes:** *Pendiente* (sin acuse), *Presentada sin pago* (el acuse no está marcado como pagado o le falta la fecha de pago o el folio) y *Pagada*. Cuenta siempre el **último acuse** del mes. Un mes con dos o más acuses lleva la marca "Más de un acuse: revisa".
+- **Pago del acuse:** en el panel *Declaración mensual del SAT* del libro mensual, al marcar **Ya pagué este mes** se capturan la fecha de pago en banco y el folio de operación. Sin los dos, el mes no cuenta como pagado. Las columnas `paidOn` y `folio` de la tabla `acuses` se crean a mano en un proyecto existente de Appwrite.
+- **Tabla de enero a diciembre:** ingresos cobrados sin IVA separados en persona física y persona moral (RFC del receptor de 13 o 12 caracteres), ISR, ISR retenido, IVA declarado, saldo a favor de IVA y compras del mes. Los ingresos de cada mes son la base del panel *Pago mensual al SAT*, así que ambos cuadran. En los meses, la columna *ISR pagado* muestra el ISR del acuse con su estatus. La fila **Total** suma solo el ISR de los meses *Pagada*. Sin acuse, el IVA sale del cálculo y se marca como provisional.
+- **Simulador del ISR anual (art. 113-F LISR):** la tasa se aplica al total de ingresos del año, no por tramos: 1.00 % hasta $300,000; 1.10 % hasta $600,000; 1.50 % hasta $1,000,000; 2.00 % hasta $2,500,000; 2.50 % hasta $3,500,000. Por encima avisa "Superas el límite de RESICO". El saldo estimado es el ISR causado menos el retenido menos el ISR mensual **pagado en banco**, en pesos enteros: a cargo, a favor o sin saldo. Un acuse presentado sin pago nunca se resta. Una barra avisa desde el 90 % de $300,000, porque al pasarlos sube la tasa de todo el año.
+- **Ingresos adicionales del año:** intereses y sueldos, con quien los emite, el monto y el ISR retenido. Se capturan en Configuración y se muestran aparte: no entran en la base de RESICO.
+- **Descargas:** se generan en el navegador, sin pasar por otro servidor.
+  - **Excel** `MiConta_Anual_<año>.xlsx`, con las hojas `Resumen_Anual` (tabla, Total y simulación), `Ingresos_Emitidos` y `Gastos_Recibidos` (facturas emitidas en el año; notas de crédito en negativo). En gastos, una compra no acreditable conserva su IVA y acredita $0.
+  - **Respaldo ZIP** `MiConta_Respaldo_<año>.zip`, con una carpeta por mes de emisión (`05_Mayo`) y las subcarpetas `01_Emitidas_XML_PDF`, `02_Recibidas_XML_PDF` y `03_Acuses_y_Pagos_SAT` (acuses y `pagos.txt` con la fecha y el folio de pago). Un archivo que no se descarga no corta el respaldo: se anota en `errores.txt` y se avisa al terminar.
+
 ## Desarrollo
 
 Frontend en React, TypeScript y Vite. Appwrite Cloud gestiona cuentas, filas privadas, archivos y la función Go que lee los CFDI. Requiere Node.js 22.12 o posterior y npm.
