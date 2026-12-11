@@ -286,33 +286,43 @@ export type IsrClose = {
   missingTaxes: Entry[]
 }
 
-// Sales paid in `month`: base = total − VAT + VAT withheld + ISR withheld,
-// in MXN. Credit notes subtract. Sales without a rate go to `missingRate`;
-// sales with VAT, VAT withheld or ISR still pending (empty) go to
-// `missingTaxes`. Neither adds to the base.
+const mxn = (v: bigint, r: bigint) => {
+  const product = v * r
+  const abs = product < 0n ? -product : product
+  const rounded = (abs + ONE / 2n) / ONE
+  return product < 0n ? -rounded : rounded
+}
+
+// An invoice's amount without VAT, total − VAT + VAT withheld + ISR withheld,
+// in MXN; negative for credit notes. Null when a tax is still pending (empty)
+// or the rate is missing. Applies to sales and purchases alike.
+export function saleBase(e: Entry): bigint | null {
+  const { total, vat, vatWithheld, isr, cfdiType } = e.details
+  const r = rate(e)
+  if (!vat || !vatWithheld || !isr || r === null) return null
+  const sign = cfdiType === 'E' ? -1n : 1n
+  return sign * mxn(units(total || '0') - units(vat) + units(vatWithheld) + units(isr), r)
+}
+
+// Sales paid in `month`: base = `saleBase` of each. Credit notes subtract.
+// Sales without a rate go to `missingRate`; sales with VAT, VAT withheld or
+// ISR still pending (empty) go to `missingTaxes`. Neither adds to the base.
 export function isrClose(entries: Entry[], month: string): IsrClose {
   let base = 0n
   let withheld = 0n
   const missingRate: Entry[] = []
   const missingTaxes: Entry[] = []
-  const mxn = (v: bigint, r: bigint) => {
-    const product = v * r
-    const abs = product < 0n ? -product : product
-    const rounded = (abs + ONE / 2n) / ONE
-    return product < 0n ? -rounded : rounded
-  }
   for (const e of entries) {
     if (e.direction !== 'venta') continue
     if (paidDate(e).date?.slice(0, 7) !== month) continue
-    const { total, vat, vatWithheld, isr: isrText, cfdiType } = e.details
+    const { vat, vatWithheld, isr, cfdiType } = e.details
     const r = rate(e)
-    if (!vat || !vatWithheld || !isrText) missingTaxes.push(e)
+    if (!vat || !vatWithheld || !isr) missingTaxes.push(e)
     if (r === null) missingRate.push(e)
-    if (!vat || !vatWithheld || !isrText || r === null) continue
-    const sign = cfdiType === 'E' ? -1n : 1n
-    const isr = units(isrText)
-    base += sign * mxn(units(total || '0') - units(vat) + units(vatWithheld) + isr, r)
-    withheld += sign * mxn(isr, r)
+    const amount = saleBase(e)
+    if (amount === null || r === null || !isr) continue
+    base += amount
+    withheld += (cfdiType === 'E' ? -1n : 1n) * mxn(units(isr), r)
   }
   const { rate: tasa, overLimit } = resicoRate(base)
   const product = base * tasa
