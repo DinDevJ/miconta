@@ -1778,3 +1778,46 @@ dd {
     grid-template-columns: 1fr;
   }
 }
+.annual-title {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.annual-sim {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (hover: hover) and (pointer: fine) {
+  .annual-sim .summary-card:hover {
+    box-shadow: none;
+  }
+}
+.annual-bars,
+.annual-extra,
+.annual-downloads {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+.annual-bars small {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.annual-register {
+  margin-bottom: 16px;
+}
+.annual-table {
+  min-width: 1180px;
+}
+.annual-table .pre-alta td,
+.annual-table .provisional {
+  color: var(--muted);
+}
+.annual-table .total-row td {
+  font-weight: 650;
+  background: #171b2d;
+}
+@media (max-width: 620px) {
+  .annual-sim {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

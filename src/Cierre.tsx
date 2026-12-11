@@ -195,7 +195,7 @@ function satPayment(
 }
 
 // Rate in millionths as a percentage: 10000n → "1.00 %".
-function percent(rate: bigint) {
+export function percent(rate: bigint) {
   const hundredths = rate / 100n
   return (
     String(hundredths / 100n) +

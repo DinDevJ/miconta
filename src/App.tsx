@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   BookOpen,
   CalendarDays,
+  CalendarRange,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -76,6 +77,7 @@ import {
 import { Analytics, AuthPreview } from './Analytics'
 import AdminPanel from './AdminPanel'
 import { SettingsPanel } from './Settings'
+import { Anual } from './Anual'
 import { Receipts } from './Receipts'
 import { TaxEditor, TaxReport } from './Taxes'
 import { Access, readRecovery, type Recovery } from './Access'
@@ -84,6 +86,7 @@ import './style.css'
 type User = Awaited<ReturnType<typeof account.get>>
 const views = [
   { name: 'Libro mensual', icon: LayoutGrid },
+  { name: 'Libro anual', icon: CalendarRange },
   { name: 'Compras', icon: ShoppingBag },
   { name: 'Ventas', icon: ReceiptText },
   { name: 'Por cobrar', icon: CircleDollarSign },
@@ -771,7 +774,9 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
               <span className="nav-short">
                 {name === 'Libro mensual'
                   ? 'Inicio'
-                  : name === 'Por cobrar'
+                  : name === 'Libro anual'
+                    ? 'Anual'
+                    : name === 'Por cobrar'
                     ? 'Cobros'
                     : name}
               </span>
@@ -858,6 +863,42 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
           )
         ) : adminOpen && user.labels?.includes('admin') ? (
           <AdminPanel close={() => setAdminOpen(false)} />
+        ) : view === 'Libro anual' ? (
+          <>
+            <header>
+              <div className="crumb">
+                <BookOpen size={15} /> Mi contabilidad{' '}
+                <ChevronRight size={13} /> <b>{view}</b>
+              </div>
+            </header>
+            <div className="body">
+              {settingsState === 'listo' ? (
+                <Anual
+                  settings={settings}
+                  initialYear={month.slice(0, 4)}
+                  openMonth={(m) => {
+                    selectMonth(m)
+                    setCierreOpen(true)
+                  }}
+                  openSettings={() => {
+                    setAdminOpen(false)
+                    setSettingsOpen(true)
+                  }}
+                />
+              ) : settingsState === 'cargando' ? (
+                <p role="status">Cargando configuración…</p>
+              ) : (
+                <>
+                  <p role="alert" className="error">
+                    No se pudo cargar la configuración.
+                  </p>
+                  <button onClick={() => setSettingsTry((n) => n + 1)}>
+                    Reintentar
+                  </button>
+                </>
+              )}
+            </div>
+          </>
         ) : (
           <>
             <header>
