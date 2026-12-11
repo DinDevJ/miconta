@@ -283,9 +283,10 @@ test('annualSummary redondea a pesos el causado y el retenido', () => {
 test('annualSummary suma la fila Total sin los meses antes del alta', () => {
   const s = annualSummary(
     [
-      row({ month: '2026-04', status: 'Antes del alta', income: 5n, purchases: 7n, vatDeclared: 1n }),
+      row({ month: '2026-04', status: 'Antes del alta', income: 5n, purchases: 7n, vatDeclared: 1n, vatFavor: 100n }),
       row({ month: '2026-05', incomePF: 2n, incomePM: 3n, income: 5n, isrDeclared: 4n, isrPaid: 4n, purchases: 1n, missing: 1, vatFavor: 9n }),
-      row({ month: '2026-06', status: 'Pendiente', income: 1n, purchases: 2n, missing: 2, provisional: true, manyReceipts: true }),
+      row({ month: '2026-06', status: 'Pendiente', income: 1n, purchases: 2n, missing: 2, provisional: true, manyReceipts: true, vatFavor: 4n }),
+      row({ month: '2026-07', status: 'Pendiente' }),
     ],
     '2026-12',
   )
@@ -299,7 +300,8 @@ test('annualSummary suma la fila Total sin los meses antes del alta', () => {
   assert.equal(t.purchases, 3n)
   assert.equal(t.missing, 3)
   assert.equal(t.vatDeclared, null)
-  assert.equal(t.vatFavor, 9n)
+  // Saldo a favor: el del último mes que lo tiene, no la suma.
+  assert.equal(t.vatFavor, 4n)
   assert.equal(t.provisional, true)
   assert.equal(t.manyReceipts, true)
   assert.equal(s.preAltaIncome, true)
@@ -315,4 +317,6 @@ test('pending lista los meses concluidos sin pago desde el alta', () => {
   assert.equal(byMonth(months, '2026-09').status, 'Pendiente')
   const s = annualSummary(months, '2026-09')
   assert.deepEqual(s.pending, ['2026-06', '2026-07', '2026-08'])
+  // Con fecha completa, el mes en curso tampoco cuenta.
+  assert.deepEqual(annualSummary(months, '2026-09-11').pending, ['2026-06', '2026-07', '2026-08'])
 })

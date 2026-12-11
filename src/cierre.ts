@@ -320,6 +320,8 @@ export function isrClose(entries: Entry[], month: string): IsrClose {
     if (!vat || !vatWithheld || !isr) missingTaxes.push(e)
     if (r === null) missingRate.push(e)
     const amount = saleBase(e)
+    // `amount` is null exactly when a tax or the rate is missing; the extra
+    // checks only narrow the types for the withheld ISR below.
     if (amount === null || r === null || !isr) continue
     base += amount
     withheld += (cfdiType === 'E' ? -1n : 1n) * mxn(units(isr), r)

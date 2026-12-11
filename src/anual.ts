@@ -135,7 +135,8 @@ export type AnnualSummary = {
   withheld: bigint
   paid: bigint
   balance: bigint
-  // The "Total" row: months since the RESICO registration only.
+  // The "Total" row: months since the RESICO registration only. Its
+  // `vatFavor` is the last month's; its `status` is a placeholder.
   totals: AnnualMonth
   pending: string[]
   preAltaIncome: boolean
@@ -144,9 +145,11 @@ export type AnnualSummary = {
 const addNullable = (a: bigint | null, b: bigint | null) =>
   a === null ? b : b === null ? a : a + b
 
-// `today` is YYYY-MM. `pending` lists the concluded months since the
-// registration that still lack a paid receipt.
+// `today` is YYYY-MM (a full date is cut to its month). `pending` lists the
+// concluded months since the registration that still lack a paid receipt.
+// `totals.status` is a placeholder: the Total row has no status of its own.
 export function annualSummary(months: AnnualMonth[], today: string): AnnualSummary {
+  const current = today.slice(0, 7)
   const totals: AnnualMonth = {
     month: 'Total',
     status: 'Pagada',
@@ -177,12 +180,13 @@ export function annualSummary(months: AnnualMonth[], today: string): AnnualSumma
     totals.isrPaid += m.isrPaid
     totals.withheld += m.withheld
     totals.vatDeclared = addNullable(totals.vatDeclared, m.vatDeclared)
-    totals.vatFavor = addNullable(totals.vatFavor, m.vatFavor)
+    // A carried balance: the Total shows the last month's, not a sum.
+    if (m.vatFavor !== null) totals.vatFavor = m.vatFavor
     totals.provisional ||= m.provisional
     totals.purchases += m.purchases
     totals.manyReceipts ||= m.manyReceipts
     totals.missing += m.missing
-    if (m.status !== 'Pagada' && m.month < today) pending.push(m.month)
+    if (m.status !== 'Pagada' && m.month < current) pending.push(m.month)
   }
   const { rate, overLimit } = annualRate(totals.income)
   const caused = roundPesos((totals.income * rate) / 1_000_000n)
