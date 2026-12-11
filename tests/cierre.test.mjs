@@ -567,6 +567,29 @@ test('declarationWarnings distingue el mes sin acuse del acuse sin saldo a favor
   assert.deepEqual(declarationWarnings(steps, receipts, '2026-09'), [])
 })
 
+test('declarationWarnings omite los meses antes del alta', () => {
+  const steps = [
+    { month: '2026-03', provisional: true },
+    { month: '2026-04', provisional: true },
+    { month: '2026-05', provisional: true },
+    { month: '2026-06', provisional: true },
+    { month: '2026-07', provisional: true },
+  ]
+  const months = (alta) =>
+    declarationWarnings(steps, new Map(), '2026-07', alta).map((w) => w.month)
+  assert.deepEqual(months(''), ['2026-03', '2026-04', '2026-05', '2026-06'])
+  assert.deepEqual(months('2026-05-01'), ['2026-05', '2026-06'])
+  assert.deepEqual(
+    declarationWarnings(
+      [{ month: '2026-03', provisional: true }, { month: '2026-06', provisional: true }, { month: '2026-07', provisional: true }],
+      new Map(),
+      '2026-07',
+      '2026-05-01',
+    ),
+    [{ month: '2026-06', receipt: false }],
+  )
+})
+
 test('roundPesos baja hasta 0.50 y sube desde 0.51', () => {
   assert.equal(roundPesos(129_400000n), 129_000000n)
   assert.equal(roundPesos(561_500000n), 561_000000n)

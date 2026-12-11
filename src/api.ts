@@ -382,6 +382,10 @@ export type ReceiptFields = {
   isr: string
   captureLine: string
   dueDate: string
+  // Bank payment date (YYYY-MM-DD) and transaction folio. Only
+  // `setReceiptPayment` writes them; the acuse form keeps them as they are.
+  paidOn: string
+  folio: string
 }
 export type Receipt = ReceiptFields & {
   id: string
@@ -414,6 +418,8 @@ async function listReceiptsWhere(filters: string[]): Promise<Receipt[]> {
         paid: row.paid === true,
         captureLine: row.captureLine || '',
         dueDate: row.dueDate || '',
+        paidOn: row.paidOn || '',
+        folio: row.folio || '',
       })
     }
     if (rows.length < 100) return result
@@ -430,6 +436,13 @@ export function listReceiptsSince(
   toMonth: string,
 ): Promise<Receipt[]> {
   return listReceiptsWhere([Query.between('month', fromMonth, toMonth)])
+}
+
+// The acuse form's own columns: the payment ones are left to
+// `setReceiptPayment`, so an edit never overwrites them.
+function formColumns(fields: ReceiptFields) {
+  const { paidOn: _paidOn, folio: _folio, ...rest } = fields
+  return rest
 }
 
 export async function saveReceipt(
@@ -455,7 +468,7 @@ export async function saveReceipt(
       ...receiptTable,
       rowId,
       permissions,
-      data: { ...fields, fileId, filename: file.name },
+      data: { ...formColumns(fields), fileId, filename: file.name },
     })
   } catch (err) {
     // A network failure can happen after the service commits the row.
@@ -475,9 +488,12 @@ export async function saveReceipt(
 }
 
 export async function editReceipt(rowId: string, data: ReceiptFields) {
-  await db.updateRow({ ...receiptTable, rowId, data })
+  await db.updateRow({ ...receiptTable, rowId, data: formColumns(data) })
 }
 
-export async function setReceiptPaid(rowId: string, paid: boolean) {
-  await db.updateRow({ ...receiptTable, rowId, data: { paid } })
+export async function setReceiptPayment(
+  rowId: string,
+  p: { paid: boolean; paidOn: string; folio: string },
+) {
+  await db.updateRow({ ...receiptTable, rowId, data: { ...p } })
 }

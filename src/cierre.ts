@@ -241,15 +241,18 @@ export function missingDeclarations(steps: CarryStep[], month: string): string[]
 
 // The months behind `missingDeclarations`, telling an absent receipt from one
 // whose "saldo a favor" is still unknown (for example, VAT 0 and no favor).
+// Months before `alta` (the RESICO registration date, YYYY-MM-DD) need no
+// declaration and are left out.
 export function declarationWarnings(
   steps: CarryStep[],
   receipts: Map<string, unknown>,
   month: string,
+  alta = '',
 ): { month: string; receipt: boolean }[] {
-  return missingDeclarations(steps, month).map((m) => ({
-    month: m,
-    receipt: receipts.has(m),
-  }))
+  const from = alta.slice(0, 7)
+  return missingDeclarations(steps, month)
+    .filter((m) => m >= from)
+    .map((m) => ({ month: m, receipt: receipts.has(m) }))
 }
 
 // Rounds to whole pesos for amounts to be typed in: up to .50 goes down,

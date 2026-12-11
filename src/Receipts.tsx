@@ -6,7 +6,7 @@ import {
   editReceipt,
   listReceipts,
   saveReceipt,
-  setReceiptPaid,
+  setReceiptPayment,
   validatePDF,
   type Receipt,
   type ReceiptFields,
@@ -20,6 +20,7 @@ import {
   today,
   units,
 } from './model'
+import { readDate } from './settings'
 
 const mxn = (amount: string) => money(units(amount), 'MXN')
 function ReceiptForm({
@@ -35,7 +36,17 @@ function ReceiptForm({
   close: () => void
   saved: (month: string) => void
 }) {
-  const initial = { month, amount: '', vat: '', isr: '', favor: '', dueDate: '', captureLine: '' }
+  const initial = {
+    month,
+    amount: '',
+    vat: '',
+    isr: '',
+    favor: '',
+    dueDate: '',
+    captureLine: '',
+    paidOn: '',
+    folio: '',
+  }
   const [fields, setFields] = useState<ReceiptFields>(
     receipt
       ? {
@@ -46,6 +57,8 @@ function ReceiptForm({
           favor: receipt.favor,
           dueDate: receipt.dueDate,
           captureLine: receipt.captureLine,
+          paidOn: receipt.paidOn,
+          folio: receipt.folio,
         }
       : initial,
   )
@@ -231,6 +244,51 @@ function ReceiptForm({
   )
 }
 
+// Bank payment date and folio, saved when each field loses focus. They stay
+// editable while saving so moving from one field to the other keeps focus.
+function PaymentFields({
+  receipt,
+  save,
+}: {
+  receipt: Receipt
+  save: (change: { paidOn?: string; folio?: string }) => void
+}) {
+  const [paidOn, setPaidOn] = useState(receipt.paidOn),
+    [folio, setFolio] = useState(receipt.folio)
+  return (
+    <>
+      <div className="two">
+        <label>
+          Fecha de pago en banco
+          <input
+            type="date"
+            value={paidOn}
+            onChange={(e) => setPaidOn(e.target.value)}
+            onBlur={() => {
+              if (paidOn !== receipt.paidOn) save({ paidOn })
+            }}
+          />
+        </label>
+        <label>
+          Folio de operación
+          <input
+            maxLength={64}
+            value={folio}
+            onChange={(e) => setFolio(e.target.value)}
+            onBlur={() => {
+              const value = folio.trim()
+              if (value !== receipt.folio) save({ folio: value })
+            }}
+          />
+        </label>
+      </div>
+      {(!receipt.paidOn || !receipt.folio) && (
+        <p className="error">Falta fecha o folio: no se restará en la anual</p>
+      )}
+    </>
+  )
+}
+
 export function Receipts({
   userId,
   month,
@@ -267,19 +325,34 @@ export function Receipts({
     }
   }, [month, version])
   const currentMonth = today().slice(0, 7)
-  async function mark(receipt: Receipt, paid: boolean) {
+  // Unchecking "Pagado" keeps the stored date and folio; the annual book
+  // ignores them while the receipt is not paid.
+  async function pay(
+    receipt: Receipt,
+    change: Partial<Pick<Receipt, 'paid' | 'paidOn' | 'folio'>>,
+  ) {
+    const payment = {
+      paid: receipt.paid,
+      paidOn: receipt.paidOn,
+      folio: receipt.folio,
+      ...change,
+    }
+    if (payment.paidOn && !readDate(payment.paidOn)) {
+      setError('Revisa la fecha de pago en banco.')
+      return
+    }
     setChanging(true)
     setError('')
-    function updatePaid(value: boolean) {
+    function update(value: typeof payment) {
       setItems((old) =>
-        old.map((r) => (r.id === receipt.id ? { ...r, paid: value } : r)),
+        old.map((r) => (r.id === receipt.id ? { ...r, ...value } : r)),
       )
     }
-    updatePaid(paid)
+    update(payment)
     try {
-      await setReceiptPaid(receipt.id, paid)
+      await setReceiptPayment(receipt.id, payment)
     } catch (e) {
-      updatePaid(receipt.paid)
+      update({ paid: receipt.paid, paidOn: receipt.paidOn, folio: receipt.folio })
       setError(message(e))
     } finally {
       setChanging(false)
@@ -319,12 +392,16 @@ export function Receipts({
                 type="checkbox"
                 checked={r.paid}
                 disabled={changing}
-                onChange={(e) => void mark(r, e.target.checked)}
+                onChange={(e) => void pay(r, { paid: e.target.checked })}
               />
               Ya pagué este mes
             </label>
           ) : (
-            <span>{r.paid ? 'Marcado como pagado' : 'Pago sin marcar'}</span>
+            <span>
+              {r.paid ? 'Marcado como pagado' : 'Pago sin marcar'}
+              {r.paid && r.paidOn && ` el ${dateLabel(r.paidOn)} de ${r.paidOn.slice(0, 4)}`}
+              {r.paid && r.folio && ` · folio ${r.folio}`}
+            </span>
           )}
           <button
             className="secondary"
@@ -341,6 +418,13 @@ export function Receipts({
             Editar acuse
           </button>
         </div>
+        {latest && r.paid && (
+          <PaymentFields
+            key={r.id}
+            receipt={r}
+            save={(change) => void pay(r, change)}
+          />
+        )}
       </div>
     )
   }

@@ -433,7 +433,7 @@ export function CierrePanel({
           )}
           {step ? (
             <>
-              {declarationWarnings(steps, receipts, month).map((w) => (
+              {declarationWarnings(steps, receipts, month, settings.fechaAlta).map((w) => (
                 <p key={w.month} className="error">
                   {w.receipt
                     ? 'Completa el saldo a favor del acuse de '

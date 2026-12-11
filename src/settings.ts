@@ -8,6 +8,19 @@ export type Settings = {
   plataformas: Platforms
   apiToken: { hash: string; creado: string } | null
   saldoInicial: { mes: string; monto: string } | null
+  fechaAlta: string
+  ingresosAdicionales: IngresoAdicional[]
+}
+
+export const tiposIngreso = ['Intereses', 'Sueldos y salarios'] as const
+export type IngresoAdicional = {
+  id: string
+  anio: string
+  tipo: (typeof tiposIngreso)[number]
+  emisor: string
+  rfc: string
+  monto: string
+  isrRetenido: string
 }
 
 export const REVIEW = 'Por revisar'
@@ -40,6 +53,48 @@ export function platformError(list: string[]): string | null {
   return null
 }
 
+// A real calendar date as YYYY-MM-DD, or ''.
+export function readDate(value: unknown): string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return ''
+  const d = new Date(value + 'T00:00:00Z')
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value ? value : ''
+}
+
+// Null when valid; otherwise the reason, in Spanish, for the form.
+export function ingresoError(i: Omit<IngresoAdicional, 'id'>): string | null {
+  if (!/^\d{4}$/.test(i.anio)) return 'El año debe tener 4 dígitos.'
+  if (!tiposIngreso.includes(i.tipo)) return 'Elige el tipo de ingreso.'
+  if (!i.emisor.trim() || i.emisor.trim().length > 120)
+    return 'Escribe quién emite la constancia (hasta 120 caracteres).'
+  if (i.rfc && rfcError(i.rfc)) return rfcError(i.rfc)
+  if (!taxAmount.test(i.monto)) return 'El monto debe ser un número positivo con hasta 6 decimales.'
+  if (i.isrRetenido && !taxAmount.test(i.isrRetenido))
+    return 'El ISR retenido debe ser un número positivo con hasta 6 decimales, o quedar vacío.'
+  return null
+}
+
+function readIngresos(value: unknown): IngresoAdicional[] {
+  if (!Array.isArray(value)) return []
+  const list: IngresoAdicional[] = []
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object') continue
+    const r = raw as Record<string, unknown>
+    const keys = ['id', 'anio', 'tipo', 'emisor', 'rfc', 'monto', 'isrRetenido'] as const
+    if (!keys.every((k) => typeof r[k] === 'string') || !r.id) continue
+    const i = {
+      id: r.id as string,
+      anio: r.anio as string,
+      tipo: r.tipo as IngresoAdicional['tipo'],
+      emisor: (r.emisor as string).trim(),
+      rfc: normalizeRFC(r.rfc as string),
+      monto: r.monto as string,
+      isrRetenido: r.isrRetenido as string,
+    }
+    if (ingresoError(i) === null) list.push(i)
+  }
+  return list
+}
+
 function readList(value: unknown, fallback: string[]): string[] {
   if (!Array.isArray(value) || !value.every((v) => typeof v === 'string')) return [...fallback]
   const list = value as string[]
@@ -70,6 +125,8 @@ export function readSettings(prefs: unknown): Settings {
       taxAmount.test(saldo.monto)
         ? { mes: saldo.mes, monto: saldo.monto }
         : null,
+    fechaAlta: readDate(p.fechaAlta),
+    ingresosAdicionales: readIngresos(p.ingresosAdicionales),
   }
 }
 

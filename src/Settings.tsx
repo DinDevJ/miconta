@@ -1,8 +1,10 @@
 import { useState } from 'react'
-import { ArrowDown, ArrowUp, Copy, KeyRound, Plus, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Copy, KeyRound, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { saveSettings } from './api'
 import {
   message,
+  money,
+  units,
   taxAmount,
   today,
   type Direction,
@@ -11,9 +13,13 @@ import {
 import {
   createToken,
   defaultPlatforms,
+  ingresoError,
   normalizeRFC,
   platformError,
+  readDate,
   rfcError,
+  tiposIngreso,
+  type IngresoAdicional,
   type Regimen,
   type Settings,
 } from './settings'
@@ -156,6 +162,222 @@ function PlatformList({
   )
 }
 
+type IngresoDraft = Omit<IngresoAdicional, 'id'>
+const emptyIngreso = (): IngresoDraft => ({
+  anio: today().slice(0, 4),
+  tipo: 'Intereses',
+  emisor: '',
+  rfc: '',
+  monto: '',
+  isrRetenido: '',
+})
+
+// Interest and salary certificates for the annual return. They are kept in
+// the account preferences and saved as a whole list.
+function IngresosAdicionales({
+  settings,
+  saved,
+}: {
+  settings: Settings
+  saved: (s: Settings) => void
+}) {
+  const [draft, setDraft] = useState<IngresoDraft>(emptyIngreso),
+    [editing, setEditing] = useState<string | null>(null),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState(''),
+    [notice, setNotice] = useState('')
+  const list = [...settings.ingresosAdicionales].sort(
+    (a, b) => b.anio.localeCompare(a.anio) || a.emisor.localeCompare(b.emisor),
+  )
+  function change(key: keyof IngresoDraft, value: string) {
+    setDraft((old) => ({ ...old, [key]: value }))
+    setNotice('')
+  }
+  function reset() {
+    setDraft(emptyIngreso())
+    setEditing(null)
+  }
+  async function store(next: IngresoAdicional[], done: string) {
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      saved(await saveSettings({ ingresosAdicionales: next }))
+      reset()
+      setNotice(done)
+    } catch (e) {
+      setError(message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  function submit() {
+    const clean = {
+      ...draft,
+      emisor: draft.emisor.trim(),
+      rfc: normalizeRFC(draft.rfc),
+      monto: draft.monto.trim(),
+      isrRetenido: draft.isrRetenido.trim(),
+    }
+    const problem = ingresoError(clean)
+    if (problem) return setError(problem)
+    const current = settings.ingresosAdicionales
+    void (editing
+      ? store(
+          current.map((i) => (i.id === editing ? { ...clean, id: editing } : i)),
+          'Ingreso actualizado.',
+        )
+      : store([...current, { ...clean, id: crypto.randomUUID() }], 'Ingreso agregado.'))
+  }
+  function remove(i: IngresoAdicional) {
+    if (!confirm(`¿Borrar el ingreso de ${i.emisor} (${i.anio})?`)) return
+    void store(
+      settings.ingresosAdicionales.filter((x) => x.id !== i.id),
+      'Ingreso borrado.',
+    )
+  }
+  return (
+    <section className="panel">
+      <h2>Ingresos adicionales del año</h2>
+      <p className="hint">
+        Constancias de intereses (bancos, Nu, CETES) o de sueldos y salarios.
+        Se muestran en la anual como información aparte; no entran en la base
+        de RESICO.
+      </p>
+      {list.length > 0 && (
+        <ul className="member-list">
+          {list.map((i) => (
+            <li key={i.id}>
+              <b>
+                {i.anio} · {i.tipo} · {i.emisor}
+              </b>
+              <span>
+                {i.rfc && `${i.rfc} · `}Monto {money(units(i.monto), 'MXN')} · ISR
+                retenido{' '}
+                {i.isrRetenido ? money(units(i.isrRetenido), 'MXN') : 'sin capturar'}
+              </span>
+              <div className="platform-actions">
+                <button
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => {
+                    setEditing(i.id)
+                    setDraft({
+                      anio: i.anio,
+                      tipo: i.tipo,
+                      emisor: i.emisor,
+                      rfc: i.rfc,
+                      monto: i.monto,
+                      isrRetenido: i.isrRetenido,
+                    })
+                    setError('')
+                    setNotice('')
+                  }}
+                >
+                  <Pencil size={15} />
+                  Editar
+                </button>
+                <button className="secondary" disabled={busy} onClick={() => remove(i)}>
+                  <Trash2 size={15} />
+                  Borrar
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="account-form">
+        <h3>{editing ? 'Editar ingreso' : 'Agregar ingreso'}</h3>
+        <div className="two">
+          <label>
+            Año
+            <input
+              inputMode="numeric"
+              maxLength={4}
+              value={draft.anio}
+              onChange={(e) => change('anio', e.target.value)}
+            />
+          </label>
+          <label>
+            Tipo
+            <select
+              value={draft.tipo}
+              onChange={(e) => change('tipo', e.target.value)}
+            >
+              {tiposIngreso.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <div className="two">
+          <label>
+            Quién la emite
+            <input
+              maxLength={120}
+              value={draft.emisor}
+              onChange={(e) => change('emisor', e.target.value)}
+            />
+          </label>
+          <label>
+            RFC de quien la emite (opcional)
+            <input
+              maxLength={13}
+              autoComplete="off"
+              value={draft.rfc}
+              onChange={(e) => change('rfc', e.target.value)}
+            />
+          </label>
+        </div>
+        <div className="two">
+          <label>
+            Monto bruto (MXN)
+            <input
+              inputMode="decimal"
+              maxLength={25}
+              placeholder="0.00"
+              value={draft.monto}
+              onChange={(e) => change('monto', e.target.value)}
+            />
+          </label>
+          <label>
+            ISR retenido (MXN, opcional)
+            <input
+              inputMode="decimal"
+              maxLength={25}
+              placeholder="Vacío si no lo sabes"
+              value={draft.isrRetenido}
+              onChange={(e) => change('isrRetenido', e.target.value)}
+            />
+          </label>
+        </div>
+        <div className="platform-actions">
+          <button className="primary" disabled={busy} onClick={submit}>
+            {editing ? 'Guardar cambios' : 'Agregar ingreso'}
+          </button>
+          {editing && (
+            <button className="secondary" disabled={busy} onClick={reset}>
+              Cancelar
+            </button>
+          )}
+        </div>
+      </div>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p className="notice" role="status">
+          {notice}
+        </p>
+      )}
+    </section>
+  )
+}
+
 export function SettingsPanel({
   userId,
   settings,
@@ -171,6 +393,7 @@ export function SettingsPanel({
 }) {
   const [rfc, setRfc] = useState(settings.rfc),
     [regimen, setRegimen] = useState<Regimen>(settings.regimen),
+    [fechaAlta, setFechaAlta] = useState(settings.fechaAlta),
     [fiscalBusy, setFiscalBusy] = useState(false),
     [fiscalError, setFiscalError] = useState(''),
     [fiscalNotice, setFiscalNotice] = useState('')
@@ -188,12 +411,15 @@ export function SettingsPanel({
     const clean = normalizeRFC(rfc)
     const problem = rfcError(clean)
     if (problem) return setFiscalError(problem)
+    if (fechaAlta && !readDate(fechaAlta))
+      return setFiscalError('Revisa la fecha de alta en RESICO.')
     setFiscalBusy(true)
     setFiscalError('')
     setFiscalNotice('')
     try {
-      const next = await saveSettings({ rfc: clean, regimen })
+      const next = await saveSettings({ rfc: clean, regimen, fechaAlta })
       setRfc(next.rfc)
+      setFechaAlta(next.fechaAlta)
       saved(next)
       setFiscalNotice('Datos fiscales guardados.')
     } catch (e) {
@@ -330,6 +556,17 @@ export function SettingsPanel({
               <option value="626">RESICO persona física (626)</option>
             </select>
           </label>
+          <label>
+            Fecha de alta en RESICO
+            <input
+              type="date"
+              value={fechaAlta}
+              onChange={(e) => {
+                setFechaAlta(e.target.value)
+                setFiscalNotice('')
+              }}
+            />
+          </label>
           <button className="primary" disabled={fiscalBusy} onClick={saveFiscal}>
             Guardar datos fiscales
           </button>
@@ -407,6 +644,8 @@ export function SettingsPanel({
           </p>
         )}
       </section>
+
+      <IngresosAdicionales settings={settings} saved={saved} />
 
       <section className="panel">
         <h2>Token para Muse</h2>

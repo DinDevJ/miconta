@@ -4,7 +4,8 @@ import {
   readSettings, defaultPlatforms, platformError, rfcError, createToken, sha256Hex, platformOptions,
 } from '../src/settings.ts'
 
-const initial = { rfc: '', regimen: '', plataformas: defaultPlatforms, apiToken: null, saldoInicial: null }
+const initial = { rfc: '', regimen: '', plataformas: defaultPlatforms, apiToken: null, saldoInicial: null,
+  fechaAlta: '', ingresosAdicionales: [] }
 
 test('readSettings usa valores iniciales con entradas inválidas', () => {
   assert.deepEqual(readSettings({}), initial)
@@ -56,4 +57,28 @@ test('readSettings valida el saldo inicial', () => {
   assert.equal(readSettings({ saldoInicial: { mes: '2026-13', monto: '1' } }).saldoInicial, null)
   assert.equal(readSettings({ saldoInicial: { mes: '2026-10', monto: '-1' } }).saldoInicial, null)
   assert.equal(readSettings({ saldoInicial: 'x' }).saldoInicial, null)
+})
+
+test('readSettings valida la fecha de alta', () => {
+  assert.equal(readSettings({ fechaAlta: '2026-05-01' }).fechaAlta, '2026-05-01')
+  assert.equal(readSettings({ fechaAlta: 'mayo' }).fechaAlta, '')
+  assert.equal(readSettings({ fechaAlta: '2026-13-01' }).fechaAlta, '')
+  assert.equal(readSettings({ fechaAlta: 5 }).fechaAlta, '')
+})
+
+test('readSettings descarta ingresos adicionales mal formados', () => {
+  const ok = {
+    id: 'a1', anio: '2026', tipo: 'Intereses', emisor: 'Nu México', rfc: 'NUM190101AB1',
+    monto: '1234.56', isrRetenido: '',
+  }
+  const sueldo = { ...ok, id: 'a2', tipo: 'Sueldos y salarios', isrRetenido: '100' }
+  assert.deepEqual(
+    readSettings({ ingresosAdicionales: [ok, { monto: 'x' }, sueldo] }).ingresosAdicionales,
+    [ok, sueldo],
+  )
+  assert.deepEqual(readSettings({ ingresosAdicionales: [ok, { ...ok, monto: 'x' }] }).ingresosAdicionales, [ok])
+  assert.deepEqual(readSettings({ ingresosAdicionales: [{ ...ok, tipo: 'Otro' }] }).ingresosAdicionales, [])
+  assert.deepEqual(readSettings({ ingresosAdicionales: [{ ...ok, anio: '26' }] }).ingresosAdicionales, [])
+  assert.deepEqual(readSettings({ ingresosAdicionales: [{ ...ok, isrRetenido: '-1' }] }).ingresosAdicionales, [])
+  assert.deepEqual(readSettings({ ingresosAdicionales: 'x' }).ingresosAdicionales, [])
 })
