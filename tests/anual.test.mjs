@@ -4,6 +4,7 @@ import {
   annualMonths,
   annualRate,
   annualSummary,
+  balanceKind,
   personKind,
 } from '../src/anual.ts'
 
@@ -283,7 +284,7 @@ test('annualSummary redondea a pesos el causado y el retenido', () => {
 test('annualSummary suma la fila Total sin los meses antes del alta', () => {
   const s = annualSummary(
     [
-      row({ month: '2026-04', status: 'Antes del alta', income: 5n, purchases: 7n, vatDeclared: 1n, vatFavor: 100n }),
+      row({ month: '2026-04', status: 'Antes del alta', income: 5n, purchases: 7n, missing: 5, vatDeclared: 1n, vatFavor: 100n }),
       row({ month: '2026-05', incomePF: 2n, incomePM: 3n, income: 5n, isrDeclared: 4n, isrPaid: 4n, purchases: 1n, missing: 1, vatFavor: 9n }),
       row({ month: '2026-06', status: 'Pendiente', income: 1n, purchases: 2n, missing: 2, provisional: true, manyReceipts: true, vatFavor: 4n }),
       row({ month: '2026-07', status: 'Pendiente' }),
@@ -298,6 +299,7 @@ test('annualSummary suma la fila Total sin los meses antes del alta', () => {
   assert.equal(t.isrDeclared, 4n)
   assert.equal(t.isrPaid, 4n)
   assert.equal(t.purchases, 3n)
+  // Los faltantes de un mes antes del alta no avisan.
   assert.equal(t.missing, 3)
   assert.equal(t.vatDeclared, null)
   // Saldo a favor: el del último mes que lo tiene, no la suma.
@@ -319,4 +321,12 @@ test('pending lista los meses concluidos sin pago desde el alta', () => {
   assert.deepEqual(s.pending, ['2026-06', '2026-07', '2026-08'])
   // Con fecha completa, el mes en curso tampoco cuenta.
   assert.deepEqual(annualSummary(months, '2026-09-11').pending, ['2026-06', '2026-07', '2026-08'])
+})
+
+test('balanceKind distingue a cargo, a favor y sin saldo', () => {
+  assert.equal(balanceKind(1_000000n), 'a cargo')
+  assert.equal(balanceKind(-1_000000n), 'a favor')
+  assert.equal(balanceKind(0n), 'sin saldo')
+  // Menos de medio peso se redondea a cero: no hay saldo que capturar.
+  assert.equal(balanceKind(300000n), 'sin saldo')
 })

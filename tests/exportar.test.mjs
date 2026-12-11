@@ -126,6 +126,22 @@ test('gastosRows marca la compra no acreditable', () => {
   assert.equal(rows[2][col('IVA acreditable')], -1.6)
 })
 
+test('gastosRows: la compra no acreditable conserva su IVA y acredita 0', () => {
+  const rows = gastosRows(
+    [
+      entry({ direction: 'compra', noAcreditable: true }),
+      entry({ direction: 'compra', cfdiType: 'E', total: '11.60', vat: '1.60' }),
+    ],
+    '2026',
+  )
+  const col = (name) => rows[0].indexOf(name)
+  assert.equal(col('IVA') + 1, col('IVA acreditable'))
+  assert.equal(rows[1][col('IVA')], 16)
+  assert.equal(rows[1][col('IVA acreditable')], 0)
+  assert.equal(rows[2][col('IVA')], -1.6)
+  assert.equal(rows[2][col('IVA acreditable')], -1.6)
+})
+
 test('zipPlan: una venta de mayo con XML y PDF', () => {
   const plan = zipPlan(
     [
@@ -232,4 +248,36 @@ test('resumenRows: encabezado, 12 meses y Total, luego la simulación', () => {
   const labels = rows.slice(15).map((r) => r[0])
   for (const l of ['Ingresos', 'Tasa', 'ISR causado', 'ISR retenido', 'ISR pagado', 'Saldo'])
     assert.ok(labels.includes(l), l)
+})
+
+test('resumenRows: el Total de ISR pagado suma solo los meses pagados', () => {
+  const entries = [
+    entry({ issued: '2026-05-10', total: '116.00', vat: '16.00' }),
+    entry({ issued: '2026-06-10', total: '116.00', vat: '16.00' }),
+  ]
+  const receipts = [
+    receipt({ month: '2026-06', isr: '30', paid: false }),
+    receipt({ month: '2026-05', isr: '20', paid: true, paidOn: '2026-06-15', folio: 'F1' }),
+  ]
+  const months = annualMonths(entries, receipts, '2026', '', new Map())
+  const summary = annualSummary(months, '2027-01')
+  const rows = resumenRows(months, summary)
+  const col = rows[0].indexOf('ISR pagado')
+  // Los meses muestran el ISR declarado con su estatus.
+  assert.equal(rows[5][col], 20)
+  assert.equal(rows[6][col], 30)
+  assert.equal(rows[6][1], 'Presentada sin pago')
+  // El Total no suma el ISR declarado sin pago y cuadra con el simulador.
+  assert.equal(rows[13][0], 'Total')
+  assert.equal(rows[13][col], 20)
+  assert.equal(summary.paid, 20_000000n)
+  const pagado = rows.slice(15).find((r) => r[0] === 'ISR pagado')
+  assert.equal(pagado[1], rows[13][col])
+})
+
+test('resumenRows: un saldo de cero dice sin saldo', () => {
+  const months = annualMonths([], [], '2026', '', new Map())
+  const rows = resumenRows(months, annualSummary(months, '2027-01'))
+  const saldo = rows.find((r) => r[0] === 'Saldo')
+  assert.deepEqual(saldo, ['Saldo', 0, 'sin saldo'])
 })

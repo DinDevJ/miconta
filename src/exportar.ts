@@ -5,7 +5,7 @@ import type { AnnualMonth, AnnualSummary } from './anual.ts'
 import type { Entry } from './model.ts'
 import { partyName, units } from './model.ts'
 import { paidDate, rate, roundPesos, toMXN } from './cierre.ts'
-import { personKind } from './anual.ts'
+import { balanceKind, personKind } from './anual.ts'
 
 type Cell = string | number
 const ONE = 1000000n
@@ -42,7 +42,14 @@ export function resumenRows(
   months: AnnualMonth[],
   summary: AnnualSummary,
 ): Cell[][] {
-  const row = (m: AnnualMonth, name: string, status: string): Cell[] => {
+  // A month shows the ISR declared in its receipt (its status says whether it
+  // was paid); the Total only adds what was paid, like the simulator.
+  const row = (
+    m: AnnualMonth,
+    name: string,
+    status: string,
+    isr: Cell = optional(m.isrDeclared),
+  ): Cell[] => {
     const notes = [
       m.provisional && m.month !== 'Total' ? 'IVA provisional' : '',
       m.manyReceipts && m.month !== 'Total' ? 'Más de un acuse: revisa' : '',
@@ -53,7 +60,7 @@ export function resumenRows(
       pesos(m.incomePF),
       pesos(m.incomePM),
       pesos(m.income),
-      optional(m.isrDeclared),
+      isr,
       pesos(m.withheld),
       optional(m.vatDeclared),
       optional(m.vatFavor),
@@ -61,7 +68,7 @@ export function resumenRows(
       notes.join('; '),
     ]
   }
-  const owed = summary.balance >= 0n
+  const kind = balanceKind(summary.balance)
   const simulation: Cell[][] = [
     ['Simulación del ISR anual (art. 113-F)'],
     ['Ingresos', pesos(roundPesos(summary.income))],
@@ -69,7 +76,13 @@ export function resumenRows(
     ['ISR causado', pesos(summary.caused)],
     ['ISR retenido', pesos(roundPesos(summary.withheld))],
     ['ISR pagado', pesos(summary.paid)],
-    ['Saldo', pesos(owed ? summary.balance : -summary.balance), owed ? 'a cargo' : 'a favor'],
+    [
+      'Saldo',
+      kind === 'sin saldo'
+        ? 0
+        : pesos(summary.balance < 0n ? -summary.balance : summary.balance),
+      kind,
+    ],
   ]
   if (summary.overLimit) simulation.push(['Superas el límite de RESICO'])
   return [
@@ -87,7 +100,7 @@ export function resumenRows(
       'Notas',
     ],
     ...months.map((m) => row(m, MESES[Number(m.month.slice(5, 7)) - 1], m.status)),
-    row(summary.totals, 'Total', ''),
+    row(summary.totals, 'Total', '', pesos(summary.totals.isrPaid)),
     [],
     ...simulation,
   ]
@@ -187,6 +200,7 @@ export function gastosRows(entries: Entry[], year: string): Cell[][] {
       'Moneda',
       'Tipo cambio',
       'Subtotal',
+      'IVA',
       'IVA acreditable',
       'Total',
       'Total MXN',
@@ -207,6 +221,7 @@ export function gastosRows(entries: Entry[], year: string): Cell[][] {
         a.rate,
         a.subtotal,
         a.vat,
+        e.details.noAcreditable ? 0 : a.vat,
         a.total,
         a.totalMXN,
         e.details.noAcreditable ? 'No' : 'Sí',

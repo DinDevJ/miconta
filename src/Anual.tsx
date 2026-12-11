@@ -10,6 +10,7 @@ import { listReceiptsSince, listSince, type Receipt } from './api'
 import {
   annualMonths,
   annualSummary,
+  balanceKind,
   type AnnualMonth,
   type AnnualSummary,
 } from './anual'
@@ -71,7 +72,7 @@ function useYear(year: string, attempt: number): Load {
 }
 
 function Simulator({ summary }: { summary: AnnualSummary }) {
-  const owed = summary.balance >= 0n
+  const kind = balanceKind(summary.balance)
   const cards: [string, string][] = [
     ['Ingresos del año', pesos(summary.income)],
     ['Tasa', percent(summary.rate)],
@@ -80,8 +81,11 @@ function Simulator({ summary }: { summary: AnnualSummary }) {
     ['ISR pagado en banco', pesos(summary.paid)],
     [
       'Saldo estimado',
-      (owed ? 'a cargo ' : 'a favor ') +
-        pesos(owed ? summary.balance : -summary.balance),
+      kind === 'sin saldo'
+        ? 'Sin saldo ' + pesos(0n)
+        : kind +
+          ' ' +
+          pesos(summary.balance < 0n ? -summary.balance : summary.balance),
     ],
   ]
   const low = share(summary.income, LOW_LIMIT)
@@ -167,7 +171,11 @@ function Row({
       <td className="amount">{money(m.incomePM, 'MXN')}</td>
       <td className="amount">{money(m.income, 'MXN')}</td>
       <td className="amount">
-        {m.isrDeclared === null ? '—' : money(m.isrDeclared, 'MXN')}
+        {total
+          ? money(m.isrPaid, 'MXN')
+          : m.isrDeclared === null
+            ? '—'
+            : money(m.isrDeclared, 'MXN')}
       </td>
       <td className="amount">{money(m.withheld, 'MXN')}</td>
       <td className="amount">
@@ -364,7 +372,7 @@ export function Anual({
               contador
             </p>
           )}
-          {data.months.some((m) => m.missing > 0) && (
+          {data.summary.totals.missing > 0 && (
             <p className="error">
               Hay ventas con datos pendientes que no entran en la base
             </p>

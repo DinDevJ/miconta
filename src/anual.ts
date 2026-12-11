@@ -37,6 +37,13 @@ export function annualRate(base: bigint): { rate: bigint; overLimit: boolean } {
   return { rate: 25000n, overLimit: true }
 }
 
+// The annual balance as the user captures it: in whole pesos, so less than
+// half a peso is no balance at all.
+export function balanceKind(balance: bigint): 'a cargo' | 'a favor' | 'sin saldo' {
+  const rounded = roundPesos(balance)
+  return rounded === 0n ? 'sin saldo' : rounded > 0n ? 'a cargo' : 'a favor'
+}
+
 export type AnnualReceipt = {
   month: string
   vat: string
@@ -136,7 +143,8 @@ export type AnnualSummary = {
   paid: bigint
   balance: bigint
   // The "Total" row: months since the RESICO registration only. Its
-  // `vatFavor` is the last month's; its `status` is a placeholder.
+  // `vatFavor` is the last month's; its `status` is a placeholder. Its "ISR
+  // pagado" is `isrPaid` (paid months only), never `isrDeclared`.
   totals: AnnualMonth
   pending: string[]
   preAltaIncome: boolean
