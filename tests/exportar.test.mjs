@@ -1,0 +1,235 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { annualMonths, annualSummary } from '../src/anual.ts'
+import {
+  gastosRows,
+  ingresosRows,
+  monthFolder,
+  resumenRows,
+  zipPlan,
+} from '../src/exportar.ts'
+
+let next = 0
+const entry = (opts = {}) => {
+  const {
+    direction = 'venta',
+    cfdiType = 'I',
+    issued = '2026-05-10',
+    payment = 'cobrada',
+    total = '116.00',
+    vat = '16.00',
+    vatWithheld = '0',
+    isr = '0',
+    uuid = 'ABCDEF12-3456-7890-ABCD-EF1234567890',
+    issuer = { name: 'Proveedor', rfc: 'PRO010101AAA' },
+    receiver = { name: 'Cliente', rfc: 'CLI010101AAAA' },
+    attachments = [],
+    noAcreditable,
+  } = opts
+  return {
+    id: 'e' + next++,
+    issued,
+    direction,
+    payment,
+    details: {
+      uuid,
+      issued,
+      total,
+      currency: 'MXN',
+      cfdiType,
+      issuer,
+      receiver,
+      lines: [],
+      platform: '',
+      category: '',
+      general: false,
+      attachments,
+      vat,
+      vatWithheld,
+      isr,
+      paymentMethod: 'PUE',
+      ...(noAcreditable === undefined ? {} : { noAcreditable }),
+    },
+  }
+}
+
+const receipt = (opts = {}) => ({
+  id: 'r' + next++,
+  month: '2026-05',
+  amount: '100',
+  vat: '80',
+  favor: '',
+  isr: '20',
+  captureLine: '',
+  dueDate: '',
+  paidOn: '',
+  folio: '',
+  fileId: 'f' + next++,
+  filename: 'acuse.pdf',
+  paid: false,
+  ...opts,
+})
+
+test('monthFolder numera y nombra el mes', () => {
+  assert.equal(monthFolder('2026-12'), '12_Diciembre')
+  assert.equal(monthFolder('2026-05'), '05_Mayo')
+})
+
+test('ingresosRows: notas en negativo y solo ventas emitidas en el año', () => {
+  const rows = ingresosRows(
+    [
+      entry({ total: '116.00', vat: '16.00' }),
+      entry({ cfdiType: 'E', total: '58.00', vat: '8.00', uuid: 'NOTA' }),
+      entry({ issued: '2025-12-31', uuid: 'VIEJA' }),
+      entry({ direction: 'compra', uuid: 'COMPRA' }),
+    ],
+    '2026',
+  )
+  const head = rows[0]
+  assert.equal(rows.length, 3)
+  const col = (name) => head.indexOf(name)
+  const [venta, nota] = rows.slice(1)
+  assert.equal(venta[col('Subtotal')], 100)
+  assert.equal(venta[col('Total')], 116)
+  assert.equal(venta[col('Estatus')], 'Cobrada')
+  assert.equal(venta[col('Tipo persona')], 'PF')
+  assert.equal(nota[col('UUID')], 'NOTA')
+  assert.equal(nota[col('Subtotal')], -50)
+  assert.equal(nota[col('Total')], -58)
+  assert.equal(nota[col('Total MXN')], -58)
+  assert.ok(rows.every((r) => r[col('UUID')] !== 'VIEJA'))
+})
+
+test('ingresosRows deja vacío un impuesto pendiente', () => {
+  const rows = ingresosRows([entry({ vat: '' , payment: 'abierta'})], '2026')
+  const col = (name) => rows[0].indexOf(name)
+  assert.equal(rows[1][col('IVA')], '')
+  assert.equal(rows[1][col('Subtotal')], '')
+  assert.equal(rows[1][col('Estatus')], 'Por cobrar')
+})
+
+test('gastosRows marca la compra no acreditable', () => {
+  const rows = gastosRows(
+    [
+      entry({ direction: 'compra', noAcreditable: true }),
+      entry({ direction: 'compra', cfdiType: 'E', total: '11.60', vat: '1.60' }),
+      entry({ direction: 'venta' }),
+    ],
+    '2026',
+  )
+  const col = (name) => rows[0].indexOf(name)
+  assert.equal(rows.length, 3)
+  assert.equal(rows[1][col('Acreditable')], 'No')
+  assert.equal(rows[1][col('RFC emisor')], 'PRO010101AAA')
+  assert.equal(rows[2][col('Acreditable')], 'Sí')
+  assert.equal(rows[2][col('Total')], -11.6)
+  assert.equal(rows[2][col('IVA acreditable')], -1.6)
+})
+
+test('zipPlan: una venta de mayo con XML y PDF', () => {
+  const plan = zipPlan(
+    [
+      entry({
+        attachments: [
+          { id: 'x1', name: 'a.xml', type: 'XML' },
+          { id: 'p1', name: 'a.pdf', type: 'PDF' },
+        ],
+      }),
+    ],
+    [],
+    '2026',
+  )
+  assert.deepEqual(plan, [
+    {
+      path: '05_Mayo/01_Emitidas_XML_PDF/2026-05-10_CLI010101AAAA_ABCDEF12.xml',
+      fileId: 'x1',
+    },
+    {
+      path: '05_Mayo/01_Emitidas_XML_PDF/2026-05-10_CLI010101AAAA_ABCDEF12.pdf',
+      fileId: 'p1',
+    },
+  ])
+})
+
+test('zipPlan: compras en Recibidas con el RFC del emisor', () => {
+  const plan = zipPlan(
+    [
+      entry({
+        direction: 'compra',
+        issued: '2026-07-01',
+        attachments: [{ id: 'x1', name: 'a.xml', type: 'XML' }],
+      }),
+      entry({
+        issued: '2025-07-01',
+        attachments: [{ id: 'x2', name: 'b.xml', type: 'XML' }],
+      }),
+    ],
+    [],
+    '2026',
+  )
+  assert.deepEqual(plan, [
+    {
+      path: '07_Julio/02_Recibidas_XML_PDF/2026-07-01_PRO010101AAA_ABCDEF12.xml',
+      fileId: 'x1',
+    },
+  ])
+})
+
+test('zipPlan: acuse pagado con folio y su pagos.txt', () => {
+  const plan = zipPlan(
+    [],
+    [
+      receipt({
+        fileId: 'a1',
+        filename: 'acuse-mayo.pdf',
+        paid: true,
+        paidOn: '2026-06-15',
+        folio: 'FOLIO123',
+      }),
+      receipt({ month: '2025-05', fileId: 'a0' }),
+    ],
+    '2026',
+  )
+  assert.deepEqual(plan[0], {
+    path: '05_Mayo/03_Acuses_y_Pagos_SAT/acuse-mayo.pdf',
+    fileId: 'a1',
+  })
+  const pagos = plan.find((i) => i.path === '05_Mayo/03_Acuses_y_Pagos_SAT/pagos.txt')
+  assert.ok(pagos)
+  assert.match(pagos.text, /acuse-mayo\.pdf/)
+  assert.match(pagos.text, /Pagado: Sí/)
+  assert.match(pagos.text, /2026-06-15/)
+  assert.match(pagos.text, /FOLIO123/)
+  assert.equal(plan.length, 2)
+})
+
+test('zipPlan: el segundo archivo con el mismo nombre termina en _2', () => {
+  const att = (id) => [{ id, name: 'a.pdf', type: 'PDF' }]
+  const plan = zipPlan(
+    [entry({ attachments: att('p1') }), entry({ attachments: att('p2') })],
+    [],
+    '2026',
+  )
+  assert.equal(plan.length, 2)
+  assert.notEqual(plan[0].path, plan[1].path)
+  assert.match(plan[1].path, /_2\.pdf$/)
+  assert.equal(plan[1].fileId, 'p2')
+})
+
+test('resumenRows: encabezado, 12 meses y Total, luego la simulación', () => {
+  const entries = [entry({ total: '116.00', vat: '16.00' })]
+  const months = annualMonths(entries, [], '2026', '', new Map())
+  const summary = annualSummary(months, '2027-01')
+  const rows = resumenRows(months, summary)
+  assert.equal(rows[0][0], 'Mes')
+  assert.equal(rows[1][0], 'Enero')
+  assert.equal(rows[12][0], 'Diciembre')
+  assert.equal(rows[13][0], 'Total')
+  const col = rows[0].indexOf('Total ingresos')
+  assert.equal(rows[5][col], 100)
+  assert.equal(rows[13][col], 100)
+  assert.deepEqual(rows[14], [])
+  const labels = rows.slice(15).map((r) => r[0])
+  for (const l of ['Ingresos', 'Tasa', 'ISR causado', 'ISR retenido', 'ISR pagado', 'Saldo'])
+    assert.ok(labels.includes(l), l)
+})

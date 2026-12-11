@@ -14,6 +14,7 @@ import {
   type AnnualSummary,
 } from './anual'
 import { carryChain, latestByMonth, roundPesos } from './cierre'
+import { descargarExcel, descargarZip } from './descargas'
 import { percent } from './Cierre'
 import { message, money, monthLabel, today, units, type Entry } from './model'
 import type { Settings } from './settings'
@@ -270,6 +271,35 @@ export function Anual({
   const extra = settings.ingresosAdicionales.filter((i) => i.anio === year)
   const extraSum = (key: 'monto' | 'isrRetenido') =>
     extra.reduce((sum, i) => sum + (i[key] ? units(i[key]) : 0n), 0n)
+  // Downloads: one at a time; `notice` is the progress or the final message.
+  const [busy, setBusy] = useState(false),
+    [notice, setNotice] = useState({ text: '', error: false })
+  const run = async (work: () => Promise<string>) => {
+    setBusy(true)
+    setNotice({ text: 'Generando…', error: false })
+    try {
+      setNotice({ text: await work(), error: false })
+    } catch (e) {
+      setNotice({ text: message(e), error: true })
+    } finally {
+      setBusy(false)
+    }
+  }
+  const excel = () =>
+    data &&
+    run(async () => {
+      await descargarExcel(year, data.months, data.summary, load.entries)
+      return 'Excel listo'
+    })
+  const zip = () =>
+    run(async () => {
+      const { errores } = await descargarZip(year, load.entries, load.receipts, (n, total) =>
+        setNotice({ text: `Descargando ${n} de ${total}`, error: false }),
+      )
+      return errores
+        ? `Respaldo listo (${errores} archivos no se pudieron descargar: ver errores.txt)`
+        : 'Respaldo listo'
+    })
   const shift = (delta: number) =>
     setYear(String(Number(year) + delta).padStart(4, '0'))
   const configLink = (
@@ -377,15 +407,20 @@ export function Anual({
       <section className="panel annual-downloads">
         <h2>Descargas</h2>
         <div className="sat-tools">
-          <button className="secondary" disabled>
+          <button className="secondary" disabled={!data || busy} onClick={excel}>
             <Download size={16} />
             Descargar Excel
           </button>
-          <button className="secondary" disabled>
+          <button className="secondary" disabled={!data || busy} onClick={zip}>
             <FileArchive size={16} />
             Descargar respaldo ZIP
           </button>
         </div>
+        {notice.text && (
+          <p role="status" className={notice.error ? 'error' : 'hint'}>
+            {notice.text}
+          </p>
+        )}
       </section>
     </>
   )

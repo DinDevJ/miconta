@@ -199,18 +199,21 @@ export async function saveInvoice(
     throw err
   }
 }
-async function readOriginal(file: Attachment): Promise<ArrayBuffer> {
-  const url = new URL(storage.getFileDownload({ bucketId, fileId: file.id }))
+// Bytes of a file in the `comprobantes` bucket (invoices and acuses).
+export async function fileBytes(fileId: string): Promise<ArrayBuffer> {
+  const url = new URL(storage.getFileDownload({ bucketId, fileId }))
   return client.call('get', url, {}, {}, 'arrayBuffer')
 }
-export async function download(file: Attachment) {
-  const bytes = await readOriginal(file)
-  const objectURL = URL.createObjectURL(new Blob([bytes]))
+export function saveBlob(blob: Blob, name: string) {
+  const objectURL = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = objectURL
-  a.download = file.name
+  a.download = name
   a.click()
   setTimeout(() => URL.revokeObjectURL(objectURL), 30000)
+}
+export async function download(file: Attachment) {
+  saveBlob(new Blob([await fileBytes(file.id)]), file.name)
 }
 
 export type Member = { $id: string; name: string; email: string }
@@ -293,7 +296,7 @@ export async function recoverTaxes(entry: Entry): Promise<Entry> {
   const xml = entry.details.attachments.find((f) => f.type === 'XML')
   if (!xml) throw new Error('Este comprobante requiere captura manual.')
   const parsed = await readXML(
-    new File([await readOriginal(xml)], xml.name, { type: 'application/xml' }),
+    new File([await fileBytes(xml.id)], xml.name, { type: 'application/xml' }),
   )
   if (parsed.vat == null || parsed.vatWithheld == null || parsed.isr == null)
     throw new Error('El lector del CFDI no devolvió el desglose fiscal.')
@@ -342,7 +345,7 @@ export async function recoverPayment(entry: Entry): Promise<Entry> {
   const xml = entry.details.attachments.find((f) => f.type === 'XML')
   if (!xml) throw new Error('Este comprobante requiere captura manual.')
   const parsed = await readXML(
-    new File([await readOriginal(xml)], xml.name, { type: 'application/xml' }),
+    new File([await fileBytes(xml.id)], xml.name, { type: 'application/xml' }),
   )
   if (parsed.paymentMethod == null)
     throw new Error('El lector del CFDI no devolvió el método de pago.')
