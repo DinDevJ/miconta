@@ -1,8 +1,6 @@
 # Libro anual RESICO, simulador de la declaración anual y descargas
 
-Fecha: 2026-12-11. Paso 1 de 4 (después vienen las reglas CFDI, los cambios de Muse y el flujo libre o los gastos extranjeros). Estado: pendiente de aprobación.
-
-Pendiente del usuario: cómo contar el ISR pagado cuando un mes tiene declaración complementaria (ver «ISR pagado del mes»).
+Fecha: 2026-12-11. Paso 1 de 4 (después vienen las reglas CFDI, los cambios de Muse y el flujo libre o los gastos extranjeros). Estado: aprobado por el usuario ("Apruebo, usa la opción del último acuse pagado").
 
 ## Intención
 
@@ -96,7 +94,7 @@ Es software personal, de uso propio, no se vende. Por eso se privilegia la exact
 ## Definiciones (decisiones mías)
 
 - **Ingresos de un mes:** la base de `isrClose(entries, mes)`, que ya existe: ventas cobradas en el mes, `total − vat + vatWithheld + isr` en MXN, con las notas de crédito restando. Se separa PF/PM según el RFC del receptor. Los ingresos anuales son la suma de los 12 meses. Así el libro anual cuadra con el panel mensual.
-- **ISR pagado del mes:** se toma de `declaredPayment` del último acuse (ISR declarado, o el derivado del total), y solo cuenta si el estatus es `Pagada`. La columna muestra el ISR declarado en cualquier mes con acuse; el simulador solo resta los pagados.
+- **ISR pagado del mes:** se toma de `declaredPayment` del último acuse (ISR declarado, o el derivado del total), y solo cuenta si el estatus es `Pagada`. Con declaración complementaria (dos o más acuses en el mes) también se toma **el último acuse**, si está pagado; no se suman los anteriores. El libro anual marca esos meses con "Más de un acuse: revisa", por decisión del usuario. La columna muestra el ISR declarado en cualquier mes con acuse; el simulador solo resta los pagados.
 - **ISR retenido del mes:** `isrClose(...).withheld`. Las ventas con impuestos pendientes quedan fuera, igual que en el cálculo mensual, y se avisan.
 - **IVA declarado y saldo a favor IVA:** salen del acuse (`vat`, `favor`). Sin acuse, se usa el cálculo de `carryChain` marcado "provisional" en gris.
 - **Compras del mes:** compras pagadas en el mes según `paidDate`, sin IVA (`total − vat + vatWithheld + isr`), en MXN, con las notas de crédito restando.
