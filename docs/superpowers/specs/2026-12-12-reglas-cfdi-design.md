@@ -1,6 +1,6 @@
 # Reglas CFDI: complementos de pago, canceladas, efectivo y ZIP masivo del SAT
 
-Fecha: 2026-12-12. Paso 2 de 4. Estado: pendiente de aprobación.
+Fecha: 2026-12-12. Paso 2 de 4. Estado: aprobado por el usuario ("Apruebo, adelante con el paso 2").
 
 ## Intención
 
