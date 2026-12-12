@@ -22,8 +22,8 @@ import type {
 } from './model'
 import { exchangeRateValid, isCancelled, taxAmount } from './model'
 import { paymentDefaults, paymentPatch } from './cierre'
-import { readSettings, REVIEW, type Settings } from './settings'
-import { importZip, type ZipSummary } from './masivo'
+import { readSettings, type Settings } from './settings'
+import { importZip, zipInvoice, type ZipSummary } from './masivo'
 import {
   complementName,
   planComplement,
@@ -343,18 +343,7 @@ export async function importSatZip(
     {
       read: async (name) => readXML(await xmlFile(name)),
       async save(name, f, direction) {
-        const { payment, paidOn } = paymentDefaults(f)
-        const { exchangeRate, payments: _payments, ...rest } = f
-        void _payments
-        const details: Details = {
-          ...rest,
-          ...(f.currency !== 'MXN' && exchangeRate ? { exchangeRate } : {}),
-          ...(paidOn ? { paidOn } : {}),
-          platform: REVIEW,
-          category: REVIEW,
-          general: false,
-          attachments: [],
-        }
+        const { payment, details } = zipInvoice(f, direction)
         try {
           await saveInvoice(userId, direction, payment, details, await xmlFile(name), null)
           return 'nueva'

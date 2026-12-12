@@ -1,8 +1,15 @@
 // Pure rules for the SAT bulk download ZIP ("descarga masiva"): which files
 // to read, whose invoice each one is and the cancellations in its metadata.
 import type { ComplementPlan } from './complemento.ts'
-import { message, type Direction, type Fiscal } from './model.ts'
-import { normalizeRFC } from './settings.ts'
+import { paymentDefaults } from './cierre.ts'
+import {
+  message,
+  type Details,
+  type Direction,
+  type Fiscal,
+  type Payment,
+} from './model.ts'
+import { normalizeRFC, REVIEW } from './settings.ts'
 
 export type ZipSummary = {
   nuevas: number
@@ -14,6 +21,8 @@ export type ZipSummary = {
 }
 
 export const MAX_ZIP_XML = 2000
+// RFC genérico del público en general.
+const PUBLIC_RFC = 'XAXX010101000'
 
 // Metadata rows (`~` separated, with a header). Only `Uuid`, `Estatus`
 // (`0` = cancelled) and `FechaCancelacion` are used; UUIDs come back in
@@ -54,6 +63,32 @@ export function classify(f: Fiscal, rfc: string): 'venta' | 'compra' | null {
   return null
 }
 
+// The row of a new invoice from the ZIP, saved like the Muse ones
+// (`functions/cfdi/api.go`): "Por revisar", payment by `paymentDefaults`.
+export function zipInvoice(
+  f: Fiscal,
+  direction: Direction,
+): { payment: Payment; details: Details } {
+  const { payment, paidOn } = paymentDefaults(f)
+  const { exchangeRate, payments: _payments, ...rest } = f
+  void _payments
+  return {
+    payment,
+    details: {
+      ...rest,
+      ...(f.currency !== 'MXN' && exchangeRate ? { exchangeRate } : {}),
+      ...(paidOn ? { paidOn } : {}),
+      platform: REVIEW,
+      category: REVIEW,
+      // Same rule as Muse; the receiver of a purchase is the user.
+      general:
+        direction === 'venta' &&
+        normalizeRFC(f.receiver.rfc) === PUBLIC_RFC,
+      attachments: [],
+    },
+  }
+}
+
 // The ZIP entries to read: CFDI XML first, then the metadata `.txt`.
 // Folders, macOS metadata and hidden files are ignored.
 export function orderZip(names: string[]): { xml: string[]; txt: string[] } {
@@ -64,7 +99,7 @@ export function orderZip(names: string[]): { xml: string[]; txt: string[] } {
     if (
       name.endsWith('/') ||
       parts[0] === '__MACOSX' ||
-      parts.some((p) => p.startsWith('.'))
+      parts.some((p) => p !== '.' && p.startsWith('.'))
     )
       continue
     const lower = name.toLowerCase()
@@ -122,6 +157,8 @@ export async function importZip(
   progress(0, total)
 
   const complements: { name: string; f: Fiscal }[] = []
+  // A UUID repeated in the ZIP is saved once; the copies count as existing.
+  const seen = new Set<string>()
   let next = 0
   const worker = async () => {
     while (next < xml.length) {
@@ -129,13 +166,18 @@ export async function importZip(
       try {
         const f = await steps.read(name)
         const direction = classify(f, rfc)
+        const uuid = f.uuid.toUpperCase()
         if (!direction) summary.ajenas++
-        else if (f.cfdiType === 'P') {
-          complements.push({ name, f })
-          continue
-        } else if ((await steps.save(name, f, direction)) === 'nueva')
-          summary.nuevas++
-        else summary.existentes++
+        else if (seen.has(uuid)) summary.existentes++
+        else {
+          seen.add(uuid)
+          if (f.cfdiType === 'P') {
+            complements.push({ name, f })
+            continue
+          }
+          if ((await steps.save(name, f, direction)) === 'nueva') summary.nuevas++
+          else summary.existentes++
+        }
       } catch (e) {
         fail(name, e)
       }

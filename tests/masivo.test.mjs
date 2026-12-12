@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { classify, importZip, orderZip, readMetadata } from '../src/masivo.ts'
+import { classify, importZip, orderZip, readMetadata, zipInvoice } from '../src/masivo.ts'
 
 const header =
   'Uuid~RfcEmisor~NombreEmisor~RfcReceptor~NombreReceptor~RfcPac~FechaEmision~FechaCertificacionSat~Monto~EfectoComprobante~Estatus~FechaCancelacion'
@@ -136,26 +136,35 @@ function fakeSteps(files, existing = []) {
   return { steps, log, rows, peak: () => peak }
 }
 
-test('importZip aplica el complemento después de guardar la factura del mismo ZIP', async () => {
-  const files = {
-    'a-pago.xml': cfdi('P1', 'P', 'BBB010101BBB', RFC, {
-      payments: [{ date: '2026-11-05', docs: [{ uuid: 'F1', partial: false }, { uuid: 'F9', partial: false }] }],
-    }),
-    'b-pago.xml': cfdi('P2', 'P', 'BBB010101BBB', RFC, {
-      payments: [{ date: '2026-11-05', docs: [{ uuid: 'F8', partial: false }] }],
-    }),
-    'z-factura.xml': cfdi('F1', 'I', 'BBB010101BBB', RFC),
-    'venta.xml': cfdi('F2', 'I', RFC, 'CCC010101CCC'),
-    'vieja.xml': cfdi('F3', 'E', 'BBB010101BBB', RFC),
-    'ajena.xml': cfdi('F4', 'I', 'BBB010101BBB', 'CCC010101CCC'),
-    'pago-ajeno.xml': cfdi('P3', 'P', 'BBB010101BBB', 'CCC010101CCC', { payments: [] }),
-    'rota.xml': new Error('El XML supera 1 MB.'),
-    'metadatos.txt': [header, 'f2~x~x~x~x~x~x~x~1~I~0~2026-11-03 10:00:00', 'F3~x~x~x~x~x~x~x~1~I~1~', 'F7~x~x~x~x~x~x~x~1~I~0~2026-11-04 10:00:00'].join('\r\n'),
-    'otro.txt': 'Uuid~Monto\nF1~1',
-  }
+// A ZIP with every case: own and foreign invoices, complements (one paying
+// an invoice of the same ZIP), an unreadable XML and two metadata files.
+const zipFiles = () => ({
+  'a-pago.xml': cfdi('P1', 'P', 'BBB010101BBB', RFC, {
+    payments: [{ date: '2026-11-05', docs: [{ uuid: 'F1', partial: false }, { uuid: 'F9', partial: false }] }],
+  }),
+  'b-pago.xml': cfdi('P2', 'P', 'BBB010101BBB', RFC, {
+    payments: [{ date: '2026-11-05', docs: [{ uuid: 'F8', partial: false }] }],
+  }),
+  'z-factura.xml': cfdi('F1', 'I', 'BBB010101BBB', RFC),
+  'venta.xml': cfdi('F2', 'I', RFC, 'CCC010101CCC'),
+  'vieja.xml': cfdi('F3', 'E', 'BBB010101BBB', RFC),
+  'ajena.xml': cfdi('F4', 'I', 'BBB010101BBB', 'CCC010101CCC'),
+  'pago-ajeno.xml': cfdi('P3', 'P', 'BBB010101BBB', 'CCC010101CCC', { payments: [] }),
+  'rota.xml': new Error('El XML supera 1 MB.'),
+  'metadatos.txt': [header, 'f2~x~x~x~x~x~x~x~1~I~0~2026-11-03 10:00:00', 'F3~x~x~x~x~x~x~x~1~I~1~', 'F7~x~x~x~x~x~x~x~1~I~0~2026-11-04 10:00:00'].join('\r\n'),
+  'otro.txt': 'Uuid~Monto\nF1~1',
+})
+async function runZip() {
+  const files = zipFiles()
   const fake = fakeSteps(files, ['F3'])
   const progress = []
   const summary = await importZip(Object.keys(files), RFC, fake.steps, (d, t) => progress.push(d + '/' + t))
+  const at = (entry) => fake.log.indexOf(entry)
+  return { summary, fake, progress, at }
+}
+
+test('importZip cuenta nuevas, existentes, ajenas, complementos, canceladas y errores', async () => {
+  const { summary } = await runZip()
   assert.deepEqual(summary, {
     nuevas: 2,
     existentes: 1,
@@ -169,17 +178,44 @@ test('importZip aplica el complemento después de guardar la factura del mismo Z
       { archivo: 'otro.txt', error: 'No reconozco este archivo de metadatos' },
     ],
   })
-  const at = (entry) => fake.log.indexOf(entry)
+})
+
+test('importZip aplica el complemento después de guardar la factura del mismo ZIP', async () => {
+  const { fake, at } = await runZip()
   assert.ok(at('save F1 compra') >= 0 && at('save F1 compra') < at('complement P1'))
   assert.ok(fake.log.filter((l) => l.startsWith('read')).every((l) => fake.log.indexOf(l) < at('complement P1')))
+  assert.ok(!fake.log.includes('complement P3'))
+})
+
+test('importZip lee los metadatos al final y cancela la factura del mismo ZIP', async () => {
+  const { fake, at } = await runZip()
   assert.ok(at('complement P2') < at('text metadatos.txt'))
   assert.equal(fake.rows.get('F2').cancelada, '2026-11-03')
-  assert.ok(!fake.log.includes('complement P3'))
   assert.ok(at('cancel F7 2026-11-04') > 0)
+})
+
+test('importZip avanza archivo por archivo y lee de 3 en 3', async () => {
+  const { fake, progress } = await runZip()
   assert.equal(progress[0], '0/10')
   assert.equal(progress.at(-1), '10/10')
   assert.equal(progress.length, 11)
   assert.ok(fake.peak() <= 3 && fake.peak() > 1)
+})
+
+test('importZip guarda una sola vez un UUID repetido en el ZIP', async () => {
+  const files = {
+    'emitidas/a.xml': cfdi('F1', 'I', RFC, 'CCC010101CCC'),
+    'copia/a.xml': cfdi('f1', 'I', RFC, 'CCC010101CCC'),
+  }
+  const fake = fakeSteps(files)
+  const summary = await importZip(Object.keys(files), RFC, fake.steps)
+  assert.equal(summary.nuevas, 1)
+  assert.equal(summary.existentes, 1)
+  assert.equal(fake.log.filter((l) => l.startsWith('save')).length, 1)
+})
+
+test('orderZip acepta rutas que empiezan con ./', () => {
+  assert.deepEqual(orderZip(['./a.xml', './.oculto.xml']), { xml: ['./a.xml'], txt: [] })
 })
 
 test('importZip no cuenta como cancelada una factura ya cancelada', async () => {
@@ -198,4 +234,27 @@ test('importZip rechaza el ZIP con demasiados XML sin procesar nada', async () =
     message: 'El ZIP tiene demasiados archivos (máx. 2,000).',
   })
   assert.deepEqual(fake.log, [])
+})
+
+test('zipInvoice marca público en general solo en ventas a XAXX010101000', () => {
+  const venta = cfdi('F1', 'I', RFC, ' xaxx010101000 ', { paymentMethod: 'PUE' })
+  const a = zipInvoice(venta, 'venta')
+  assert.equal(a.details.general, true)
+  assert.equal(a.payment, 'cobrada')
+  assert.equal(a.details.paidOn, '2026-10-01')
+  assert.equal(a.details.platform, 'Por revisar')
+  assert.equal(a.details.category, 'Por revisar')
+  assert.deepEqual(a.details.attachments, [])
+  assert.equal(zipInvoice(cfdi('F2', 'I', RFC, 'CCC010101CCC'), 'venta').details.general, false)
+  assert.equal(zipInvoice(cfdi('F3', 'I', 'XAXX010101000', RFC), 'compra').details.general, false)
+})
+
+test('zipInvoice deja abierta la PPD y quita el tipo de cambio en MXN', () => {
+  const ppd = zipInvoice(cfdi('F1', 'I', 'BBB010101BBB', RFC, { paymentMethod: 'PPD', exchangeRate: '1' }), 'compra')
+  assert.equal(ppd.payment, 'abierta')
+  assert.equal(ppd.details.paidOn, undefined)
+  assert.ok(!('exchangeRate' in ppd.details))
+  assert.ok(!('payments' in ppd.details))
+  const usd = zipInvoice(cfdi('F2', 'I', 'BBB010101BBB', RFC, { currency: 'USD', exchangeRate: '17.5' }), 'compra')
+  assert.equal(usd.details.exchangeRate, '17.5')
 })
