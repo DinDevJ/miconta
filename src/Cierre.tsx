@@ -17,6 +17,7 @@ import {
   isrClose,
   latestByMonth,
   nextMonth,
+  rereadPayment,
   roundPesos,
   type CarryStep,
   type DeclaredPayment,
@@ -24,6 +25,7 @@ import {
 } from './cierre'
 import {
   dateLabel,
+  invoiceXml,
   message,
   money,
   monthLabel,
@@ -100,13 +102,15 @@ function load(key: string, receiptsFrom: string, month: string) {
       for (const entry of entries) {
         if (!current()) return
         if (
-          entry.details.paymentMethod != null ||
+          !rereadPayment(entry) ||
           failedRecovery.has(entry.id) ||
-          !entry.details.attachments.some((f) => f.type === 'XML')
+          !invoiceXml(entry.details.attachments)
         )
           continue
         try {
           const updated = await recoverPayment(entry)
+          // An XML without `formaPago` is not read again in this session.
+          if (rereadPayment(updated)) failedRecovery.add(entry.id)
           for (const listener of recoveryListeners) listener(updated)
           if (current())
             update({

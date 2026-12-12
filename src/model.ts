@@ -43,6 +43,15 @@ export type Entry = {
   details: Details
 }
 export const isCancelled = (e: Entry) => !!e.details.cancelada
+// The invoice's own XML; a payment complement attached later
+// (`complemento-<uuid8>.xml`) is never read as the invoice.
+export const invoiceXml = (attachments: Attachment[]) =>
+  attachments.find((f) => f.type === 'XML' && !f.name.startsWith('complemento-'))
+// `formaPago` to store from a CFDI reading: only a 2-digit SAT key.
+export const formaPagoOf = (f: { formaPago?: unknown }): { formaPago?: string } =>
+  typeof f.formaPago === 'string' && /^\d{2}$/.test(f.formaPago)
+    ? { formaPago: f.formaPago }
+    : {}
 export const categories = ['Producto', 'Servicio', 'Producto y servicio']
 export function today() {
   const d = new Date()

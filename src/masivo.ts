@@ -17,6 +17,9 @@ export type ZipSummary = {
   ajenas: number
   complementos: number
   canceladas: number
+  // Invoices whose payment date a complement changed (same warning as the
+  // single XML import).
+  cambios: { uuid: string; from: string; to: string }[]
   errores: { archivo: string; error: string }[]
 }
 
@@ -147,6 +150,7 @@ export async function importZip(
     ajenas: 0,
     complementos: 0,
     canceladas: 0,
+    cambios: [],
     errores: [],
   }
   const fail = (archivo: string, e: unknown) =>
@@ -192,6 +196,7 @@ export async function importZip(
     try {
       const plan = await steps.complement(name, f)
       if (plan.apply.length) summary.complementos++
+      summary.cambios.push(...plan.changed)
       for (const uuid of plan.partial)
         fail(name, new Error('Pago parcial: captúralo a mano (' + uuid + ').'))
       if (plan.apply.length)

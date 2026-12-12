@@ -20,8 +20,14 @@ import type {
   Fiscal,
   Payment,
 } from './model'
-import { exchangeRateValid, isCancelled, taxAmount } from './model'
-import { paymentDefaults, paymentPatch } from './cierre'
+import {
+  exchangeRateValid,
+  formaPagoOf,
+  invoiceXml,
+  isCancelled,
+  taxAmount,
+} from './model'
+import { paymentDefaults, paymentPatch, recoveredPayment } from './cierre'
 import { readSettings, type Settings } from './settings'
 import { importZip, zipInvoice, type ZipSummary } from './masivo'
 import {
@@ -84,15 +90,21 @@ function cleanDetails(d: Details): Details {
     ...(isDate(paidOn) ? { paidOn } : {}),
     ...(d.noAcreditable === true ? { noAcreditable: true } : {}),
     ...(isDate(fecha) ? { cancelada: { fecha } } : {}),
-    ...(typeof formaPago === 'string' && /^\d{2}$/.test(formaPago)
-      ? { formaPago }
-      : {}),
+    ...formaPagoOf({ formaPago }),
     total: valid(d.total) ?? '0',
     vat: valid(d.vat),
     vatWithheld: valid(d.vatWithheld),
     isr: valid(d.isr),
     lines: Array.isArray(d.lines) ? d.lines : [],
     attachments: Array.isArray(d.attachments) ? d.attachments : [],
+  }
+}
+// A stored payload; a damaged one is reported in Spanish with its UUID.
+function readPayload(payload: string, uuid: string): Details {
+  try {
+    return JSON.parse(payload)
+  } catch {
+    throw new Error('No se pudo leer la factura ' + uuid + '.')
   }
 }
 const rowEntry = (row: Models.DefaultRow): Entry => ({
@@ -247,7 +259,7 @@ export async function applyComplement(
     const rowId = await invoiceRowId(userId, uuid)
     try {
       const row = await db.getRow({ ...table, rowId })
-      rows.set(uuid, { rowId, payload: JSON.parse(row.payload) })
+      rows.set(uuid, { rowId, payload: readPayload(row.payload, uuid) })
     } catch (err) {
       if (!isCode(err, 404)) throw err
     }
@@ -366,6 +378,8 @@ export async function importSatZip(
           if (isCode(err, 404)) return false
           throw err
         }
+        // Parsed here so a damaged row is reported with its UUID.
+        readPayload(row.payload, uuid)
         const found = rowEntry(row)
         if (isCancelled(found)) return false
         await setCancelled(found, fecha)
@@ -434,7 +448,10 @@ export async function sendAccessLink(email: string) {
   }
 }
 export type Taxes = Pick<Details, 'vat' | 'vatWithheld' | 'isr'>
-export async function saveTaxes(entry: Entry, taxes: Taxes): Promise<Entry> {
+export async function saveTaxes(
+  entry: Entry,
+  taxes: Taxes & Pick<Details, 'formaPago'>,
+): Promise<Entry> {
   // Merge into the stored payload so a second tab's changes are not lost.
   const stored = await db.getRow({ ...table, rowId: entry.id })
   const details: Details = { ...JSON.parse(stored.payload), ...taxes }
@@ -469,7 +486,7 @@ export async function updateLabels(entry: Entry, labels: Labels): Promise<Entry>
   return { ...entry, payment: stored.payment, details: cleanDetails(details) }
 }
 export async function recoverTaxes(entry: Entry): Promise<Entry> {
-  const xml = entry.details.attachments.find((f) => f.type === 'XML')
+  const xml = invoiceXml(entry.details.attachments)
   if (!xml) throw new Error('Este comprobante requiere captura manual.')
   const parsed = await readXML(
     new File([await fileBytes(xml.id)], xml.name, { type: 'application/xml' }),
@@ -480,6 +497,7 @@ export async function recoverTaxes(entry: Entry): Promise<Entry> {
     vat: parsed.vat,
     vatWithheld: parsed.vatWithheld,
     isr: parsed.isr,
+    ...formaPagoOf(parsed),
   })
 }
 async function updatePayload(
@@ -491,7 +509,10 @@ async function updatePayload(
 ): Promise<Entry> {
   // Reread the stored row so a second tab's changes are not lost.
   const stored = await db.getRow({ ...table, rowId: entry.id })
-  const next = change(JSON.parse(stored.payload), stored.payment)
+  const next = change(
+    readPayload(stored.payload, entry.details.uuid),
+    stored.payment,
+  )
   await db.updateRow({
     ...table,
     rowId: entry.id,
@@ -517,30 +538,17 @@ export function setNoAcreditable(entry: Entry, value: boolean): Promise<Entry> {
     return { payment, details: value ? { ...rest, noAcreditable: true } : rest }
   })
 }
+// Reads the invoice's XML again to fill what older rows lack: the payment
+// method and, for every row, `formaPago` (see `recoveredPayment`).
 export async function recoverPayment(entry: Entry): Promise<Entry> {
-  const xml = entry.details.attachments.find((f) => f.type === 'XML')
+  const xml = invoiceXml(entry.details.attachments)
   if (!xml) throw new Error('Este comprobante requiere captura manual.')
   const parsed = await readXML(
     new File([await fileBytes(xml.id)], xml.name, { type: 'application/xml' }),
   )
-  if (parsed.paymentMethod == null)
-    throw new Error('El lector del CFDI no devolvió el método de pago.')
-  return updatePayload(entry, (stored, payment) => {
-    const details: Details = {
-      ...stored,
-      paymentMethod: parsed.paymentMethod,
-      exchangeRate: parsed.exchangeRate,
-    }
-    if (!details.exchangeRate) delete details.exchangeRate
-    if (payment === 'na') {
-      const d = paymentDefaults({ ...details, issued: entry.issued })
-      if (d.paidOn && !details.paidOn) details.paidOn = d.paidOn
-      return { payment: d.payment, details }
-    }
-    if (!details.paidOn && details.paymentMethod !== 'PPD' && payment !== 'abierta')
-      details.paidOn = entry.issued
-    return { payment, details }
-  })
+  return updatePayload(entry, (details, payment) =>
+    recoveredPayment({ ...entry, payment, details }, parsed),
+  )
 }
 export async function deleteInvoice(entry: Entry) {
   // Remove the row first so the ledger never lists missing files.

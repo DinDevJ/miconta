@@ -242,6 +242,8 @@ export default function ImportDialog({
       if (result.apply.length) complemented()
     } catch (e) {
       setError(message(e))
+      // Some invoices may already be marked paid before the failure.
+      complemented()
     } finally {
       setBusy(false)
     }
@@ -289,6 +291,11 @@ export default function ImportDialog({
             <li>No tuyas: {s.ajenas}</li>
             <li>Complementos aplicados: {s.complementos}</li>
             <li>Canceladas marcadas: {s.canceladas}</li>
+            {s.cambios.map((c, i) => (
+              <li key={'c' + i}>
+                Cambió la fecha de pago de {c.uuid}: {c.from} → {c.to}.
+              </li>
+            ))}
             <li>Errores: {s.errores.length}</li>
             {s.errores.map((e, i) => (
               <li key={i}>

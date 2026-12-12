@@ -1,7 +1,7 @@
 // Monthly VAT close on a cash-flow basis (by payment date) and the chain of
 // "saldo a favor" carried from month to month. Amounts are bigint millionths.
 import type { Details, Entry, Fiscal, Payment } from './model.ts'
-import { isCancelled, units } from './model.ts'
+import { formaPagoOf, isCancelled, units } from './model.ts'
 
 const ONE = 1000000n
 
@@ -21,6 +21,44 @@ export function paymentPatch(
   return paidOn === null
     ? { payment: 'abierta', details: rest }
     : { payment: 'cobrada', details: { ...rest, paidOn } }
+}
+
+// Whether the invoice's XML must be read again: it has no payment method
+// (saved before it was stored), or it is a purchase (type I) without
+// `formaPago`, needed for the cash warning.
+export function rereadPayment(e: Entry): boolean {
+  const d = e.details
+  if (d.paymentMethod == null) return true
+  return (
+    e.direction === 'compra' &&
+    d.cfdiType === 'I' &&
+    d.formaPago == null &&
+    !isCancelled(e)
+  )
+}
+
+// The stored row once its XML is read again (`parsed`): `formaPago` is always
+// copied; the payment method, the rate and the payment status only when the
+// row had no method yet, so a known row is never changed.
+export function recoveredPayment(
+  e: Entry,
+  parsed: Fiscal,
+): { payment: Payment; details: Details } {
+  const details: Details = { ...e.details, ...formaPagoOf(parsed) }
+  if (details.paymentMethod != null) return { payment: e.payment, details }
+  if (parsed.paymentMethod == null)
+    throw new Error('El lector del CFDI no devolvió el método de pago.')
+  details.paymentMethod = parsed.paymentMethod
+  if (parsed.exchangeRate) details.exchangeRate = parsed.exchangeRate
+  else delete details.exchangeRate
+  if (e.payment === 'na') {
+    const d = paymentDefaults({ ...details, issued: e.issued })
+    if (d.paidOn && !details.paidOn) details.paidOn = d.paidOn
+    return { payment: d.payment, details }
+  }
+  if (!details.paidOn && details.paymentMethod !== 'PPD' && e.payment !== 'abierta')
+    details.paidOn = e.issued
+  return { payment: e.payment, details }
 }
 
 export function paidDate(e: Entry): { date: string | null; assumed: boolean } {

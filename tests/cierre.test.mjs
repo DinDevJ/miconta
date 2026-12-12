@@ -13,6 +13,8 @@ import {
   paidDate,
   paymentDefaults,
   paymentPatch,
+  recoveredPayment,
+  rereadPayment,
   rate,
   resicoRate,
   roundPesos,
@@ -35,6 +37,7 @@ const entry = (opts = {}) => {
     total = '0',
     isr = '0',
     cancelada,
+    formaPago,
   } = opts
   // An explicit `paymentMethod: undefined` means the invoice has no method.
   const paymentMethod = 'paymentMethod' in opts ? opts.paymentMethod : 'PUE'
@@ -64,6 +67,7 @@ const entry = (opts = {}) => {
       ...(exchangeRate === undefined ? {} : { exchangeRate }),
       ...(noAcreditable === undefined ? {} : { noAcreditable }),
       ...(cancelada === undefined ? {} : { cancelada }),
+      ...(formaPago === undefined ? {} : { formaPago }),
     },
   }
 }
@@ -756,4 +760,66 @@ test('carryChain sin saldo inicial no empieza en una factura cancelada', () => {
     '2026-11',
   )
   assert.deepEqual(steps.map((s) => s.month), ['2026-10', '2026-11'])
+})
+
+const xml = (extra = {}) => ({
+  uuid: 'U',
+  issued: '2026-10-15',
+  total: '0',
+  currency: 'MXN',
+  cfdiType: 'I',
+  issuer: { name: '', rfc: '' },
+  receiver: { name: '', rfc: '' },
+  lines: [],
+  paymentMethod: 'PUE',
+  ...extra,
+})
+
+test('recoveredPayment completa el método de pago y copia la forma de pago', () => {
+  const old = entry({ payment: 'na', paymentMethod: undefined })
+  const r = recoveredPayment(old, xml({ formaPago: '01' }))
+  assert.equal(r.payment, 'cobrada')
+  assert.equal(r.details.paymentMethod, 'PUE')
+  assert.equal(r.details.paidOn, '2026-10-15')
+  assert.equal(r.details.formaPago, '01')
+  const ppd = recoveredPayment(old, xml({ paymentMethod: 'PPD', formaPago: '99' }))
+  assert.equal(ppd.payment, 'abierta')
+  assert.equal('paidOn' in ppd.details, false)
+})
+
+test('recoveredPayment solo agrega la forma de pago si ya tenía método', () => {
+  const usd = entry({
+    direction: 'compra',
+    payment: 'abierta',
+    paymentMethod: 'PPD',
+    currency: 'USD',
+    exchangeRate: '17.5',
+  })
+  const r = recoveredPayment(usd, xml({ paymentMethod: 'PUE', formaPago: '01' }))
+  assert.equal(r.payment, 'abierta')
+  assert.equal(r.details.paymentMethod, 'PPD')
+  assert.equal(r.details.exchangeRate, '17.5')
+  assert.equal('paidOn' in r.details, false)
+  assert.equal(r.details.formaPago, '01')
+})
+
+test('recoveredPayment ignora una forma de pago inválida y exige el método', () => {
+  const r = recoveredPayment(entry({ formaPago: '03' }), xml({ formaPago: '' }))
+  assert.equal(r.details.formaPago, '03')
+  assert.throws(
+    () => recoveredPayment(entry({ paymentMethod: undefined }), xml({ paymentMethod: undefined })),
+    { message: 'El lector del CFDI no devolvió el método de pago.' },
+  )
+})
+
+test('rereadPayment relee el XML sin método o en compras de ingreso sin forma de pago', () => {
+  assert.equal(rereadPayment(entry({ paymentMethod: undefined })), true)
+  assert.equal(rereadPayment(entry({ direction: 'compra' })), true)
+  assert.equal(rereadPayment(entry({ direction: 'compra', formaPago: '01' })), false)
+  assert.equal(rereadPayment(entry({ direction: 'venta' })), false)
+  assert.equal(rereadPayment(entry({ direction: 'compra', cfdiType: 'E' })), false)
+  assert.equal(
+    rereadPayment(entry({ direction: 'compra', cancelada: { fecha: '2026-11-01' } })),
+    false,
+  )
 })

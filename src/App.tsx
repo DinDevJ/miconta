@@ -62,6 +62,7 @@ import {
   cashWarning,
   dateLabel,
   exchangeRateValid,
+  invoiceXml,
   isCancelled,
   message,
   money,
@@ -486,19 +487,24 @@ function Detail({
           onChange={(e) => setCancelledOn(e.target.value)}
         />
       </div>
-      {d.paymentMethod == null &&
-        d.attachments.some((f: Attachment) => f.type === 'XML') && (
+      {(d.paymentMethod == null || d.formaPago == null) &&
+        invoiceXml(d.attachments) && (
           <button
             type="button"
             className="secondary"
             disabled={busy}
             onClick={() =>
               void act(async () => {
-                changed(await recoverPayment(entry))
+                const updated = await recoverPayment(entry)
+                changed(updated)
+                if (updated.details.formaPago == null)
+                  setError('El XML no trae forma de pago.')
               })
             }
           >
-            Leer método de pago
+            {d.paymentMethod == null
+              ? 'Leer método de pago'
+              : 'Leer forma de pago del XML'}
           </button>
         )}
       {d.currency !== 'MXN' && (
@@ -718,7 +724,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
               if (
                 !missingTaxes(entry) ||
                 failedRecovery.current.has(entry.id) ||
-                !entry.details.attachments.some((f) => f.type === 'XML')
+                !invoiceXml(entry.details.attachments)
               )
                 continue
               try {

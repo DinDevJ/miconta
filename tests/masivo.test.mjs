@@ -171,6 +171,7 @@ test('importZip cuenta nuevas, existentes, ajenas, complementos, canceladas y er
     ajenas: 2,
     complementos: 1,
     canceladas: 1,
+    cambios: [],
     errores: [
       { archivo: 'rota.xml', error: 'El XML supera 1 MB.' },
       { archivo: 'a-pago.xml', error: 'Falta cargar la factura F9.' },
@@ -257,4 +258,23 @@ test('zipInvoice deja abierta la PPD y quita el tipo de cambio en MXN', () => {
   assert.ok(!('payments' in ppd.details))
   const usd = zipInvoice(cfdi('F2', 'I', 'BBB010101BBB', RFC, { currency: 'USD', exchangeRate: '17.5' }), 'compra')
   assert.equal(usd.details.exchangeRate, '17.5')
+})
+
+test('importZip lista las fechas de pago que cambió un complemento', async () => {
+  const files = {
+    'pago.xml': cfdi('P1', 'P', 'BBB010101BBB', RFC, {
+      payments: [{ date: '2026-11-05', docs: [{ uuid: 'F1', partial: false }] }],
+    }),
+  }
+  const fake = fakeSteps(files, ['F1'])
+  fake.steps.complement = async () => ({
+    apply: [{ uuid: 'F1', date: '2026-11-05' }],
+    partial: [],
+    missing: [],
+    changed: [{ uuid: 'F1', from: '2026-10-20', to: '2026-11-05' }],
+  })
+  const summary = await importZip(Object.keys(files), RFC, fake.steps)
+  assert.equal(summary.complementos, 1)
+  assert.deepEqual(summary.cambios, [{ uuid: 'F1', from: '2026-10-20', to: '2026-11-05' }])
+  assert.deepEqual(summary.errores, [])
 })

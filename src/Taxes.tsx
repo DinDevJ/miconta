@@ -3,6 +3,7 @@ import { Modal } from './ImportDialog'
 import { recoverTaxes, saveTaxes } from './api'
 import {
   dateLabel,
+  invoiceXml,
   message,
   missingTaxes,
   money,
@@ -105,7 +106,7 @@ export function TaxEditor({
 }) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('')
-  const hasXML = entry.details.attachments.some((f) => f.type === 'XML')
+  const hasXML = !!invoiceXml(entry.details.attachments)
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const f = new FormData(e.currentTarget)

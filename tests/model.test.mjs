@@ -3,6 +3,8 @@ import test from 'node:test'
 import {
   cashWarning,
   exchangeRateValid,
+  formaPagoOf,
+  invoiceXml,
   isCancelled,
   missingTaxes,
   monthlyTaxes,
@@ -74,4 +76,20 @@ test('cashWarning avisa compras en efectivo de más de $2,000 MXN', () => {
   assert.equal(cashWarning(buy({ total: '200', currency: 'USD', exchangeRate: '0' })), false)
   assert.equal(cashWarning(buy({ total: '5000', cfdiType: 'E' })), false)
   assert.equal(cashWarning(buy({ total: '5000', cancelada: { fecha: '2026-11-20' } })), false)
+})
+
+test('invoiceXml elige el XML de la factura y no el de un complemento', () => {
+  const pdf = { type: 'PDF', id: 'p', name: 'f.pdf' }
+  const pago = { type: 'XML', id: 'c', name: 'complemento-abcd1234.xml' }
+  const factura = { type: 'XML', id: 'x', name: 'factura.xml' }
+  assert.equal(invoiceXml([pdf, pago, factura]), factura)
+  assert.equal(invoiceXml([pdf, pago]), undefined)
+  assert.equal(invoiceXml([]), undefined)
+})
+
+test('formaPagoOf copia solo una clave de dos dígitos', () => {
+  assert.deepEqual(formaPagoOf({ formaPago: '01' }), { formaPago: '01' })
+  assert.deepEqual(formaPagoOf({ formaPago: '' }), {})
+  assert.deepEqual(formaPagoOf({ formaPago: '1' }), {})
+  assert.deepEqual(formaPagoOf({}), {})
 })
