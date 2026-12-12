@@ -179,7 +179,7 @@ export function carryChain(
   } else {
     month = target
     for (const e of entries) {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(e.issued)) continue
+      if (isCancelled(e) || !/^\d{4}-\d{2}-\d{2}$/.test(e.issued)) continue
       const issued = e.issued.slice(0, 7)
       if (valid.test(issued) && issued < month) month = issued
     }
@@ -300,10 +300,9 @@ const mxn = (v: bigint, r: bigint) => {
 
 // An invoice's amount without VAT, total − VAT + VAT withheld + ISR withheld,
 // in MXN; negative for credit notes. Null when a tax is still pending (empty)
-// or the rate is missing; 0 for a cancelled invoice. Applies to sales and
-// purchases alike.
+// or the rate is missing. Applies to sales and purchases alike; callers skip
+// cancelled invoices.
 export function saleBase(e: Entry): bigint | null {
-  if (isCancelled(e)) return 0n
   const { total, vat, vatWithheld, isr, cfdiType } = e.details
   const r = rate(e)
   if (!vat || !vatWithheld || !isr || r === null) return null

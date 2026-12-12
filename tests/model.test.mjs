@@ -71,5 +71,7 @@ test('cashWarning avisa compras en efectivo de más de $2,000 MXN', () => {
   assert.equal(cashWarning(buy({ total: '200', currency: 'USD', exchangeRate: '17' })), true)
   assert.equal(cashWarning(buy({ total: '100', currency: 'USD', exchangeRate: '17' })), false)
   assert.equal(cashWarning(buy({ total: '200', currency: 'USD' })), false)
+  assert.equal(cashWarning(buy({ total: '200', currency: 'USD', exchangeRate: '0' })), false)
+  assert.equal(cashWarning(buy({ total: '5000', cfdiType: 'E' })), false)
   assert.equal(cashWarning(buy({ total: '5000', cancelada: { fecha: '2026-11-20' } })), false)
 })

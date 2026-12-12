@@ -744,3 +744,16 @@ test('una factura cancelada en un mes declarado cambia el cálculo y el aviso de
     computed: 160_000000n,
   })
 })
+
+test('carryChain sin saldo inicial no empieza en una factura cancelada', () => {
+  const { steps } = carryChain(
+    [
+      entry({ issued: '2026-08-10', cancelada: { fecha: '2026-08-20' } }),
+      entry({ issued: '2026-10-10' }),
+    ],
+    new Map(),
+    null,
+    '2026-11',
+  )
+  assert.deepEqual(steps.map((s) => s.month), ['2026-10', '2026-11'])
+})

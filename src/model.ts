@@ -182,12 +182,17 @@ export function monthlyTaxes(rows: Entry[]) {
   return [...byCurrency].sort(([a], [b]) => a.localeCompare(b))
 }
 
-// A purchase paid in cash ("01") for more than $2,000 MXN may be neither
+// A purchase invoice (type I, never a credit note) paid in cash ("01") for more than $2,000 MXN may be neither
 // deductible nor creditable. Only a warning; without a rate, no warning.
 const CASH_LIMIT = 2000n * 1000000n * 1000000n
 export function cashWarning(e: Entry): boolean {
   const d = e.details
-  if (e.direction !== 'compra' || d.formaPago !== '01' || isCancelled(e))
+  if (
+    e.direction !== 'compra' ||
+    d.cfdiType !== 'I' ||
+    d.formaPago !== '01' ||
+    isCancelled(e)
+  )
     return false
   const r =
     d.currency === 'MXN'
