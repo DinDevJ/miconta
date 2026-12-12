@@ -210,6 +210,9 @@ func handle(c client, method string, headers, query map[string]string, body []by
 	if given := normalize(up.UUID); given != "" && given != f.UUID {
 		return 422, failure{"El UUID no coincide con el XML."}
 	}
+	if invoice.Type == "P" {
+		return c.applyPayment(userID, f.UUID, invoice.Payments, up.XML)
+	}
 
 	// Dirección según el RFC del usuario.
 	var direction string
@@ -323,6 +326,106 @@ func handle(c client, method string, headers, query map[string]string, body []by
 		cleanup()
 	}
 	return 500, failure{"No se pudo guardar la factura."}
+}
+
+// applyPayment marca como cobradas las facturas del usuario que liquida un
+// complemento de pago y les adjunta su XML. No crea filas. Si un documento
+// aparece en varios pagos, gana la fecha más reciente.
+func (c client) applyPayment(userID, uuid string, paid []Payment, xmlData []byte) (int, any) {
+	type plan struct {
+		date    string
+		partial bool
+	}
+	var order []string
+	latest := map[string]plan{}
+	for _, p := range paid {
+		for _, d := range p.Docs {
+			prev, seen := latest[d.UUID]
+			if !seen {
+				order = append(order, d.UUID)
+			}
+			if !seen || p.Date > prev.date || (p.Date == prev.date && d.Partial) {
+				latest[d.UUID] = plan{p.Date, d.Partial}
+			}
+		}
+	}
+
+	type stored struct {
+		id      string
+		payload map[string]any
+	}
+	applied, missing, partial := []string{}, []string{}, []string{}
+	var rows []stored
+	for _, doc := range order {
+		id := rowID(userID, doc)
+		var row struct {
+			Payload string `json:"payload"`
+		}
+		switch c.call("GET", rowsPath+"/"+id, "", nil, &row) {
+		case 200:
+		case 404:
+			missing = append(missing, doc)
+			continue
+		default:
+			return 502, failure{"No se pudo consultar tus facturas."}
+		}
+		if latest[doc].partial {
+			partial = append(partial, doc)
+			continue
+		}
+		var payload map[string]any
+		decoder := json.NewDecoder(strings.NewReader(row.Payload))
+		decoder.UseNumber()
+		if decoder.Decode(&payload) != nil || payload == nil {
+			return 502, failure{"No se pudo leer una de tus facturas."}
+		}
+		applied = append(applied, doc)
+		rows = append(rows, stored{id, payload})
+	}
+	if len(applied) == 0 && len(partial) == 0 {
+		return 422, failure{"Primero carga la factura " + strings.Join(missing, ", ") + "."}
+	}
+
+	// El XML se sube una sola vez y solo si alguna factura aún no lo tiene.
+	name := "complemento-" + strings.ToLower(uuid[:8]) + ".xml"
+	hasFile := func(payload map[string]any) bool {
+		list, _ := payload["attachments"].([]any)
+		return slices.ContainsFunc(list, func(item any) bool {
+			file, _ := item.(map[string]any)
+			return file["name"] == name
+		})
+	}
+	var file *attachment
+	for _, row := range rows {
+		if hasFile(row.payload) {
+			continue
+		}
+		fileID, ok := c.upload(name, xmlData, permissions(userID))
+		if !ok {
+			return 502, failure{"No se pudieron guardar los archivos."}
+		}
+		file = &attachment{fileID, name, "XML"}
+		break
+	}
+
+	updated := 0
+	for i, row := range rows {
+		row.payload["paidOn"] = latest[applied[i]].date
+		if file != nil && !hasFile(row.payload) {
+			list, _ := row.payload["attachments"].([]any)
+			row.payload["attachments"] = append(list, *file)
+		}
+		raw, err := json.Marshal(row.payload)
+		if err == nil && c.callJSON("PATCH", rowsPath+"/"+row.id, map[string]any{"data": map[string]any{"payment": "cobrada", "payload": string(raw)}}, nil) == 200 {
+			updated++
+			continue
+		}
+		if updated == 0 && file != nil {
+			c.call("DELETE", filesPath+"/"+url.PathEscape(file.ID), "", nil, nil)
+		}
+		return 502, failure{"No se pudieron actualizar tus facturas."}
+	}
+	return 200, map[string]any{"status": "applied", "uuid": uuid, "applied": applied, "missing": missing, "partial": partial}
 }
 
 // findManual busca en el mes una factura capturada sin XML (uuid vacío) del

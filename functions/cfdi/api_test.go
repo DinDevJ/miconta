@@ -42,6 +42,8 @@ type fake struct {
 	uploadPerms  [][]string
 	deleted      []string
 	created      map[string]any
+	rows         map[string]map[string]any // filas existentes por $id
+	patched      map[string]map[string]any // cuerpo de cada PATCH por $id
 }
 
 func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -55,6 +57,22 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == "GET" && r.URL.Path == "/users/u1/prefs":
 		json.NewEncoder(w).Encode(map[string]any{"rfc": f.rfc, "apiToken": map[string]string{"hash": hexHash("secreto_1"), "creado": "2026-12-01"}})
+	case r.Method == "GET" && strings.HasPrefix(r.URL.Path, rowPrefix) && f.rows != nil:
+		row, ok := f.rows[strings.TrimPrefix(r.URL.Path, rowPrefix)]
+		if !ok {
+			w.WriteHeader(404)
+			w.Write([]byte(`{"message":"not found"}`))
+			return
+		}
+		json.NewEncoder(w).Encode(row)
+	case r.Method == "PATCH" && strings.HasPrefix(r.URL.Path, rowPrefix):
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		if f.patched == nil {
+			f.patched = map[string]map[string]any{}
+		}
+		f.patched[strings.TrimPrefix(r.URL.Path, rowPrefix)] = body
+		json.NewEncoder(w).Encode(map[string]any{})
 	case r.Method == "GET" && strings.HasPrefix(r.URL.Path, rowPrefix):
 		if f.created != nil && f.afterCreate != 0 {
 			if f.afterCreate != 200 {
@@ -456,5 +474,123 @@ func TestAPIStoresPaymentPPD(t *testing.T) {
 	data, payload := storedPayload(t, f)
 	if _, has := payload["paidOn"]; status != 201 || data["direction"] != "venta" || data["payment"] != "abierta" || has || payload["paymentMethod"] != "PPD" || payload["exchangeRate"] != "17.250000" {
 		t.Fatalf("status %d, data %v, payload %v", status, data, payload)
+	}
+}
+
+const (
+	docA = "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"
+	docB = "BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB"
+	docD = "DDDDDDDD-DDDD-DDDD-DDDD-DDDDDDDDDDDD"
+)
+
+// paymentXML es un complemento de pago con el documento A liquidado, el B en
+// su segunda parcialidad y el D liquidado.
+var paymentXML = strings.Replace(samplePayment, `</p:Pago>`, `<p:DoctoRelacionado IdDocumento="dddddddd-dddd-dddd-dddd-dddddddddddd" NumParcialidad="1" ImpSaldoInsoluto="0"/></p:Pago>`, 1)
+
+func existingRow(uuid string) map[string]any {
+	payload, _ := json.Marshal(map[string]any{"uuid": uuid, "issued": "2026-10-31", "total": "1160.00", "paymentMethod": "PPD",
+		"attachments": []map[string]string{{"id": "orig", "name": "factura.xml", "type": "XML"}}})
+	return map[string]any{"$id": hexHash("u1|" + uuid)[:36], "payment": "abierta", "payload": string(payload)}
+}
+
+func strings2(v any) []string {
+	out := []string{}
+	for _, item := range v.([]any) {
+		out = append(out, item.(string))
+	}
+	return out
+}
+
+func postPayment(t *testing.T, c client, pdf bool) (int, map[string]any) {
+	ct, body := uploadXML(t, paymentXML, nil, pdf)
+	headers := map[string]string{"authorization": goodToken["authorization"], "content-type": ct}
+	status, out := handle(c, "POST", headers, map[string]string{}, body)
+	return status, toMap(t, out)
+}
+
+func TestPaymentApplied(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	f.rows = map[string]map[string]any{}
+	for _, uuid := range []string{docA, docB} {
+		f.rows[hexHash("u1|" + uuid)[:36]] = existingRow(uuid)
+	}
+	status, out := postPayment(t, c, true)
+	if status != 200 || out["status"] != "applied" || out["uuid"] != "CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC" ||
+		!slices.Equal(strings2(out["applied"]), []string{docA}) || !slices.Equal(strings2(out["partial"]), []string{docB}) ||
+		!slices.Equal(strings2(out["missing"]), []string{docD}) {
+		t.Fatalf("status %d, %v", status, out)
+	}
+	if len(f.uploaded) != 1 || !slices.Equal(f.uploadPerms[0], ownPerms("u1")) || f.created != nil {
+		t.Fatalf("archivos %v, permisos %v, fila creada %v", f.uploaded, f.uploadPerms, f.created)
+	}
+	idA := hexHash("u1|" + docA)[:36]
+	if len(f.patched) != 1 || f.patched[idA] == nil {
+		t.Fatalf("filas actualizadas: %v", f.patched)
+	}
+	data := f.patched[idA]["data"].(map[string]any)
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(data["payload"].(string)), &payload); err != nil {
+		t.Fatal(err)
+	}
+	attachments := payload["attachments"].([]any)
+	last := attachments[len(attachments)-1].(map[string]any)
+	if data["payment"] != "cobrada" || payload["paidOn"] != "2026-11-20" || payload["total"] != "1160.00" || len(attachments) != 2 ||
+		last["id"] != "file1" || last["type"] != "XML" || last["name"] != "complemento-cccccccc.xml" {
+		t.Fatalf("data %v, payload %v", data, payload)
+	}
+}
+
+func TestPaymentWithoutInvoices(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	f.rows = map[string]map[string]any{}
+	status, out := postPayment(t, c, false)
+	if status != 422 || out["error"] != "Primero carga la factura "+docA+", "+docB+", "+docD+"." || len(f.uploaded) != 0 || f.patched != nil {
+		t.Fatalf("status %d, %v, archivos %v", status, out, f.uploaded)
+	}
+}
+
+func TestPaymentOnlyPartialUploadsNothing(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	f.rows = map[string]map[string]any{hexHash("u1|" + docB)[:36]: existingRow(docB)}
+	status, out := postPayment(t, c, false)
+	if status != 200 || out["status"] != "applied" || len(strings2(out["applied"])) != 0 ||
+		!slices.Equal(strings2(out["partial"]), []string{docB}) || len(f.uploaded) != 0 || f.patched != nil {
+		t.Fatalf("status %d, %v, archivos %v", status, out, f.uploaded)
+	}
+}
+
+func TestPaymentLatestDateWins(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	f.rows = map[string]map[string]any{hexHash("u1|" + docA)[:36]: existingRow(docA)}
+	xml := strings.Replace(samplePayment, `</p:Pagos>`, `<p:Pago FechaPago="2026-10-01T08:00:00" Monto="1"><p:DoctoRelacionado IdDocumento="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" NumParcialidad="2" ImpSaldoInsoluto="5"/></p:Pago></p:Pagos>`, 1)
+	ct, body := uploadXML(t, xml, nil, false)
+	status, out := handle(c, "POST", map[string]string{"authorization": goodToken["authorization"], "content-type": ct}, nil, body)
+	m := toMap(t, out)
+	if status != 200 || !slices.Equal(strings2(m["applied"]), []string{docA}) {
+		t.Fatalf("status %d, %v", status, m)
+	}
+}
+
+func TestPaymentAlreadyAttachedIsNotUploadedAgain(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	row := existingRow(docA)
+	payload, _ := json.Marshal(map[string]any{"uuid": docA, "paidOn": "2026-11-20",
+		"attachments": []map[string]string{{"id": "prev", "name": "complemento-cccccccc.xml", "type": "XML"}}})
+	row["payload"] = string(payload)
+	f.rows = map[string]map[string]any{hexHash("u1|" + docA)[:36]: row}
+	status, out := postPayment(t, c, false)
+	if status != 200 || !slices.Equal(strings2(out["applied"]), []string{docA}) || len(f.uploaded) != 0 {
+		t.Fatalf("status %d, %v, archivos %v", status, out, f.uploaded)
+	}
+	data := f.patched[hexHash("u1|" + docA)[:36]]["data"].(map[string]any)
+	var stored map[string]any
+	json.Unmarshal([]byte(data["payload"].(string)), &stored)
+	if len(stored["attachments"].([]any)) != 1 || data["payment"] != "cobrada" {
+		t.Fatalf("data %v", data)
 	}
 }

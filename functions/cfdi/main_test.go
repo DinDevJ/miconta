@@ -52,3 +52,60 @@ func TestPaymentMethodAndRate(t *testing.T) {
 		t.Fatalf("tipo de cambio inválido: %v", err)
 	}
 }
+
+// samplePayment es un complemento de pago CFDI 4.0 con dos documentos: el
+// primero liquidado en una exhibición y el segundo en su segunda parcialidad.
+const samplePayment = `<c:Comprobante xmlns:c="http://www.sat.gob.mx/cfd/4" xmlns:p="http://www.sat.gob.mx/Pagos20" Version="4.0" Fecha="2026-11-21T09:00:00" Total="0" Moneda="XXX" TipoDeComprobante="P"><c:Emisor Rfc="EMI010101AAA"/><c:Receptor Rfc="REC010101AAA"/><c:Conceptos><c:Concepto ClaveProdServ="84111506" Cantidad="1" Descripcion="Pago"/></c:Conceptos><c:Complemento><p:Pagos Version="2.0"><p:Pago FechaPago="2026-11-20T12:00:00" Monto="1160.00"><p:DoctoRelacionado IdDocumento="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" NumParcialidad="1" ImpSaldoInsoluto="0.00"/><p:DoctoRelacionado IdDocumento="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb" NumParcialidad="2" ImpSaldoInsoluto="0.00"/></p:Pago></p:Pagos><t:TimbreFiscalDigital xmlns:t="http://www.sat.gob.mx/TimbreFiscalDigital" UUID="cccccccc-cccc-cccc-cccc-cccccccccccc"/></c:Complemento></c:Comprobante>`
+
+func TestReadPayment(t *testing.T) {
+	v33 := strings.NewReplacer("cfd/4", "cfd/3", `Version="4.0"`, `Version="3.3"`, "Pagos20", "Pagos", `Version="2.0"`, `Version="1.0"`).Replace(samplePayment)
+	for _, body := range []string{samplePayment, v33} {
+		got, err := parse([]byte(body))
+		if err != nil || got.Type != "P" || got.Total != "0" || got.Currency != "XXX" || got.UUID != "CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC" || len(got.Payments) != 1 {
+			t.Fatalf("%+v %v", got, err)
+		}
+		p := got.Payments[0]
+		want := []PaidDoc{{"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA", false}, {"BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB", true}}
+		if p.Date != "2026-11-20" || len(p.Docs) != 2 || p.Docs[0] != want[0] || p.Docs[1] != want[1] {
+			t.Fatalf("pago %+v", p)
+		}
+	}
+}
+
+func TestPaymentPartialBySaldo(t *testing.T) {
+	body := strings.Replace(samplePayment, `NumParcialidad="1" ImpSaldoInsoluto="0.00"`, `NumParcialidad="1" ImpSaldoInsoluto="10.50"`, 1)
+	got, err := parse([]byte(body))
+	if err != nil || !got.Payments[0].Docs[0].Partial {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func TestRejectInvalidPayment(t *testing.T) {
+	for name, body := range map[string]string{
+		"sin pagos":        strings.Replace(samplePayment, "Pagos20", "Otro", -1),
+		"fecha de pago":    strings.Replace(samplePayment, `FechaPago="2026-11-20T12:00:00"`, `FechaPago="20/11/2026"`, 1),
+		"uuid documento":   strings.Replace(samplePayment, `IdDocumento="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"`, `IdDocumento="x"`, 1),
+		"parcialidad":      strings.Replace(samplePayment, `NumParcialidad="2"`, `NumParcialidad="dos"`, 1),
+		"saldo":            strings.Replace(samplePayment, `ImpSaldoInsoluto="0.00"`, `ImpSaldoInsoluto="-1"`, 1),
+		"sin timbre":       strings.Replace(samplePayment, `UUID="cccccccc-cccc-cccc-cccc-cccccccccccc"`, "", 1),
+		"sin rfc receptor": strings.Replace(samplePayment, `<c:Receptor Rfc="REC010101AAA"/>`, `<c:Receptor/>`, 1),
+	} {
+		if got, err := parse([]byte(body)); err == nil {
+			t.Errorf("%s: aceptó %+v", name, got)
+		}
+	}
+}
+
+func TestFormaPago(t *testing.T) {
+	got, err := parse([]byte(strings.Replace(sample, `Moneda="MXN"`, `Moneda="MXN" FormaPago="01"`, 1)))
+	if err != nil || got.FormaPago != "01" {
+		t.Fatalf("forma de pago %q, error %v", got.FormaPago, err)
+	}
+}
+
+func TestOtherTypesRejected(t *testing.T) {
+	_, err := parse([]byte(strings.Replace(sample, `TipoDeComprobante="I"`, `TipoDeComprobante="T"`, 1)))
+	if err == nil || !strings.Contains(err.Error(), "complementos de pago") {
+		t.Fatalf("tipo T: %v", err)
+	}
+}
