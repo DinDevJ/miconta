@@ -36,6 +36,7 @@ import {
   setExchangeRate,
   setPaid,
   setNoAcreditable,
+  setCancelled,
   recoverPayment,
   signIn,
   recoverTaxes,
@@ -58,8 +59,10 @@ import {
 } from './Cierre'
 import ImportDialog, { Modal } from './ImportDialog'
 import {
+  cashWarning,
   dateLabel,
   exchangeRateValid,
+  isCancelled,
   message,
   money,
   monthLabel,
@@ -214,6 +217,8 @@ function paymentLabel(e: Entry) {
   if (e.direction === 'venta') return paid ? 'Cobrada' : 'Por cobrar'
   return paid ? 'Pagada' : 'Por pagar'
 }
+// Every row cancelled (or none) still shows a zero total.
+const orZero = (amounts: string[]) => (amounts.length ? amounts : ['$0.00 MXN'])
 function shiftMonth(month: string, delta: number) {
   const d = new Date(month + '-15T12:00:00')
   d.setMonth(d.getMonth() + delta)
@@ -238,6 +243,9 @@ function Detail({
     () => paidDate(entry).date ?? today(),
   )
   const [rate, setRate] = useState(entry.details.exchangeRate ?? '')
+  const [cancelledOn, setCancelledOn] = useState(
+    () => entry.details.cancelada?.fecha ?? today(),
+  )
   const [editing, setEditing] = useState(false),
     [labels, setLabels] = useState({
       platform: entry.details.platform,
@@ -264,6 +272,7 @@ function Detail({
         <span className={'pill ' + entry.direction}>
           {entry.direction === 'compra' ? 'Compra' : 'Venta'}
         </span>
+        {isCancelled(entry) && <span className="pill cancelled-tag">Cancelada</span>}
         <h3>{partyName(entry)}</h3>
         <strong>
           {money(units(d.total) * (d.cfdiType === 'E' ? -1n : 1n), d.currency)}
@@ -337,6 +346,12 @@ function Detail({
             </div>
           ))}
       </dl>
+      {cashWarning(entry) && (
+        <p className="cash-warning" role="note">
+          Pagada en efectivo por más de $2,000: puede no ser deducible ni
+          acreditable.
+        </p>
+      )}
       <h4>Productos y servicios</h4>
       <ul className="detail-lines">
         {d.lines.map((l, i) => (
@@ -447,6 +462,30 @@ function Detail({
           No acreditable
         </label>
       )}
+      <div className="cancel-row">
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={isCancelled(entry)}
+            disabled={busy || (!isCancelled(entry) && !cancelledOn)}
+            onChange={(e) =>
+              void act(async () => {
+                changed(
+                  await setCancelled(entry, e.target.checked ? cancelledOn : null),
+                )
+              })
+            }
+          />
+          Cancelada en el SAT
+        </label>
+        <input
+          type="date"
+          aria-label="Fecha de cancelación"
+          value={cancelledOn}
+          disabled={busy || isCancelled(entry)}
+          onChange={(e) => setCancelledOn(e.target.value)}
+        />
+      </div>
       {d.paymentMethod == null &&
         d.attachments.some((f: Attachment) => f.type === 'XML') && (
           <button
@@ -721,7 +760,10 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
   const purchases = all.filter((e) => e.direction === 'compra'),
     sales = all.filter((e) => e.direction === 'venta'),
     outstanding = sales.filter(
-      (e) => e.details.cfdiType !== 'E' && paidDate(e).date === null,
+      (e) =>
+        !isCancelled(e) &&
+        e.details.cfdiType !== 'E' &&
+        paidDate(e).date === null,
     )
   const group =
     view === 'Compras'
@@ -979,7 +1021,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                     <strong>
                       {!ready
                         ? '—'
-                        : (list.length ? totals(list) : ['$0.00 MXN']).map(
+                        : orZero(totals(list)).map(
                             (value) => (
                               <span className="metric-amount" key={value}>
                                 {value}
@@ -1011,7 +1053,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                   <strong>
                     {!ready
                       ? '—'
-                      : all.length
+                      : monthlyTaxes(all).length
                         ? monthlyTaxes(all).map(([currency, t]) => (
                             <span className="metric-amount" key={currency}>
                               {t.missingVAT === t.count
@@ -1181,7 +1223,10 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                       </thead>
                       <tbody>
                         {filtered.map((e) => (
-                          <tr key={e.id}>
+                          <tr
+                            key={e.id}
+                            className={isCancelled(e) ? 'cancelled' : undefined}
+                          >
                             <td>
                               <button
                                 className="row-link"
@@ -1191,7 +1236,22 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                                   <FileText size={17} />
                                 </span>
                                 <span>
-                                  <b>{partyName(e)}</b>
+                                  <b>
+                                    {partyName(e)}
+                                    {isCancelled(e) && (
+                                      <small className="cancelled-tag">
+                                        Cancelada
+                                      </small>
+                                    )}
+                                    {cashWarning(e) && (
+                                      <small
+                                        className="cash-tag"
+                                        title="Pagada en efectivo por más de $2,000: puede no ser deducible ni acreditable"
+                                      >
+                                        Efectivo
+                                      </small>
+                                    )}
+                                  </b>
                                   <small>
                                     {e.details.lines[0]?.description}
                                   </small>
@@ -1288,6 +1348,10 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
             view === 'Ventas' || view === 'Por cobrar' ? 'venta' : 'compra'
           }
           close={() => setImporting(false)}
+          complemented={() => {
+            refresh((n) => n + 1)
+            refreshCierre()
+          }}
           saved={(m) => {
             setImporting(false)
             setView('Libro mensual')

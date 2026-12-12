@@ -1821,3 +1821,51 @@ dd {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+/* Facturas canceladas en el SAT y compras en efectivo. */
+tr.cancelled .row-link b,
+tr.cancelled .row-link small,
+tr.cancelled td.amount {
+  text-decoration: line-through;
+  opacity: 0.65;
+}
+.cancelled-tag,
+.cash-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.cancelled-tag {
+  background: #4a1f28;
+  color: #ffb3bf;
+}
+.cash-tag {
+  background: #4a3b1c;
+  color: #ffd98a;
+}
+.cash-warning {
+  background: #4a3b1c;
+  color: #ffd98a;
+  padding: 10px 13px;
+  border-radius: 8px;
+  font-size: 0.84rem;
+}
+.cancel-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.cancel-row input[type='date'] {
+  width: auto;
+}
+.complement-result {
+  margin: 0 0 14px;
+  padding-left: 18px;
+  font-size: 0.86rem;
+  display: grid;
+  gap: 4px;
+}

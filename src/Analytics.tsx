@@ -6,7 +6,7 @@ import {
   ChartNoAxesColumn,
   CircleDollarSign,
 } from 'lucide-react'
-import { type Entry } from './model'
+import { isCancelled, type Entry } from './model'
 import { paidDate } from './cierre'
 
 type Day = { compra: number; venta: number }
@@ -205,7 +205,11 @@ export function Analytics({ rows, month }: { rows: Entry[]; month: string }) {
       e.details.platform,
       (platforms.get(e.details.platform) ?? 0) + 1,
     )
-    if (e.direction === 'venta' && e.details.cfdiType !== 'E') {
+    if (
+      e.direction === 'venta' &&
+      e.details.cfdiType !== 'E' &&
+      !isCancelled(e)
+    ) {
       if (paidDate(e).date === null) open++
       else paid++
     }

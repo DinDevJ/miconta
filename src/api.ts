@@ -22,6 +22,12 @@ import type {
 import { exchangeRateValid, taxAmount } from './model'
 import { paymentDefaults, paymentPatch } from './cierre'
 import { readSettings, type Settings } from './settings'
+import {
+  complementName,
+  planComplement,
+  withComplement,
+  type ComplementPlan,
+} from './complemento'
 
 const client = new Client()
   .setEndpoint(
@@ -139,6 +145,16 @@ export async function validatePDF(file: File) {
   if (!(await file.slice(0, 5).text()).startsWith('%PDF-'))
     throw new Error('El archivo seleccionado no tiene formato PDF.')
 }
+const ownerPermissions = (userId: string) => {
+  const role = Role.user(userId)
+  return [
+    Permission.read(role),
+    Permission.update(role),
+    Permission.delete(role),
+  ]
+}
+const invoiceRowId = async (userId: string, identity: string) =>
+  (await digest(new TextEncoder().encode(userId + '|' + identity))).slice(0, 36)
 async function digest(bytes: ArrayBuffer | Uint8Array<ArrayBuffer>) {
   const buffer = await crypto.subtle.digest('SHA-256', bytes)
   return Array.from(new Uint8Array(buffer), (n) =>
@@ -155,15 +171,8 @@ export async function saveInvoice(
 ) {
   if (!xml && !pdf) throw new Error('Selecciona al menos un archivo.')
   const identity = details.uuid || (await digest(await pdf!.arrayBuffer()))
-  const rowId = (
-    await digest(new TextEncoder().encode(userId + '|' + identity))
-  ).slice(0, 36)
-  const role = Role.user(userId)
-  const permissions = [
-    Permission.read(role),
-    Permission.update(role),
-    Permission.delete(role),
-  ]
+  const rowId = await invoiceRowId(userId, identity)
+  const permissions = ownerPermissions(userId)
   const duplicate = 'Este comprobante ya está en tu cuenta.'
   try {
     await db.getRow({ ...table, rowId })
@@ -216,6 +225,86 @@ export async function saveInvoice(
     if (isCode(err, 409)) throw new Error(duplicate)
     throw err
   }
+}
+// Marks as paid the user's invoices that a payment complement (CFDI type P)
+// settles and attaches its XML to them. It never creates a row. Same rule as
+// `applyPayment` in functions/cfdi/api.go.
+export async function applyComplement(
+  userId: string,
+  xml: File,
+  f: Fiscal,
+): Promise<ComplementPlan> {
+  if (f.cfdiType !== 'P') throw new Error('El XML no es un complemento de pago.')
+  const uuids = [
+    ...new Set(
+      (f.payments ?? []).flatMap((p) => p.docs.map((d) => d.uuid.toUpperCase())),
+    ),
+  ]
+  const rows = new Map<string, { rowId: string; payload: Details }>()
+  for (const uuid of uuids) {
+    const rowId = await invoiceRowId(userId, uuid)
+    try {
+      const row = await db.getRow({ ...table, rowId })
+      rows.set(uuid, { rowId, payload: JSON.parse(row.payload) })
+    } catch (err) {
+      if (!isCode(err, 404)) throw err
+    }
+  }
+  const paidOn = new Map<string, string>()
+  for (const [uuid, row] of rows)
+    if (typeof row.payload.paidOn === 'string') paidOn.set(uuid, row.payload.paidOn)
+  const plan = planComplement(f, new Set(rows.keys()), paidOn)
+  if (!plan.apply.length && !plan.partial.length)
+    throw new Error('Primero carga la factura ' + plan.missing.join(', ') + '.')
+  if (!plan.apply.length) return plan
+
+  // Upload the XML once, and only if some invoice does not have it yet.
+  const name = complementName(f.uuid)
+  const lacksFile = (p: Details) =>
+    !(Array.isArray(p.attachments) && p.attachments.some((a) => a.name === name))
+  let file: Attachment | null = null
+  if (plan.apply.some(({ uuid }) => lacksFile(rows.get(uuid)!.payload))) {
+    const id = ID.unique()
+    await storage.createFile({
+      bucketId,
+      fileId: id,
+      file: new File([xml], name, { type: 'application/xml' }),
+      permissions: ownerPermissions(userId),
+    })
+    file = { type: 'XML', id, name }
+  }
+  let updated = 0
+  for (const { uuid, date } of plan.apply) {
+    const row = rows.get(uuid)!
+    try {
+      await db.updateRow({
+        ...table,
+        rowId: row.rowId,
+        data: {
+          payment: 'cobrada',
+          payload: JSON.stringify(withComplement(row.payload, date, file)),
+        },
+      })
+      updated++
+    } catch (err) {
+      if (!updated && file)
+        await storage.deleteFile({ bucketId, fileId: file.id }).catch(() => {})
+      throw err
+    }
+  }
+  return plan
+}
+// Marks an invoice as cancelled at the SAT on `fecha`, or clears it with null.
+export function setCancelled(entry: Entry, fecha: string | null): Promise<Entry> {
+  if (fecha !== null && !/^\d{4}-\d{2}-\d{2}$/.test(fecha))
+    return Promise.reject(new Error('Revisa la fecha de cancelación.'))
+  return updatePayload(entry, (details, payment) => {
+    const { cancelada: _old, ...rest } = details
+    return {
+      payment,
+      details: fecha ? { ...rest, cancelada: { fecha } } : rest,
+    }
+  })
 }
 // Bytes of a file in the `comprobantes` bucket (invoices and acuses).
 export async function fileBytes(fileId: string): Promise<ArrayBuffer> {

@@ -6,7 +6,8 @@ import {
   type ReactNode,
 } from 'react'
 import { FileCode2, FileText, LoaderCircle, Paperclip, X } from 'lucide-react'
-import { readXML, saveInvoice, validatePDF } from './api'
+import { applyComplement, readXML, saveInvoice, validatePDF } from './api'
+import type { ComplementPlan } from './complemento'
 import { paymentDefaults } from './cierre'
 import {
   categories,
@@ -69,8 +70,17 @@ type Props = {
   platforms: Platforms
   close: () => void
   saved: (month: string) => void
+  // A payment complement updated invoices that may be in any month.
+  complemented: () => void
 }
-export default function ImportDialog({ userId, initial, platforms, close, saved }: Props) {
+export default function ImportDialog({
+  userId,
+  initial,
+  platforms,
+  close,
+  saved,
+  complemented,
+}: Props) {
   const [direction, setDirection] = useState<Direction>(initial)
   const [fiscal, setFiscal] = useState<Fiscal>(freshFiscal)
   const [xml, setXML] = useState<File | null>(null),
@@ -86,6 +96,12 @@ export default function ImportDialog({ userId, initial, platforms, close, saved 
     [error, setError] = useState('')
   // An XML rate is final; without one the user may type it.
   const [xmlRate, setXMLRate] = useState(false)
+  // A payment complement (CFDI type P) is applied, never saved as a row.
+  const [complement, setComplement] = useState<{
+    file: File
+    fiscal: Fiscal
+  } | null>(null)
+  const [plan, setPlan] = useState<ComplementPlan | null>(null)
   const partyKey = direction === 'compra' ? 'issuer' : 'receiver'
   const change = <K extends keyof Fiscal>(key: K, value: Fiscal[K]) =>
     setFiscal((prev) => ({ ...prev, [key]: value }))
@@ -96,6 +112,11 @@ export default function ImportDialog({ userId, initial, platforms, close, saved 
     try {
       if (type === 'XML') {
         const data = await readXML(file)
+        if (data.cfdiType === 'P') {
+          setComplement({ file, fiscal: data })
+          setPlan(null)
+          return
+        }
         setFiscal(data)
         setXMLRate(!!data.exchangeRate)
         setXML(file)
@@ -181,6 +202,98 @@ export default function ImportDialog({ userId, initial, platforms, close, saved 
       setError(message(e))
       setBusy(false)
     }
+  }
+  async function applyPayment() {
+    if (!complement) return
+    setError('')
+    setBusy(true)
+    try {
+      const result = await applyComplement(
+        userId,
+        complement.file,
+        complement.fiscal,
+      )
+      setPlan(result)
+      if (result.apply.length) complemented()
+    } catch (e) {
+      setError(message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (complement) {
+    const related = new Set(
+      (complement.fiscal.payments ?? []).flatMap((p) =>
+        p.docs.map((d) => d.uuid),
+      ),
+    ).size
+    return (
+      <Modal title="Importar factura" close={close} locked={busy}>
+        <div className="extracted">
+          <Paperclip size={16} />
+          Complemento de pago: pagará {related} factura(s)
+        </div>
+        <p className="hint">
+          {complement.file.name} · No se guarda como movimiento: marca como
+          pagadas las facturas que liquida y se adjunta a cada una.
+        </p>
+        {plan && (
+          <ul className="complement-result" role="status">
+            <li>
+              {plan.apply.length === 1
+                ? '1 factura marcada como pagada.'
+                : plan.apply.length + ' facturas marcadas como pagadas.'}
+            </li>
+            {plan.changed.map((c) => (
+              <li key={'c' + c.uuid}>
+                Cambió la fecha de pago de {c.uuid}: {c.from} → {c.to}.
+              </li>
+            ))}
+            {plan.partial.map((uuid) => (
+              <li key={'p' + uuid}>
+                Pago parcial: captúralo a mano ({uuid}).
+              </li>
+            ))}
+            {plan.missing.map((uuid) => (
+              <li key={'m' + uuid}>Falta cargar la factura {uuid}.</li>
+            ))}
+          </ul>
+        )}
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="actions">
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={
+              plan
+                ? close
+                : () => {
+                    setComplement(null)
+                    setError('')
+                  }
+            }
+          >
+            {plan ? 'Cerrar' : 'Elegir otro archivo'}
+          </button>
+          {!plan && (
+            <button
+              type="button"
+              className="primary"
+              disabled={busy}
+              onClick={() => void applyPayment()}
+            >
+              {busy && <LoaderCircle className="spin" size={16} />}Aplicar
+              complemento
+            </button>
+          )}
+        </div>
+      </Modal>
+    )
   }
   return (
     <Modal title="Importar factura" close={close} locked={busy}>
