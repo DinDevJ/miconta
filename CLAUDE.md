@@ -8,7 +8,7 @@ miconta is a private monthly purchase/sales ledger for Mexico (CFDI invoices). T
 
 ## Commands
 
-Requires Node.js ≥ 22.12 and npm. Go functions target the Appwrite `go-1.26` runtime (`go.mod` declares 1.23).
+Requires Node.js ≥ 22.13 and npm. Go functions target the Appwrite `go-1.26` runtime (`go.mod` declares 1.23).
 
 ```sh
 npm ci

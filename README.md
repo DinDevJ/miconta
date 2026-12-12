@@ -46,7 +46,7 @@ La vista **Libro anual**, junto a *Libro mensual*, muestra el año elegido con e
 
 ## Desarrollo
 
-Frontend en React, TypeScript y Vite. Appwrite Cloud gestiona cuentas, filas privadas, archivos y la función Go que lee los CFDI. Requiere Node.js 22.12 o posterior y npm.
+Frontend en React, TypeScript y Vite. Appwrite Cloud gestiona cuentas, filas privadas, archivos y la función Go que lee los CFDI. Requiere Node.js 22.13 o posterior y npm.
 
 ```sh
 npm ci

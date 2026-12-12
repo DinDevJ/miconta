@@ -14,7 +14,7 @@
     "appwrite": "^21.5.0",
     "jszip": "^3.10.2",
     "lucide-react": "^0.577.0",
-    "pdfjs-dist": "^5.7.284",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
