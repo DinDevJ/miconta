@@ -171,9 +171,11 @@ function Row({
       <td className="amount">{money(m.incomePM, 'MXN')}</td>
       <td className="amount">{money(m.income, 'MXN')}</td>
       <td className="amount">
-        {total
-          ? money(m.isrPaid, 'MXN')
-          : m.isrDeclared === null
+        {total ? (
+          <>
+            {money(m.isrPaid, 'MXN')} <small>pagado</small>
+          </>
+        ) : m.isrDeclared === null
             ? '—'
             : money(m.isrDeclared, 'MXN')}
       </td>
@@ -221,7 +223,7 @@ function Table({
               <th>Ingresos PF sin IVA</th>
               <th>Ingresos PM sin IVA</th>
               <th>Total ingresos</th>
-              <th>ISR pagado</th>
+              <th>ISR del acuse</th>
               <th>ISR retenido</th>
               <th>IVA declarado</th>
               <th>Saldo a favor IVA</th>

@@ -262,7 +262,7 @@ test('resumenRows: el Total de ISR pagado suma solo los meses pagados', () => {
   const months = annualMonths(entries, receipts, '2026', '', new Map())
   const summary = annualSummary(months, '2027-01')
   const rows = resumenRows(months, summary)
-  const col = rows[0].indexOf('ISR pagado')
+  const col = rows[0].indexOf('ISR del acuse')
   // Los meses muestran el ISR declarado con su estatus.
   assert.equal(rows[5][col], 20)
   assert.equal(rows[6][col], 30)
@@ -270,6 +270,7 @@ test('resumenRows: el Total de ISR pagado suma solo los meses pagados', () => {
   // El Total no suma el ISR declarado sin pago y cuadra con el simulador.
   assert.equal(rows[13][0], 'Total')
   assert.equal(rows[13][col], 20)
+  assert.match(String(rows[13].at(-1)), /solo meses pagados/)
   assert.equal(summary.paid, 20_000000n)
   const pagado = rows.slice(15).find((r) => r[0] === 'ISR pagado')
   assert.equal(pagado[1], rows[13][col])

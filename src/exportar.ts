@@ -53,6 +53,7 @@ export function resumenRows(
     const notes = [
       m.provisional && m.month !== 'Total' ? 'IVA provisional' : '',
       m.manyReceipts && m.month !== 'Total' ? 'Más de un acuse: revisa' : '',
+      m.month === 'Total' ? 'ISR del acuse: solo meses pagados' : '',
     ].filter(Boolean)
     return [
       name,
@@ -92,7 +93,7 @@ export function resumenRows(
       'Ingresos PF sin IVA',
       'Ingresos PM sin IVA',
       'Total ingresos',
-      'ISR pagado',
+      'ISR del acuse',
       'ISR retenido',
       'IVA declarado',
       'Saldo a favor IVA',
