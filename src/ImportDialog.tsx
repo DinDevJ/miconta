@@ -5,9 +5,23 @@ import {
   type FormEvent,
   type ReactNode,
 } from 'react'
-import { FileCode2, FileText, LoaderCircle, Paperclip, X } from 'lucide-react'
-import { applyComplement, readXML, saveInvoice, validatePDF } from './api'
+import {
+  FileArchive,
+  FileCode2,
+  FileText,
+  LoaderCircle,
+  Paperclip,
+  X,
+} from 'lucide-react'
+import {
+  applyComplement,
+  importSatZip,
+  readXML,
+  saveInvoice,
+  validatePDF,
+} from './api'
 import type { ComplementPlan } from './complemento'
+import type { ZipSummary } from './masivo'
 import { paymentDefaults } from './cierre'
 import {
   categories,
@@ -66,15 +80,19 @@ export function Modal({
 }
 type Props = {
   userId: string
+  // RFC from Configuración; the SAT ZIP needs it to tell sales from purchases.
+  rfc: string
   initial: Direction
   platforms: Platforms
   close: () => void
   saved: (month: string) => void
-  // A payment complement updated invoices that may be in any month.
+  // A payment complement or the SAT ZIP changed invoices that may be in any
+  // month.
   complemented: () => void
 }
 export default function ImportDialog({
   userId,
+  rfc,
   initial,
   platforms,
   close,
@@ -102,6 +120,13 @@ export default function ImportDialog({
     fiscal: Fiscal
   } | null>(null)
   const [plan, setPlan] = useState<ComplementPlan | null>(null)
+  // The SAT bulk download being imported, then its summary.
+  const [zip, setZip] = useState<{
+    name: string
+    done: number
+    total: number
+    summary: ZipSummary | null
+  } | null>(null)
   const partyKey = direction === 'compra' ? 'issuer' : 'receiver'
   const change = <K extends keyof Fiscal>(key: K, value: Fiscal[K]) =>
     setFiscal((prev) => ({ ...prev, [key]: value }))
@@ -220,6 +245,70 @@ export default function ImportDialog({
     } finally {
       setBusy(false)
     }
+  }
+  async function importZip(file?: File) {
+    if (!file) return
+    setError('')
+    if (!rfc) {
+      setError('Captura tu RFC en Configuración para importar el ZIP')
+      return
+    }
+    setBusy(true)
+    setZip({ name: file.name, done: 0, total: 0, summary: null })
+    try {
+      const summary = await importSatZip(userId, rfc, file, (done, total) =>
+        setZip((z) => z && { ...z, done, total }),
+      )
+      setZip((z) => z && { ...z, summary })
+      if (summary.nuevas || summary.complementos || summary.canceladas)
+        complemented()
+    } catch (e) {
+      setZip(null)
+      setError(message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (zip) {
+    const s = zip.summary
+    return (
+      <Modal title="Importar ZIP del SAT" close={close} locked={busy}>
+        <div className="extracted">
+          <FileArchive size={16} />
+          {zip.name}
+        </div>
+        {!s ? (
+          <p className="hint" role="status">
+            <LoaderCircle className="spin" size={16} /> Procesando {zip.done}{' '}
+            de {zip.total}
+          </p>
+        ) : (
+          <ul className="complement-result" role="status">
+            <li>Nuevas: {s.nuevas}</li>
+            <li>Ya existentes: {s.existentes}</li>
+            <li>No tuyas: {s.ajenas}</li>
+            <li>Complementos aplicados: {s.complementos}</li>
+            <li>Canceladas marcadas: {s.canceladas}</li>
+            <li>Errores: {s.errores.length}</li>
+            {s.errores.map((e, i) => (
+              <li key={i}>
+                {e.archivo}: {e.error}
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="actions">
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={close}
+          >
+            Cerrar
+          </button>
+        </div>
+      </Modal>
+    )
   }
   if (complement) {
     const related = new Set(
@@ -359,6 +448,26 @@ export default function ImportDialog({
                 </div>
               )
             })}
+          </div>
+          <div className="filebox">
+            <label>
+              <FileArchive />
+              <b>Importar ZIP del SAT</b>
+              <small>
+                {rfc
+                  ? 'Descarga masiva: XML y metadatos (.zip o .txt)'
+                  : 'Captura tu RFC en Configuración para importar el ZIP'}
+              </small>
+              <input
+                aria-label="Importar ZIP del SAT"
+                type="file"
+                accept=".zip,.txt"
+                onChange={(e) => {
+                  void importZip(e.target.files?.[0])
+                  e.target.value = ''
+                }}
+              />
+            </label>
           </div>
           {xml && (
             <div className="extracted">

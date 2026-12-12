@@ -5,6 +5,7 @@ import {
   ExecutionMethod,
   Functions,
   ID,
+  type Models,
   Permission,
   Query,
   Role,
@@ -19,9 +20,10 @@ import type {
   Fiscal,
   Payment,
 } from './model'
-import { exchangeRateValid, taxAmount } from './model'
+import { exchangeRateValid, isCancelled, taxAmount } from './model'
 import { paymentDefaults, paymentPatch } from './cierre'
-import { readSettings, type Settings } from './settings'
+import { readSettings, REVIEW, type Settings } from './settings'
+import { importZip, type ZipSummary } from './masivo'
 import {
   complementName,
   planComplement,
@@ -93,6 +95,13 @@ function cleanDetails(d: Details): Details {
     attachments: Array.isArray(d.attachments) ? d.attachments : [],
   }
 }
+const rowEntry = (row: Models.DefaultRow): Entry => ({
+  id: row.$id,
+  issued: row.issued,
+  direction: row.direction,
+  payment: row.payment,
+  details: cleanDetails(JSON.parse(row.payload)),
+})
 async function listWhere(filters: string[]): Promise<Entry[]> {
   const result: Entry[] = []
   let cursor = ''
@@ -100,14 +109,7 @@ async function listWhere(filters: string[]): Promise<Entry[]> {
     const queries = [...filters, Query.orderAsc('$id'), Query.limit(100)]
     if (cursor) queries.push(Query.cursorAfter(cursor))
     const { rows } = await db.listRows({ ...table, queries, total: false })
-    for (const row of rows)
-      result.push({
-        id: row.$id,
-        issued: row.issued,
-        direction: row.direction,
-        payment: row.payment,
-        details: cleanDetails(JSON.parse(row.payload)),
-      })
+    for (const row of rows) result.push(rowEntry(row))
     if (rows.length < 100) break
     cursor = rows[rows.length - 1].$id
   }
@@ -161,6 +163,7 @@ async function digest(bytes: ArrayBuffer | Uint8Array<ArrayBuffer>) {
     n.toString(16).padStart(2, '0'),
   ).join('')
 }
+const duplicate = 'Este comprobante ya está en tu cuenta.'
 export async function saveInvoice(
   userId: string,
   direction: Direction,
@@ -173,7 +176,6 @@ export async function saveInvoice(
   const identity = details.uuid || (await digest(await pdf!.arrayBuffer()))
   const rowId = await invoiceRowId(userId, identity)
   const permissions = ownerPermissions(userId)
-  const duplicate = 'Este comprobante ya está en tu cuenta.'
   try {
     await db.getRow({ ...table, rowId })
     throw new Error(duplicate)
@@ -305,6 +307,84 @@ export function setCancelled(entry: Entry, fecha: string | null): Promise<Entry>
       details: fecha ? { ...rest, cancelada: { fecha } } : rest,
     }
   })
+}
+// Imports the SAT bulk download ("descarga masiva"): a ZIP with CFDI XML
+// and metadata `.txt`, or a metadata `.txt` on its own. New invoices are
+// saved like the Muse ones; see `importZip` in masivo.ts for the order.
+export async function importSatZip(
+  userId: string,
+  rfc: string,
+  file: File,
+  progress: (done: number, total: number) => void,
+): Promise<ZipSummary> {
+  let names = [file.name]
+  let xmlFile = async (_name: string): Promise<File> => file
+  let text = (_name: string) => file.text()
+  if (!/\.txt$/i.test(file.name)) {
+    const JSZip = (await import('jszip')).default
+    let zip: InstanceType<typeof JSZip>
+    try {
+      zip = await JSZip.loadAsync(file)
+    } catch {
+      throw new Error('No se pudo abrir el ZIP. Revisa que sea la descarga del SAT.')
+    }
+    names = Object.values(zip.files)
+      .filter((f) => !f.dir)
+      .map((f) => f.name)
+    xmlFile = async (name) =>
+      new File([await zip.file(name)!.async('blob')], name.split('/').pop()!, {
+        type: 'application/xml',
+      })
+    text = (name) => zip.file(name)!.async('string')
+  }
+  return importZip(
+    names,
+    rfc,
+    {
+      read: async (name) => readXML(await xmlFile(name)),
+      async save(name, f, direction) {
+        const { payment, paidOn } = paymentDefaults(f)
+        const { exchangeRate, payments: _payments, ...rest } = f
+        void _payments
+        const details: Details = {
+          ...rest,
+          ...(f.currency !== 'MXN' && exchangeRate ? { exchangeRate } : {}),
+          ...(paidOn ? { paidOn } : {}),
+          platform: REVIEW,
+          category: REVIEW,
+          general: false,
+          attachments: [],
+        }
+        try {
+          await saveInvoice(userId, direction, payment, details, await xmlFile(name), null)
+          return 'nueva'
+        } catch (e) {
+          if (e instanceof Error && e.message === duplicate) return 'existente'
+          throw e
+        }
+      },
+      complement: async (name, f) =>
+        applyComplement(userId, await xmlFile(name), f),
+      text,
+      async cancel(uuid, fecha) {
+        let row: Models.DefaultRow
+        try {
+          row = await db.getRow({
+            ...table,
+            rowId: await invoiceRowId(userId, uuid),
+          })
+        } catch (err) {
+          if (isCode(err, 404)) return false
+          throw err
+        }
+        const found = rowEntry(row)
+        if (isCancelled(found)) return false
+        await setCancelled(found, fecha)
+        return true
+      },
+    },
+    progress,
+  )
 }
 // Bytes of a file in the `comprobantes` bucket (invoices and acuses).
 export async function fileBytes(fileId: string): Promise<ArrayBuffer> {

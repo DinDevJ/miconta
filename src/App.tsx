@@ -1343,6 +1343,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
       {importing && (
         <ImportDialog
           userId={user.$id}
+          rfc={settings.rfc}
           platforms={settings.plataformas}
           initial={
             view === 'Ventas' || view === 'Por cobrar' ? 'venta' : 'compra'
