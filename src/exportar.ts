@@ -3,7 +3,7 @@
 import type { Receipt } from './api'
 import type { AnnualMonth, AnnualSummary } from './anual.ts'
 import type { Entry } from './model.ts'
-import { partyName, units } from './model.ts'
+import { isCancelled, partyName, units } from './model.ts'
 import { paidDate, rate, roundPesos, toMXN } from './cierre.ts'
 import { balanceKind, personKind } from './anual.ts'
 
@@ -109,14 +109,27 @@ export function resumenRows(
 
 // Columns shared by both detail sheets: dates, currency, amounts. Credit
 // notes are negative; a pending (empty) tax leaves its cell and the subtotal
-// empty, and a missing exchange rate leaves the MXN total empty.
+// empty, and a missing exchange rate leaves the MXN total empty. A cancelled
+// invoice counts in no month and its amounts are 0.
 function amounts(e: Entry) {
   const d = e.details
+  const r = rate(e)
+  const paid = paidDate(e).date
+  if (isCancelled(e))
+    return {
+      paid: paid ?? '',
+      counts: '',
+      currency: d.currency,
+      rate: d.currency === 'MXN' ? 1 : r === null ? '' : Number(r) / Number(ONE),
+      subtotal: 0,
+      vat: 0,
+      isr: 0,
+      total: 0,
+      totalMXN: 0,
+    }
   const sign = d.cfdiType === 'E' ? -1n : 1n
   const signed = (v: string | undefined): Cell =>
     v ? pesos(sign * units(v)) : ''
-  const r = rate(e)
-  const paid = paidDate(e).date
   return {
     paid: paid ?? '',
     counts: paid?.slice(0, 7) ?? '',
@@ -181,7 +194,7 @@ export function ingresosRows(entries: Entry[], year: string): Cell[][] {
         a.isr,
         a.total,
         a.totalMXN,
-        a.paid ? 'Cobrada' : 'Por cobrar',
+        isCancelled(e) ? 'Cancelada' : a.paid ? 'Cobrada' : 'Por cobrar',
       ]
     }),
   ]
@@ -198,6 +211,7 @@ export function gastosRows(entries: Entry[], year: string): Cell[][] {
       'Emisor',
       'Plataforma',
       'Categoría',
+      'Forma de pago',
       'Moneda',
       'Tipo cambio',
       'Subtotal',
@@ -206,6 +220,7 @@ export function gastosRows(entries: Entry[], year: string): Cell[][] {
       'Total',
       'Total MXN',
       'Acreditable',
+      'Estatus',
     ],
     ...issuedIn(entries, year, 'compra').map((e) => {
       const a = amounts(e)
@@ -218,6 +233,7 @@ export function gastosRows(entries: Entry[], year: string): Cell[][] {
         e.details.issuer.name,
         e.details.platform,
         e.details.category,
+        e.details.formaPago ?? '',
         a.currency,
         a.rate,
         a.subtotal,
@@ -226,6 +242,7 @@ export function gastosRows(entries: Entry[], year: string): Cell[][] {
         a.total,
         a.totalMXN,
         e.details.noAcreditable ? 'No' : 'Sí',
+        isCancelled(e) ? 'Cancelada' : a.paid ? 'Pagada' : 'Por pagar',
       ]
     }),
   ]

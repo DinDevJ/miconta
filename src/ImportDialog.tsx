@@ -250,7 +250,13 @@ export default function ImportDialog({ userId, initial, platforms, close, saved 
           {xml && (
             <div className="extracted">
               <Paperclip size={16} />
-              CFDI {fiscal.cfdiType === 'E' ? 'de egreso' : 'de ingreso'} ·{' '}
+              CFDI{' '}
+              {fiscal.cfdiType === 'E'
+                ? 'de egreso'
+                : fiscal.cfdiType === 'P'
+                  ? 'de pago'
+                  : 'de ingreso'}{' '}
+              ·{' '}
               {fiscal.lines.length} concepto(s)
             </div>
           )}

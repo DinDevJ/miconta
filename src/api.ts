@@ -47,20 +47,38 @@ export async function signIn(email: string, password: string) {
 // Rows are written by the client, so never trust their amounts when rendering.
 function cleanDetails(d: Details): Details {
   const valid = (v?: string) => (v && taxAmount.test(v) ? v : undefined)
+  const isDate = (v: unknown): v is string =>
+    typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
   const method = d.paymentMethod
   const paidOn = d.paidOn
-  const { paymentMethod, exchangeRate, paidOn: _paidOn, noAcreditable, ...rest } = d
+  const cancelada: unknown = d.cancelada
+  const fecha =
+    cancelada && typeof cancelada === 'object'
+      ? (cancelada as { fecha?: unknown }).fecha
+      : undefined
+  const {
+    paymentMethod,
+    exchangeRate,
+    paidOn: _paidOn,
+    noAcreditable,
+    cancelada: _cancelada,
+    formaPago,
+    ...rest
+  } = d
   void paymentMethod, void exchangeRate, void _paidOn, void noAcreditable
+  void _cancelada
   return {
     ...rest,
     ...(method === '' || method === 'PUE' || method === 'PPD'
       ? { paymentMethod: method }
       : {}),
     ...(valid(d.exchangeRate) ? { exchangeRate: d.exchangeRate } : {}),
-    ...(typeof paidOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(paidOn)
-      ? { paidOn }
-      : {}),
+    ...(isDate(paidOn) ? { paidOn } : {}),
     ...(d.noAcreditable === true ? { noAcreditable: true } : {}),
+    ...(isDate(fecha) ? { cancelada: { fecha } } : {}),
+    ...(typeof formaPago === 'string' && /^\d{2}$/.test(formaPago)
+      ? { formaPago }
+      : {}),
     total: valid(d.total) ?? '0',
     vat: valid(d.vat),
     vatWithheld: valid(d.vatWithheld),
@@ -267,7 +285,7 @@ export async function saveTaxes(entry: Entry, taxes: Taxes): Promise<Entry> {
     rowId: entry.id,
     data: { payload: JSON.stringify(details) },
   })
-  return { ...entry, payment: stored.payment, details }
+  return { ...entry, payment: stored.payment, details: cleanDetails(details) }
 }
 export async function loadSettings(): Promise<Settings> {
   return readSettings(await account.getPrefs())
@@ -290,7 +308,7 @@ export async function updateLabels(entry: Entry, labels: Labels): Promise<Entry>
     rowId: entry.id,
     data: { payload: JSON.stringify(details) },
   })
-  return { ...entry, payment: stored.payment, details }
+  return { ...entry, payment: stored.payment, details: cleanDetails(details) }
 }
 export async function recoverTaxes(entry: Entry): Promise<Entry> {
   const xml = entry.details.attachments.find((f) => f.type === 'XML')

@@ -10,12 +10,18 @@ export type Fiscal = {
   issued: string
   total: string
   currency: string
-  cfdiType: 'I' | 'E'
+  // 'P' (complemento de pago) is read from the XML but never stored as a row.
+  cfdiType: 'I' | 'E' | 'P'
   issuer: Party
   receiver: Party
   lines: Line[]
   paymentMethod?: 'PUE' | 'PPD' | ''
   exchangeRate?: string
+  // CFDI "FormaPago" key, e.g. "01" (efectivo).
+  formaPago?: string
+  // Only on 'P': each payment date with the invoices it pays (UUIDs in
+  // uppercase); `partial` documents are not marked as paid.
+  payments?: { date: string; docs: { uuid: string; partial: boolean }[] }[]
 }
 export type Attachment = { id: string; name: string; type: 'XML' | 'PDF' }
 export type Details = Fiscal & {
@@ -26,6 +32,8 @@ export type Details = Fiscal & {
   fuente?: { origen: string; gmailMessageId: string; recibido: string }
   paidOn?: string
   noAcreditable?: boolean
+  // A cancelled invoice is kept but left out of every calculation.
+  cancelada?: { fecha: string }
 }
 export type Entry = {
   id: string
@@ -34,6 +42,7 @@ export type Entry = {
   payment: Payment
   details: Details
 }
+export const isCancelled = (e: Entry) => !!e.details.cancelada
 export const categories = ['Producto', 'Servicio', 'Producto y servicio']
 export function today() {
   const d = new Date()
@@ -92,6 +101,7 @@ export function money(value: bigint, currency: string) {
 export function totals(rows: Entry[]) {
   const amounts = new Map<string, bigint>()
   for (const row of rows) {
+    if (isCancelled(row)) continue
     const { currency, total, cfdiType } = row.details
     amounts.set(
       currency,
@@ -143,7 +153,9 @@ export const netVAT = (t: TaxSums) =>
   t.salesVAT - t.salesVATWithheld - t.purchaseVAT + t.purchaseVATWithheld
 export function monthlyTaxes(rows: Entry[]) {
   const byCurrency = new Map<string, TaxSums>()
-  for (const { details: d, direction } of rows) {
+  for (const row of rows) {
+    if (isCancelled(row)) continue
+    const { details: d, direction } = row
     const sum = byCurrency.get(d.currency) ?? {
       salesVAT: 0n,
       purchaseVAT: 0n,
@@ -168,4 +180,21 @@ export function monthlyTaxes(rows: Entry[]) {
     byCurrency.set(d.currency, sum)
   }
   return [...byCurrency].sort(([a], [b]) => a.localeCompare(b))
+}
+
+// A purchase paid in cash ("01") for more than $2,000 MXN may be neither
+// deductible nor creditable. Only a warning; without a rate, no warning.
+const CASH_LIMIT = 2000n * 1000000n * 1000000n
+export function cashWarning(e: Entry): boolean {
+  const d = e.details
+  if (e.direction !== 'compra' || d.formaPago !== '01' || isCancelled(e))
+    return false
+  const r =
+    d.currency === 'MXN'
+      ? 1000000n
+      : d.exchangeRate && exchangeRateValid(d.exchangeRate)
+        ? units(d.exchangeRate)
+        : null
+  if (r === null || !taxAmount.test(d.total)) return false
+  return units(d.total) * r > CASH_LIMIT
 }

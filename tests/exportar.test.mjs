@@ -25,6 +25,8 @@ const entry = (opts = {}) => {
     receiver = { name: 'Cliente', rfc: 'CLI010101AAAA' },
     attachments = [],
     noAcreditable,
+    cancelada,
+    formaPago,
   } = opts
   return {
     id: 'e' + next++,
@@ -49,6 +51,8 @@ const entry = (opts = {}) => {
       isr,
       paymentMethod: 'PUE',
       ...(noAcreditable === undefined ? {} : { noAcreditable }),
+      ...(cancelada === undefined ? {} : { cancelada }),
+      ...(formaPago === undefined ? {} : { formaPago }),
     },
   }
 }
@@ -140,6 +144,48 @@ test('gastosRows: la compra no acreditable conserva su IVA y acredita 0', () => 
   assert.equal(rows[1][col('IVA acreditable')], 0)
   assert.equal(rows[2][col('IVA')], -1.6)
   assert.equal(rows[2][col('IVA acreditable')], -1.6)
+})
+
+test('gastosRows: la compra cancelada lleva estatus Cancelada e importes en 0', () => {
+  const rows = gastosRows(
+    [
+      entry({ direction: 'compra', total: '116.00', vat: '16.00', cancelada: { fecha: '2026-05-20' } }),
+      entry({ direction: 'compra', total: '116.00', vat: '16.00' }),
+    ],
+    '2026',
+  )
+  const col = (name) => rows[0].indexOf(name)
+  assert.equal(rows[1][col('Estatus')], 'Cancelada')
+  assert.equal(rows[1][col('Total')], 0)
+  assert.equal(rows[1][col('Total MXN')], 0)
+  assert.equal(rows[1][col('Subtotal')], 0)
+  assert.equal(rows[1][col('IVA')], 0)
+  assert.equal(rows[1][col('IVA acreditable')], 0)
+  assert.equal(rows[1][col('UUID')], 'ABCDEF12-3456-7890-ABCD-EF1234567890')
+  assert.equal(rows[2][col('Estatus')], 'Pagada')
+  assert.equal(rows[2][col('Total')], 116)
+})
+
+test('ingresosRows: la venta cancelada lleva estatus Cancelada e importes en 0', () => {
+  const rows = ingresosRows(
+    [entry({ total: '116.00', vat: '16.00', isr: '1.25', cancelada: { fecha: '2026-05-20' } })],
+    '2026',
+  )
+  const col = (name) => rows[0].indexOf(name)
+  assert.equal(rows[1][col('Estatus')], 'Cancelada')
+  for (const name of ['Subtotal', 'IVA', 'ISR retenido', 'Total', 'Total MXN'])
+    assert.equal(rows[1][col(name)], 0, name)
+})
+
+test('gastosRows muestra la forma de pago después de la categoría', () => {
+  const rows = gastosRows(
+    [entry({ direction: 'compra', formaPago: '01' }), entry({ direction: 'compra' })],
+    '2026',
+  )
+  const col = (name) => rows[0].indexOf(name)
+  assert.equal(col('Forma de pago'), col('Categoría') + 1)
+  assert.equal(rows[1][col('Forma de pago')], '01')
+  assert.equal(rows[2][col('Forma de pago')], '')
 })
 
 test('zipPlan: una venta de mayo con XML y PDF', () => {

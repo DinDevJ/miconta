@@ -1,7 +1,7 @@
 // Monthly VAT close on a cash-flow basis (by payment date) and the chain of
 // "saldo a favor" carried from month to month. Amounts are bigint millionths.
 import type { Details, Entry, Fiscal, Payment } from './model.ts'
-import { units } from './model.ts'
+import { isCancelled, units } from './model.ts'
 
 const ONE = 1000000n
 
@@ -64,6 +64,7 @@ export type MonthClose = {
 // ones among them that did not add to the totals (or whose date is assumed,
 // or whose rate is the CFDI's although it was paid later in another currency).
 // `pending` holds entries issued by the end of `month` and not paid by then.
+// Cancelled entries are in no list.
 export function monthClose(entries: Entry[], month: string): MonthClose {
   const close: MonthClose = {
     month,
@@ -81,6 +82,7 @@ export function monthClose(entries: Entry[], month: string): MonthClose {
     foreignPPD: [],
   }
   for (const e of entries) {
+    if (isCancelled(e)) continue
     const paid = paidDate(e)
     const paidMonth = paid.date?.slice(0, 7)
     if (paidMonth !== month) {
@@ -298,8 +300,10 @@ const mxn = (v: bigint, r: bigint) => {
 
 // An invoice's amount without VAT, total − VAT + VAT withheld + ISR withheld,
 // in MXN; negative for credit notes. Null when a tax is still pending (empty)
-// or the rate is missing. Applies to sales and purchases alike.
+// or the rate is missing; 0 for a cancelled invoice. Applies to sales and
+// purchases alike.
 export function saleBase(e: Entry): bigint | null {
+  if (isCancelled(e)) return 0n
   const { total, vat, vatWithheld, isr, cfdiType } = e.details
   const r = rate(e)
   if (!vat || !vatWithheld || !isr || r === null) return null
@@ -310,13 +314,14 @@ export function saleBase(e: Entry): bigint | null {
 // Sales paid in `month`: base = `saleBase` of each. Credit notes subtract.
 // Sales without a rate go to `missingRate`; sales with VAT, VAT withheld or
 // ISR still pending (empty) go to `missingTaxes`. Neither adds to the base.
+// Cancelled sales are ignored.
 export function isrClose(entries: Entry[], month: string): IsrClose {
   let base = 0n
   let withheld = 0n
   const missingRate: Entry[] = []
   const missingTaxes: Entry[] = []
   for (const e of entries) {
-    if (e.direction !== 'venta') continue
+    if (e.direction !== 'venta' || isCancelled(e)) continue
     if (paidDate(e).date?.slice(0, 7) !== month) continue
     const { vat, vatWithheld, isr, cfdiType } = e.details
     const r = rate(e)

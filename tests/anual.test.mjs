@@ -24,6 +24,7 @@ const entry = (opts = {}) => {
     isr = '0',
     rfc = 'XAXX010101000',
     paymentMethod = 'PUE',
+    cancelada,
   } = opts
   return {
     id: 'e' + next++,
@@ -49,6 +50,7 @@ const entry = (opts = {}) => {
       paymentMethod,
       ...(paidOn === undefined ? {} : { paidOn }),
       ...(exchangeRate === undefined ? {} : { exchangeRate }),
+      ...(cancelada === undefined ? {} : { cancelada }),
     },
   }
 }
@@ -329,4 +331,22 @@ test('balanceKind distingue a cargo, a favor y sin saldo', () => {
   assert.equal(balanceKind(0n), 'sin saldo')
   // Menos de medio peso se redondea a cero: no hay saldo que capturar.
   assert.equal(balanceKind(300000n), 'sin saldo')
+})
+
+test('annualMonths ignora las ventas y compras canceladas', () => {
+  const sale = { total: '1160', vat: '160' }
+  const buy = { direction: 'compra', total: '116', vat: '16' }
+  const cancelada = { fecha: '2026-06-20' }
+  const months = annualMonths(
+    [entry(sale), entry({ ...sale, cancelada }), entry(buy), entry({ ...buy, cancelada })],
+    [],
+    '2026',
+    '',
+    new Map(),
+  )
+  const jun = byMonth(months, '2026-06')
+  assert.equal(jun.income, 1000_000000n)
+  assert.equal(jun.incomePF, 1000_000000n)
+  assert.equal(jun.purchases, 100_000000n)
+  assert.equal(jun.missing, 0)
 })

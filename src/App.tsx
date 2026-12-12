@@ -272,7 +272,14 @@ function Detail({
       <dl>
         {[
           ['Emisión', entry.issued],
-          ['Documento', d.cfdiType === 'E' ? 'Nota de crédito' : 'Factura'],
+          [
+            'Documento',
+            d.cfdiType === 'E'
+              ? 'Nota de crédito'
+              : d.cfdiType === 'P'
+                ? 'Complemento de pago'
+                : 'Factura',
+          ],
           ['Plataforma', d.platform],
           ['Clasificación', d.category],
           ['Emisor', [d.issuer.name, d.issuer.rfc].filter(Boolean).join(' · ')],

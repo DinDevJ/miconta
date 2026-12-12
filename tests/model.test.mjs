@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { exchangeRateValid, missingTaxes, monthlyTaxes, netVAT } from '../src/model.ts'
+import {
+  cashWarning,
+  exchangeRateValid,
+  isCancelled,
+  missingTaxes,
+  monthlyTaxes,
+  netVAT,
+  totals,
+} from '../src/model.ts'
 
 const entry = (direction, details) => ({
   id: direction + details.total,
@@ -36,4 +44,32 @@ test('exchangeRateValid acepta solo tipos de cambio positivos', () => {
   assert.equal(exchangeRateValid('0.000'), false)
   assert.equal(exchangeRateValid(''), false)
   assert.equal(exchangeRateValid('17,25'), false)
+})
+
+test('totals y monthlyTaxes ignoran la venta cancelada', () => {
+  const sale = { total: '1160', vat: '160', vatWithheld: '0', isr: '0' }
+  const rows = [
+    entry('venta', sale),
+    { ...entry('venta', { ...sale, cancelada: { fecha: '2026-11-20' } }), id: 'cancelada' },
+  ]
+  assert.equal(isCancelled(rows[0]), false)
+  assert.equal(isCancelled(rows[1]), true)
+  assert.deepEqual(totals(rows), [totals([rows[0]])[0]])
+  assert.match(totals(rows)[0], /^\$1,?160\.00 MXN$/)
+  const [[, t]] = monthlyTaxes(rows)
+  assert.equal(t.salesVAT, 160_000000n)
+  assert.equal(t.count, 1)
+})
+
+test('cashWarning avisa compras en efectivo de más de $2,000 MXN', () => {
+  const buy = (details) => entry('compra', { formaPago: '01', vat: '0', ...details })
+  assert.equal(cashWarning(buy({ total: '2000.01' })), true)
+  assert.equal(cashWarning(buy({ total: '2000' })), false)
+  assert.equal(cashWarning(buy({ total: '5000', formaPago: '03' })), false)
+  assert.equal(cashWarning(buy({ total: '5000', formaPago: undefined })), false)
+  assert.equal(cashWarning(entry('venta', { formaPago: '01', total: '5000' })), false)
+  assert.equal(cashWarning(buy({ total: '200', currency: 'USD', exchangeRate: '17' })), true)
+  assert.equal(cashWarning(buy({ total: '100', currency: 'USD', exchangeRate: '17' })), false)
+  assert.equal(cashWarning(buy({ total: '200', currency: 'USD' })), false)
+  assert.equal(cashWarning(buy({ total: '5000', cancelada: { fecha: '2026-11-20' } })), false)
 })

@@ -1,7 +1,7 @@
 // RESICO annual book: the 12 months of a year and the annual ISR estimate
 // (art. 113-F LISR). Amounts are bigint millionths.
 import type { Entry } from './model.ts'
-import { units } from './model.ts'
+import { isCancelled, units } from './model.ts'
 import {
   declaredPayment,
   isrClose,
@@ -99,7 +99,7 @@ export function annualMonths(
     let incomePM = 0n
     let purchases = 0n
     for (const e of entries) {
-      if (paidDate(e).date?.slice(0, 7) !== month) continue
+      if (isCancelled(e) || paidDate(e).date?.slice(0, 7) !== month) continue
       const base = saleBase(e)
       if (base === null) continue
       if (e.direction === 'compra') purchases += base

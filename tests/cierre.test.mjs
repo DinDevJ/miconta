@@ -34,6 +34,7 @@ const entry = (opts = {}) => {
     noAcreditable,
     total = '0',
     isr = '0',
+    cancelada,
   } = opts
   // An explicit `paymentMethod: undefined` means the invoice has no method.
   const paymentMethod = 'paymentMethod' in opts ? opts.paymentMethod : 'PUE'
@@ -62,6 +63,7 @@ const entry = (opts = {}) => {
       ...(paidOn === undefined ? {} : { paidOn }),
       ...(exchangeRate === undefined ? {} : { exchangeRate }),
       ...(noAcreditable === undefined ? {} : { noAcreditable }),
+      ...(cancelada === undefined ? {} : { cancelada }),
     },
   }
 }
@@ -694,4 +696,51 @@ test('isrClose deja fuera las ventas con impuestos pendientes', () => {
   assert.equal(c.withheld, 0n)
   assert.deepEqual(c.missingRate, [])
   assert.deepEqual(isrClose([ok], '2026-11').missingTaxes, [])
+})
+
+test('monthClose e isrClose ignoran la venta cancelada', () => {
+  const sale = { total: '1160', vat: '160', issued: '2026-11-10' }
+  const entries = [
+    entry(sale),
+    entry({ ...sale, cancelada: { fecha: '2026-11-20' } }),
+    entry({ ...sale, payment: 'abierta', paymentMethod: 'PPD', cancelada: { fecha: '2026-11-20' } }),
+  ]
+  const close = monthClose(entries, '2026-11')
+  assert.equal(close.salesVAT, 160_000000n)
+  assert.equal(close.included.length, 1)
+  assert.equal(close.pending.length, 0)
+  const isr = isrClose(entries, '2026-11')
+  assert.equal(isr.base, 1000_000000n)
+})
+
+test('monthClose ignora la compra cancelada', () => {
+  const close = monthClose(
+    [
+      entry({ direction: 'compra', total: '116', vat: '16', issued: '2026-11-10' }),
+      entry({ direction: 'compra', total: '116', vat: '16', issued: '2026-11-10', cancelada: { fecha: '2026-11-12' } }),
+    ],
+    '2026-11',
+  )
+  assert.equal(close.purchaseVAT, 16_000000n)
+})
+
+test('una factura cancelada en un mes declarado cambia el cálculo y el aviso de diferencia', () => {
+  const sale = { total: '1160', vat: '160', issued: '2026-11-10' }
+  const receipts = new Map([['2026-11', { month: '2026-11', vat: '320', favor: '' }]])
+  const opening = { mes: '2026-10', monto: '0' }
+  const before = carryChain([entry(sale), entry(sale)], receipts, opening, '2026-11')
+  assert.equal(before.steps[0].payable, 320_000000n)
+  assert.equal(before.steps[0].diff, false)
+  const after = carryChain(
+    [entry(sale), entry({ ...sale, cancelada: { fecha: '2026-11-20' } })],
+    receipts,
+    opening,
+    '2026-11',
+  )
+  assert.equal(after.steps[0].payable, 160_000000n)
+  assert.equal(after.steps[0].diff, true)
+  assert.deepEqual(declaredDiff(after.steps[0], receipts.get('2026-11')), {
+    declared: 320_000000n,
+    computed: 160_000000n,
+  })
 })
