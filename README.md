@@ -5,7 +5,7 @@ Libro mensual de compras y ventas para México. Cada persona entra con su correo
 ## Uso
 
 1. Activa la cuenta creada por tu administrador, entra con tu contraseña y selecciona **Importar factura**.
-2. Elige compra o venta y carga los archivos de un comprobante. Se admite un XML CFDI 3.3 o 4.0 de ingreso o egreso, un PDF o ambos. Para un PDF solo, captura los datos manualmente.
+2. Elige compra o venta y carga los archivos de un comprobante. Se admite un XML CFDI 3.3 o 4.0 de ingreso o egreso, un PDF o ambos, o el XML de un complemento de pago (ver *Reglas CFDI*). Para un PDF solo, captura los datos manualmente.
 3. Revisa los conceptos y selecciona producto, servicio o ambos. Elige Mercado Libre, Amazon, Syscom u otra plataforma.
 4. En una venta, indica si fue a un cliente o al público en general. Las facturas de ingreso se pueden marcar por cobrar o cobradas.
 5. Consulta el mes correspondiente, busca por contraparte, concepto, plataforma o UUID y abre el detalle para descargar los originales. Desde el detalle también puedes eliminar una factura importada por error y volver a cargarla.
@@ -71,6 +71,20 @@ En un proyecto nuevo de Appwrite, crea la primera cuenta desde **Auth → Users*
 
 Para instalar en un proyecto propio, define `APPWRITE_ENDPOINT`, `APPWRITE_PROJECT_ID` y `APPWRITE_API_KEY` en la terminal y ejecuta `node infra/setup.mjs`. El script requiere `tar` y permisos de lectura y creación de bases, tablas, columnas, índices, buckets, funciones y despliegues. Verifica los permisos de los recursos existentes y despliega la versión de la función incluida en el repositorio. La clave se usa únicamente durante el aprovisionamiento.
 
+## Reglas CFDI
+
+- **Complemento de pago (tipo `P`):** al importar su XML (en el diálogo normal, en el ZIP del SAT o desde Muse) marca como cobrada o pagada cada factura relacionada que ya esté en tu cuenta, con la fecha de `FechaPago`. No se guarda como movimiento ni suma a ningún total: su XML se adjunta a cada factura pagada como `complemento-<8 primeros del UUID>.xml`. Si la factura ya tenía otra fecha de pago, se usa la del complemento y se avisa "Cambió la fecha de pago de <UUID>: <antes> → <después>" (Muse no muestra este aviso). Si ninguna factura relacionada existe, se rechaza con "Primero carga la factura <UUID>".
+- **Parcialidades:** un pago con `NumParcialidad` mayor a 1 o con `ImpSaldoInsoluto` mayor a 0 no marca la factura como pagada; solo avisa "Pago parcial: captúralo a mano". Captura la fecha en el detalle cuando quede liquidada.
+- **Canceladas:** se marcan en el detalle (**Cancelada en el SAT**, con la fecha) o con los metadatos del SAT. Una factura cancelada se conserva tachada, pero queda fuera de todo: totales del libro, IVA acumulado, pago mensual al SAT (IVA e ISR), libro anual, simulador y Excel (donde aparece con estatus `Cancelada` e importes en 0). Al quitar la marca vuelve a contar.
+- **Efectivo:** una compra de ingreso (tipo `I`) con forma de pago `01` y total mayor a $2,000 en pesos muestra el aviso "Pagada en efectivo por más de $2,000: puede no ser deducible ni acreditable". Solo avisa: decide tú si la marcas como no acreditable.
+- **Forma de pago en facturas anteriores:** las facturas guardadas antes de esta regla no tienen forma de pago. Al cargar el pago mensual al SAT (la tarjeta *A pagar al SAT* del libro mensual), miconta vuelve a leer una vez el XML de las compras de ingreso que no la tienen. En cualquier factura con XML puedes pulsar **Leer forma de pago del XML** en el detalle.
+- **Importar ZIP del SAT:** en **Importar factura**, el botón de descarga masiva acepta el `.zip` que descargas del portal del SAT o un archivo de metadatos `.txt` suelto. Requiere tu RFC en Configuración.
+  - El ZIP puede traer los XML en cualquier carpeta (máximo 2,000 XML por archivo) y uno o más `.txt` de metadatos. Se ignoran carpetas, archivos ocultos y otros tipos.
+  - Cada XML se lee con la función `leer-cfdi`. Si lo emitiste tú es venta, si lo recibiste es compra, y si no es de tu RFC se omite. Las facturas nuevas quedan **Por revisar**, con el estado de pago según el método (PUE pagada en su fecha, PPD por pagar). Un UUID que ya existe no se toca.
+  - Los complementos de pago se aplican después de guardar las facturas del mismo ZIP, y los metadatos al final.
+  - Metadatos: renglones separados por `~` con encabezado. Se usan las columnas `Uuid`, `Estatus` (`0` = cancelada) y `FechaCancelacion`, sin distinguir mayúsculas. Si falta alguna, se rechaza con "No reconozco este archivo de metadatos" y no se cancela nada.
+  - Al terminar se muestra un resumen: nuevas, ya existentes, no tuyas, complementos aplicados, canceladas marcadas, fechas de pago cambiadas y errores con el nombre de cada archivo.
+
 ## API para Muse
 
 En **Configuración** (engrane junto a tu cuenta) eliges tus plataformas de venta y compra, tu RFC y régimen, y generas el token para Muse. El token solo se muestra una vez. Miconta guarda su hash y no el token.
@@ -81,10 +95,11 @@ En **Configuración** (engrane junto a tu cuenta) eliges tus plataformas de vent
 - Cuerpo JSON alternativo: `xml_base64`, `pdf_base64`, `uuid`, `origen` y `gmail_message_id`.
 - Respuestas:
   - `201 created` y `200 duplicate`, con `id` (texto), `uuid` y, al crear, `total` (número).
+  - `200 applied` para un complemento de pago (tipo `P`), con `uuid` y las listas `applied` (facturas marcadas como pagadas), `missing` (no están en tu cuenta) y `partial` (parcialidades, no se marcan). No crea fila.
   - `401` si el token no es válido.
   - `413` si un archivo supera el límite.
   - `415` si el `Content-Type` no es multipart ni JSON.
-  - `422` si el XML no es un CFDI válido, no corresponde a tu RFC o el UUID no coincide.
+  - `422` si el XML no es un CFDI válido, no corresponde a tu RFC o el UUID no coincide, y en un complemento de pago si ninguna factura relacionada existe ("Primero carga la factura …").
 - `GET /api/v1/facturas?uuid=<UUID>` responde `200 exists` o `404 not_found`.
 
 Una regla del firewall de Appwrite limita la API a 60 peticiones por hora por IP. El límite es aproximado: Appwrite puede ver la IP de Vercel, así que puede compartirse entre todas las peticiones que pasan por Vercel. Bloquear una cuenta no revoca su token. Si bloqueas una cuenta, revoca también su token de Muse desde su Configuración o borra `apiToken` de sus preferencias en Appwrite. La URL `https://miconta.danaus.dev/api/v1/facturas` (`src/Settings.tsx`) y el destino de la reescritura `miconta-facturas.sfo.appwrite.run` (`vercel.json`) están fijos: quien instale en su propio proyecto debe cambiar ambos. Las facturas recibidas quedan con plataforma **Por revisar** hasta que las clasifiques.
