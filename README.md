@@ -95,12 +95,14 @@ En **Configuración** (engrane junto a tu cuenta) eliges tus plataformas de vent
 - Cuerpo JSON alternativo: `xml_base64`, `pdf_base64`, `uuid`, `origen` y `gmail_message_id`.
 - Respuestas:
   - `201 created` y `200 duplicate`, con `id` (texto), `uuid` y, al crear, `total` (número).
+  - `200 pdf_added` si la factura ya existía sin PDF y la petición trae uno: se adjunta. Si ya tenía PDF, responde `duplicate` sin cambiar nada.
   - `200 applied` para un complemento de pago (tipo `P`), con `uuid` y las listas `applied` (facturas marcadas como pagadas), `missing` (no están en tu cuenta) y `partial` (parcialidades, no se marcan). No crea fila.
   - `401` si el token no es válido.
   - `413` si un archivo supera el límite.
   - `415` si el `Content-Type` no es multipart ni JSON.
   - `422` si el XML no es un CFDI válido, no corresponde a tu RFC o el UUID no coincide, y en un complemento de pago si ninguna factura relacionada existe ("Primero carga la factura …").
 - `GET /api/v1/facturas?uuid=<UUID>` responde `200 exists` o `404 not_found`.
+- `PATCH /api/v1/facturas?uuid=<UUID>` con JSON `{"estatus": "cancelada", "fecha": "AAAA-MM-DD"}` marca la factura como cancelada en el SAT (sale de todos los cálculos, igual que la casilla del detalle). `fecha` es opcional: sin ella se conserva la fecha de una cancelación previa o, si no la hay, se usa la de hoy en México (UTC−6). `{"estatus": "vigente"}` quita la cancelación. Responde `200 cancelled`, `200 restored` o `200 unchanged` (con `id`, `uuid` y, al cancelar, `fecha`), `404 not_found` si el UUID no está en tu cuenta y `422` si el estatus o la fecha no son válidos.
 
 Una regla del firewall de Appwrite limita la API a 60 peticiones por hora por IP. El límite es aproximado: Appwrite puede ver la IP de Vercel, así que puede compartirse entre todas las peticiones que pasan por Vercel. Bloquear una cuenta no revoca su token. Si bloqueas una cuenta, revoca también su token de Muse desde su Configuración o borra `apiToken` de sus preferencias en Appwrite. La URL `https://miconta.danaus.dev/api/v1/facturas` (`src/Settings.tsx`) y el destino de la reescritura `miconta-facturas.sfo.appwrite.run` (`vercel.json`) están fijos: quien instale en su propio proyecto debe cambiar ambos. Las facturas recibidas quedan con plataforma **Por revisar** hasta que las clasifiques.
 

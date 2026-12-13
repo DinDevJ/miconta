@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 const testUUID = "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"
@@ -44,6 +45,7 @@ type fake struct {
 	created      map[string]any
 	rows         map[string]map[string]any // filas existentes por $id
 	patched      map[string]map[string]any // cuerpo de cada PATCH por $id
+	patchStatus  int                       // estado de los PATCH de filas (0 = 200)
 }
 
 func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -72,6 +74,11 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.patched = map[string]map[string]any{}
 		}
 		f.patched[strings.TrimPrefix(r.URL.Path, rowPrefix)] = body
+		if f.patchStatus != 0 {
+			w.WriteHeader(f.patchStatus)
+			w.Write([]byte(`{}`))
+			return
+		}
 		json.NewEncoder(w).Encode(map[string]any{})
 	case r.Method == "GET" && strings.HasPrefix(r.URL.Path, rowPrefix):
 		if f.created != nil && f.afterCreate != 0 {
@@ -295,9 +302,88 @@ func TestDuplicateByRowID(t *testing.T) {
 	f, c, done := newFake(t)
 	defer done()
 	f.rowExists = true
-	status, out := post(t, c, nil, true)
+	status, out := post(t, c, nil, false)
 	if status != 200 || out["status"] != "duplicate" || out["id"] != hexHash("u1|" + testUUID)[:36] || len(f.uploaded) != 0 || f.created != nil {
 		t.Fatalf("status %d, %v, archivos %v", status, out, f.uploaded)
+	}
+}
+
+// storedRow es la fila de testUUID con los adjuntos dados.
+func storedRow(extra map[string]any, files ...map[string]string) map[string]any {
+	doc := map[string]any{"uuid": testUUID, "issued": "2026-11-15", "total": "1160.00", "attachments": files}
+	for k, v := range extra {
+		doc[k] = v
+	}
+	payload, _ := json.Marshal(doc)
+	return map[string]any{"$id": hexHash("u1|" + testUUID)[:36], "payment": "cobrada", "payload": string(payload)}
+}
+
+func patchedPayload(t *testing.T, f *fake, id string) (map[string]any, map[string]any) {
+	body := f.patched[id]
+	if body == nil {
+		t.Fatalf("la fila %s no se actualizó: %v", id, f.patched)
+	}
+	data := body["data"].(map[string]any)
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(data["payload"].(string)), &payload); err != nil {
+		t.Fatal(err)
+	}
+	return data, payload
+}
+
+func TestPDFAddedToExistingRow(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	id := hexHash("u1|" + testUUID)[:36]
+	f.rows = map[string]map[string]any{id: storedRow(nil, map[string]string{"id": "orig", "name": "factura.xml", "type": "XML"})}
+	status, out := post(t, c, nil, true)
+	if status != 200 || out["status"] != "pdf_added" || out["id"] != id || out["uuid"] != testUUID || f.created != nil {
+		t.Fatalf("status %d, %v", status, out)
+	}
+	if len(f.uploaded) != 1 || !slices.Equal(f.uploadPerms[0], ownPerms("u1")) {
+		t.Fatalf("archivos %v, permisos %v", f.uploaded, f.uploadPerms)
+	}
+	data, payload := patchedPayload(t, f, id)
+	attachments := payload["attachments"].([]any)
+	last := attachments[len(attachments)-1].(map[string]any)
+	if len(data) != 1 || len(attachments) != 2 || last["id"] != "file1" || last["type"] != "PDF" || last["name"] != "factura.pdf" || payload["total"] != "1160.00" {
+		t.Fatalf("data %v, payload %v", data, payload)
+	}
+}
+
+func TestExistingRowWithPDFIsDuplicate(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	id := hexHash("u1|" + testUUID)[:36]
+	f.rows = map[string]map[string]any{id: storedRow(nil, map[string]string{"id": "p", "name": "otro.pdf", "type": "PDF"})}
+	for _, pdf := range []bool{true, false} {
+		status, out := post(t, c, nil, pdf)
+		if status != 200 || out["status"] != "duplicate" || len(f.uploaded) != 0 || f.patched != nil {
+			t.Fatalf("pdf %v: status %d, %v", pdf, status, out)
+		}
+	}
+}
+
+func TestExistingRowWithoutPDFRequestIsDuplicate(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	id := hexHash("u1|" + testUUID)[:36]
+	f.rows = map[string]map[string]any{id: storedRow(nil)}
+	status, out := post(t, c, nil, false)
+	if status != 200 || out["status"] != "duplicate" || len(f.uploaded) != 0 || f.patched != nil {
+		t.Fatalf("status %d, %v", status, out)
+	}
+}
+
+func TestPDFAddFailureDeletesFile(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	id := hexHash("u1|" + testUUID)[:36]
+	f.rows = map[string]map[string]any{id: storedRow(nil)}
+	f.patchStatus = 500
+	status, out := post(t, c, nil, true)
+	if status != 502 || out["error"] == nil || !slices.Equal(f.deleted, []string{"file1"}) {
+		t.Fatalf("status %d, %v, borrados %v", status, out, f.deleted)
 	}
 }
 
@@ -310,10 +396,30 @@ func manualRow(id, owner string) map[string]any {
 func TestDuplicateManualPDF(t *testing.T) {
 	f, c, done := newFake(t)
 	defer done()
-	f.listRows = []map[string]any{manualRow("ajena", "otro"), manualRow("manual1", "u1")}
+	withPDF := manualRow("manual1", "u1")
+	payload, _ := json.Marshal(map[string]any{"uuid": "", "issued": "2026-11-15", "total": "1160",
+		"issuer": map[string]string{"rfc": "emi010101aaa"}, "receiver": map[string]string{"rfc": "REC010101AAA"},
+		"attachments": []map[string]string{{"id": "p", "name": "captura.pdf", "type": "PDF"}}})
+	withPDF["payload"] = string(payload)
+	f.listRows = []map[string]any{manualRow("ajena", "otro"), withPDF}
 	status, out := post(t, c, nil, true)
-	if status != 200 || out["status"] != "duplicate" || out["id"] != "manual1" || len(f.uploaded) != 0 || f.created != nil {
+	if status != 200 || out["status"] != "duplicate" || out["id"] != "manual1" || len(f.uploaded) != 0 || f.created != nil || f.patched != nil {
 		t.Fatalf("status %d, %v", status, out)
+	}
+}
+
+func TestManualWithoutPDFGetsPDF(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	f.listRows = []map[string]any{manualRow("manual1", "u1")}
+	status, out := post(t, c, nil, true)
+	if status != 200 || out["status"] != "pdf_added" || out["id"] != "manual1" || len(f.uploaded) != 1 || f.created != nil {
+		t.Fatalf("status %d, %v", status, out)
+	}
+	_, payload := patchedPayload(t, f, "manual1")
+	attachments := payload["attachments"].([]any)
+	if len(attachments) != 1 || attachments[0].(map[string]any)["type"] != "PDF" || payload["uuid"] != "" {
+		t.Fatalf("payload %v", payload)
 	}
 }
 
@@ -592,5 +698,192 @@ func TestPaymentAlreadyAttachedIsNotUploadedAgain(t *testing.T) {
 	json.Unmarshal([]byte(data["payload"].(string)), &stored)
 	if len(stored["attachments"].([]any)) != 1 || data["payment"] != "cobrada" {
 		t.Fatalf("data %v", data)
+	}
+}
+
+func patchStatus(t *testing.T, c client, uuid, body string) (int, map[string]any) {
+	headers := map[string]string{"authorization": goodToken["authorization"], "content-type": "application/json"}
+	status, out := handle(c, "PATCH", headers, map[string]string{"uuid": uuid}, []byte(body))
+	return status, toMap(t, out)
+}
+
+func TestCancelSetsDate(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	id := hexHash("u1|" + testUUID)[:36]
+	f.rows = map[string]map[string]any{id: storedRow(nil)}
+	status, out := patchStatus(t, c, strings.ToLower(testUUID), `{"estatus":" Cancelada ","fecha":"2026-12-01"}`)
+	if status != 200 || out["status"] != "cancelled" || out["id"] != id || out["uuid"] != testUUID || out["fecha"] != "2026-12-01" {
+		t.Fatalf("status %d, %v", status, out)
+	}
+	data, payload := patchedPayload(t, f, id)
+	cancelada, _ := payload["cancelada"].(map[string]any)
+	if len(data) != 1 || cancelada["fecha"] != "2026-12-01" || payload["total"] != "1160.00" || f.created != nil || len(f.uploaded) != 0 {
+		t.Fatalf("data %v, payload %v", data, payload)
+	}
+}
+
+func TestCancelDefaultsToTodayInMexico(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	id := hexHash("u1|" + testUUID)[:36]
+	f.rows = map[string]map[string]any{id: storedRow(nil)}
+	prev := now
+	defer func() { now = prev }()
+	// 02:00 UTC del 2 de diciembre todavía es 1 de diciembre en México.
+	now = func() time.Time { return time.Date(2026, 12, 2, 2, 0, 0, 0, time.UTC) }
+	status, out := patchStatus(t, c, testUUID, `{"estatus":"cancelada"}`)
+	if status != 200 || out["status"] != "cancelled" || out["fecha"] != "2026-12-01" {
+		t.Fatalf("status %d, %v", status, out)
+	}
+}
+
+func TestCancelSameDateIsUnchanged(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	id := hexHash("u1|" + testUUID)[:36]
+	f.rows = map[string]map[string]any{id: storedRow(map[string]any{"cancelada": map[string]string{"fecha": "2026-12-01"}})}
+	status, out := patchStatus(t, c, testUUID, `{"estatus":"cancelada","fecha":"2026-12-01"}`)
+	if status != 200 || out["status"] != "unchanged" || f.patched != nil {
+		t.Fatalf("status %d, %v", status, out)
+	}
+	status, out = patchStatus(t, c, testUUID, `{"estatus":"cancelada","fecha":"2026-12-05"}`)
+	_, payload := patchedPayload(t, f, id)
+	if status != 200 || out["status"] != "cancelled" || payload["cancelada"].(map[string]any)["fecha"] != "2026-12-05" {
+		t.Fatalf("status %d, %v", status, out)
+	}
+}
+
+func TestRestoreRemovesCancellation(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	id := hexHash("u1|" + testUUID)[:36]
+	f.rows = map[string]map[string]any{id: storedRow(map[string]any{"cancelada": map[string]string{"fecha": "2026-12-01"}})}
+	status, out := patchStatus(t, c, testUUID, `{"estatus":"vigente"}`)
+	_, payload := patchedPayload(t, f, id)
+	if _, has := payload["cancelada"]; status != 200 || out["status"] != "restored" || has || payload["total"] != "1160.00" {
+		t.Fatalf("status %d, %v, payload %v", status, out, payload)
+	}
+	f.rows[id] = storedRow(nil)
+	f.patched = nil
+	status, out = patchStatus(t, c, testUUID, `{"estatus":"vigente"}`)
+	if status != 200 || out["status"] != "unchanged" || f.patched != nil {
+		t.Fatalf("status %d, %v", status, out)
+	}
+}
+
+func TestCancelNotFound(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	f.rows = map[string]map[string]any{}
+	status, out := patchStatus(t, c, testUUID, `{"estatus":"cancelada"}`)
+	if status != 404 || out["status"] != "not_found" || out["uuid"] != testUUID || f.patched != nil {
+		t.Fatalf("status %d, %v", status, out)
+	}
+}
+
+func TestCancelRejectsInvalidInput(t *testing.T) {
+	cases := map[string]struct{ uuid, body string }{
+		"sin uuid":          {"", `{"estatus":"cancelada"}`},
+		"estatus raro":      {testUUID, `{"estatus":"pagada"}`},
+		"sin estatus":       {testUUID, `{}`},
+		"fecha imposible":   {testUUID, `{"estatus":"cancelada","fecha":"2026-02-30"}`},
+		"fecha con formato": {testUUID, `{"estatus":"cancelada","fecha":"01/12/2026"}`},
+		"fecha no texto":    {testUUID, `{"estatus":"cancelada","fecha":20261201}`},
+		"no es JSON":        {testUUID, `estatus=cancelada`},
+	}
+	for name, tc := range cases {
+		f, c, done := newFake(t)
+		id := hexHash("u1|" + testUUID)[:36]
+		f.rows = map[string]map[string]any{id: storedRow(nil)}
+		status, out := patchStatus(t, c, tc.uuid, tc.body)
+		if status != 422 || out["error"] == nil || f.patched != nil {
+			t.Errorf("%s: status %d, %v", name, status, out)
+		}
+		done()
+	}
+}
+
+func TestCancelUpdateFailure(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	id := hexHash("u1|" + testUUID)[:36]
+	f.rows = map[string]map[string]any{id: storedRow(nil)}
+	f.patchStatus = 500
+	status, out := patchStatus(t, c, testUUID, `{"estatus":"cancelada"}`)
+	if status != 502 || out["error"] == nil {
+		t.Fatalf("status %d, %v", status, out)
+	}
+}
+
+func TestCancelRequiresToken(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	status, _ := handle(c, "PATCH", map[string]string{"authorization": "Bearer mc_u1_otro"}, map[string]string{"uuid": testUUID}, []byte(`{"estatus":"cancelada"}`))
+	if status != 401 || f.patched != nil {
+		t.Fatalf("status %d", status)
+	}
+}
+
+func TestCancelWithoutDateKeepsStoredDate(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	id := hexHash("u1|" + testUUID)[:36]
+	f.rows = map[string]map[string]any{id: storedRow(map[string]any{"cancelada": map[string]string{"fecha": "2026-11-20"}})}
+	for _, body := range []string{`{"estatus":"cancelada"}`, `{"estatus":"cancelada","fecha":null}`} {
+		status, out := patchStatus(t, c, testUUID, body)
+		if status != 200 || out["status"] != "unchanged" || out["fecha"] != "2026-11-20" || f.patched != nil {
+			t.Fatalf("%s: status %d, %v", body, status, out)
+		}
+	}
+}
+
+func TestVigenteIgnoresDate(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	id := hexHash("u1|" + testUUID)[:36]
+	f.rows = map[string]map[string]any{id: storedRow(map[string]any{"cancelada": map[string]string{"fecha": "2026-11-20"}})}
+	status, out := patchStatus(t, c, testUUID, `{"estatus":"vigente","fecha":"x"}`)
+	if status != 200 || out["status"] != "restored" {
+		t.Fatalf("status %d, %v", status, out)
+	}
+}
+
+func TestCancelKeepsOtherFieldsVerbatim(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	id := hexHash("u1|" + testUUID)[:36]
+	f.rows = map[string]map[string]any{id: storedRow(map[string]any{"cantidad": json.Number("1160.10"), "grande": json.Number("12345678901234567890"), "category": "Gasolina"})}
+	status, _ := patchStatus(t, c, testUUID, `{"estatus":"cancelada","fecha":"2026-12-01"}`)
+	raw := f.patched[id]["data"].(map[string]any)["payload"].(string)
+	if status != 200 || !strings.Contains(raw, `"cantidad":1160.10`) || !strings.Contains(raw, `"grande":12345678901234567890`) || !strings.Contains(raw, `"category":"Gasolina"`) {
+		t.Fatalf("status %d, payload %s", status, raw)
+	}
+}
+
+func TestCancelEmptyBodyAndBadStoredPayload(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	id := hexHash("u1|" + testUUID)[:36]
+	f.rows = map[string]map[string]any{id: {"$id": id, "payload": "no es json"}}
+	if status, _ := patchStatus(t, c, testUUID, ``); status != 422 {
+		t.Fatalf("cuerpo vacío: status %d", status)
+	}
+	if status, _ := patchStatus(t, c, testUUID, `{"estatus":"cancelada"}`); status != 502 || f.patched != nil {
+		t.Fatalf("payload ilegible: status %d", status)
+	}
+	// Al subir un PDF, un payload ilegible es un duplicado sin cambios.
+	status, out := post(t, c, nil, true)
+	if status != 200 || out["status"] != "duplicate" || len(f.uploaded) != 0 || f.patched != nil {
+		t.Fatalf("status %d, %v", status, out)
+	}
+}
+
+func TestCancelRequiresTokenInAPIKey(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	status, _ := handle(c, "PATCH", map[string]string{"x-api-key": "mc_u1_otro"}, map[string]string{"uuid": testUUID}, []byte(`{"estatus":"cancelada"}`))
+	if status != 401 || f.patched != nil {
+		t.Fatalf("status %d", status)
 	}
 }

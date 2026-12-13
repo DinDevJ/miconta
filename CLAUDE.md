@@ -52,6 +52,8 @@ No custom backend server: a React 19 + Vite SPA talks directly to **Appwrite Clo
   - `/api/v1/facturas` (`api.go`, `request.go`): the API Muse uses to upload invoices it finds in Gmail. It accepts a POST as multipart (`xml`, `pdf`) or as JSON (`xml_base64`, `pdf_base64`), and a GET with `?uuid=`.
     - Token `mc_<userId>_<secret>` in `Authorization: Bearer` or `X-Api-Key`. Only the sha256 of the secret is stored, in the account prefs (`apiToken.hash`).
     - Responses: 201 `created`, 200 `duplicate`/`exists`, 200 `applied` (complement `P`: `applied`/`missing`/`partial` lists, no row created), 401, 413, 415, 422 (also a `P` whose related invoices are all missing: "Primero carga la factura …").
+    - An existing UUID (or matching manual capture) without a `PDF` attachment gets the request's PDF: 200 `pdf_added`; otherwise 200 `duplicate`, unchanged.
+    - `PATCH ?uuid=` with JSON `estatus` `cancelada` (optional `fecha`; without it an existing cancellation date is kept, else today in UTC−6) or `vigente` sets/removes `Details.cancelada`: 200 `cancelled`/`restored`/`unchanged`, 404 `not_found`, 422.
     - It saves the row and files with the owner's permissions, using the dynamic key's scopes (`users.read`, `rows.*`, `files.*`).
     - Appwrite lowercases the `content-type` value, so the multipart boundary is taken from the body.
   - Vercel rewrites `/api/v1/facturas` to the function domain `miconta-facturas.sfo.appwrite.run`. A WAF rule limits it to 60 requests/hour per IP.

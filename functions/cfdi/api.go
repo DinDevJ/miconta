@@ -33,6 +33,9 @@ var (
 	invalidToken = failure{"Token inválido."}
 	hexHash64    = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	isoDate      = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	// México centro usa UTC−6 todo el año desde que se quitó el horario de verano.
+	mexico = time.FixedZone("UTC-6", -6*3600)
+	now    = time.Now
 )
 
 type client struct {
@@ -177,6 +180,9 @@ func handle(c client, method string, headers, query map[string]string, body []by
 		}
 		return 502, failure{"No se pudo consultar tus facturas."}
 	}
+	if method == "PATCH" {
+		return c.setStatus(userID, normalize(query["uuid"]), body)
+	}
 	if method != "POST" {
 		return 405, failure{"Método no permitido."}
 	}
@@ -227,9 +233,12 @@ func handle(c client, method string, headers, query map[string]string, body []by
 
 	// Duplicado exacto por rowId.
 	id := rowID(userID, f.UUID)
-	switch c.call("GET", rowsPath+"/"+id, "", nil, nil) {
+	var existing struct {
+		Payload string `json:"payload"`
+	}
+	switch c.call("GET", rowsPath+"/"+id, "", nil, &existing) {
 	case 200:
-		return 200, map[string]string{"id": id, "uuid": f.UUID, "status": "duplicate"}
+		return c.addPDF(userID, id, f.UUID, existing.Payload, up)
 	case 404:
 	default:
 		return 502, failure{"No se pudo consultar tus facturas."}
@@ -237,12 +246,12 @@ func handle(c client, method string, headers, query map[string]string, body []by
 
 	// Duplicado de una captura manual (solo PDF) del mismo usuario.
 	month := f.Issued[:7]
-	manual, status := c.findManual(userID, month, f, total)
+	manual, manualPayload, status := c.findManual(userID, month, f, total)
 	if status != 0 {
 		return status, failure{"No se pudo consultar tus facturas."}
 	}
 	if manual != "" {
-		return 200, map[string]string{"id": manual, "uuid": f.UUID, "status": "duplicate"}
+		return c.addPDF(userID, manual, f.UUID, manualPayload, up)
 	}
 
 	// Subir los archivos.
@@ -429,8 +438,9 @@ func (c client) applyPayment(userID, uuid string, paid []Payment, xmlData []byte
 }
 
 // findManual busca en el mes una factura capturada sin XML (uuid vacío) del
-// mismo usuario con los mismos RFC, total y fecha. Devuelve su $id o "".
-func (c client) findManual(userID, month string, f fiscal, total *big.Rat) (string, int) {
+// mismo usuario con los mismos RFC, total y fecha. Devuelve su $id y su
+// payload, o "" si no la encuentra.
+func (c client) findManual(userID, month string, f fiscal, total *big.Rat) (string, string, int) {
 	owner := `read("user:` + userID + `")`
 	issuer, receiver := normalize(f.Issuer.RFC), normalize(f.Receiver.RFC)
 	cursor := ""
@@ -456,7 +466,7 @@ func (c client) findManual(userID, month string, f fiscal, total *big.Rat) (stri
 			} `json:"rows"`
 		}
 		if c.call("GET", rowsPath+"?"+params.Encode(), "", nil, &page) != 200 {
-			return "", 502
+			return "", "", 502
 		}
 		for _, row := range page.Rows {
 			if !slices.Contains(row.Permissions, owner) {
@@ -469,7 +479,7 @@ func (c client) findManual(userID, month string, f fiscal, total *big.Rat) (stri
 			other, ok := new(big.Rat).SetString(strings.TrimSpace(p.Total))
 			if ok && other.Cmp(total) == 0 && p.Issued == f.Issued &&
 				normalize(p.Issuer.RFC) == issuer && normalize(p.Receiver.RFC) == receiver {
-				return row.ID, 0
+				return row.ID, row.Payload, 0
 			}
 		}
 		if len(page.Rows) < pageSize {
@@ -477,7 +487,124 @@ func (c client) findManual(userID, month string, f fiscal, total *big.Rat) (stri
 		}
 		cursor = page.Rows[len(page.Rows)-1].ID
 	}
-	return "", 0
+	return "", "", 0
+}
+
+// readPayload decodifica el payload de una fila conservando los números tal
+// como están guardados.
+func readPayload(raw string) (map[string]any, bool) {
+	var payload map[string]any
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.UseNumber()
+	if decoder.Decode(&payload) != nil || payload == nil {
+		return nil, false
+	}
+	return payload, true
+}
+
+// savePayload reemplaza solo el payload de una fila.
+func (c client) savePayload(id string, payload map[string]any) bool {
+	raw, err := json.Marshal(payload)
+	return err == nil && c.callJSON("PATCH", rowsPath+"/"+id, map[string]any{"data": map[string]any{"payload": string(raw)}}, nil) == 200
+}
+
+// addPDF responde a una factura que ya existe: si la petición trae PDF y la
+// fila no tiene ninguno, lo sube con los permisos del dueño y lo adjunta.
+// En cualquier otro caso es un duplicado y no cambia nada.
+func (c client) addPDF(userID, id, uuid, stored string, up upload) (int, any) {
+	duplicate := map[string]string{"id": id, "uuid": uuid, "status": "duplicate"}
+	if len(up.PDF) == 0 {
+		return 200, duplicate
+	}
+	payload, ok := readPayload(stored)
+	if !ok {
+		// Un payload ilegible no se toca: reintentar no lo arreglaría.
+		return 200, duplicate
+	}
+	list, _ := payload["attachments"].([]any)
+	if slices.ContainsFunc(list, func(item any) bool {
+		file, _ := item.(map[string]any)
+		return file["type"] == "PDF"
+	}) {
+		return 200, duplicate
+	}
+	fileID, ok := c.upload(up.PDFName, up.PDF, permissions(userID))
+	if !ok {
+		return 502, failure{"No se pudieron guardar los archivos."}
+	}
+	payload["attachments"] = append(list, attachment{fileID, up.PDFName, "PDF"})
+	if !c.savePayload(id, payload) {
+		c.call("DELETE", filesPath+"/"+url.PathEscape(fileID), "", nil, nil)
+		return 502, failure{"No se pudo actualizar tu factura."}
+	}
+	return 200, map[string]string{"id": id, "uuid": uuid, "status": "pdf_added"}
+}
+
+// setStatus marca una factura como cancelada en el SAT o la vuelve a dejar
+// vigente. Guarda lo mismo que la casilla del detalle: cancelada {fecha}.
+func (c client) setStatus(userID, uuid string, body []byte) (int, any) {
+	if uuid == "" {
+		return 422, failure{"Falta el parámetro uuid."}
+	}
+	var req struct {
+		Estatus string  `json:"estatus"`
+		Fecha   *string `json:"fecha"`
+	}
+	if json.Unmarshal(body, &req) != nil {
+		return 422, failure{"Manda un JSON con estatus \"cancelada\" o \"vigente\"."}
+	}
+	estatus := strings.ToLower(strings.TrimSpace(req.Estatus))
+	if estatus != "cancelada" && estatus != "vigente" {
+		return 422, failure{"El estatus debe ser \"cancelada\" o \"vigente\"."}
+	}
+	fecha := now().In(mexico).Format("2006-01-02")
+	if req.Fecha != nil && estatus == "cancelada" {
+		fecha = strings.TrimSpace(*req.Fecha)
+		if _, err := time.Parse("2006-01-02", fecha); err != nil || !isoDate.MatchString(fecha) {
+			return 422, failure{"Revisa la fecha de cancelación: usa AAAA-MM-DD."}
+		}
+	}
+
+	id := rowID(userID, uuid)
+	var row struct {
+		Payload string `json:"payload"`
+	}
+	switch c.call("GET", rowsPath+"/"+id, "", nil, &row) {
+	case 200:
+	case 404:
+		return 404, map[string]string{"uuid": uuid, "status": "not_found"}
+	default:
+		return 502, failure{"No se pudo consultar tus facturas."}
+	}
+	payload, ok := readPayload(row.Payload)
+	if !ok {
+		return 502, failure{"No se pudo leer tu factura."}
+	}
+	previous, cancelled := payload["cancelada"].(map[string]any)
+	result := map[string]string{"id": id, "uuid": uuid, "status": "unchanged"}
+	if estatus == "cancelada" {
+		// Sin fecha explícita se conserva la que ya estaba (por ejemplo, la de
+		// los metadatos del SAT); un reintento de Muse no la cambia.
+		if stored, ok := previous["fecha"].(string); cancelled && ok && isoDate.MatchString(stored) && req.Fecha == nil {
+			fecha = stored
+		}
+		result["fecha"] = fecha
+		if cancelled && previous["fecha"] == fecha {
+			return 200, result
+		}
+		payload["cancelada"] = map[string]string{"fecha": fecha}
+		result["status"] = "cancelled"
+	} else {
+		if _, has := payload["cancelada"]; !has {
+			return 200, result
+		}
+		delete(payload, "cancelada")
+		result["status"] = "restored"
+	}
+	if !c.savePayload(id, payload) {
+		return 502, failure{"No se pudo actualizar tu factura."}
+	}
+	return 200, result
 }
 
 // upload sube un archivo al bucket con los permisos del usuario.
