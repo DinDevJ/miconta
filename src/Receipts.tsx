@@ -260,6 +260,9 @@ function PaymentFields({
       <div className="two">
         <label>
           Fecha de pago en banco
+          <small className="help">
+            La fecha en que se cargó el pago en tu banco
+          </small>
           <input
             type="date"
             value={paidOn}
@@ -271,6 +274,9 @@ function PaymentFields({
         </label>
         <label>
           Folio de operación
+          <small className="help">
+            El folio o número de operación del comprobante bancario
+          </small>
           <input
             maxLength={64}
             value={folio}
@@ -361,6 +367,13 @@ export function Receipts({
   function renderReceipt(r: Receipt, latest: boolean) {
     return (
       <div className="sat-detail" key={r.id}>
+        <p className="sat-state">
+          {r.paid && r.paidOn && r.folio ? (
+            <span className="chip good">Pagada</span>
+          ) : (
+            <span className="chip warn">Presentada sin pago</span>
+          )}
+        </p>
         <div className="sat-values">
           <div>
             <small>{r.paid ? 'IVA pagado' : 'IVA declarado a pagar'}</small>

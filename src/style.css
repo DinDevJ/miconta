@@ -75,8 +75,7 @@ select {
 }
 :focus-visible,
 .filebox:focus-within,
-.month:focus-within,
-.plot-field:has(input:focus-visible) {
+.month:focus-within {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
@@ -226,8 +225,6 @@ button:active:not(:disabled) {
 }
 .chart-head,
 .chart-head h2,
-.chart-legend,
-.chart-legend span,
 .chart-foot {
   display: flex;
   align-items: center;
@@ -370,9 +367,10 @@ button:active:not(:disabled) {
 }
 .panel,
 .register {
-  background: var(--paper);
+  background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
   min-width: 0;
 }
 .charts {
@@ -388,6 +386,9 @@ button:active:not(:disabled) {
   grid-row: span 2;
   display: flex;
   flex-direction: column;
+}
+.activity .chart-foot {
+  margin-top: auto;
 }
 .chart-head {
   justify-content: space-between;
@@ -405,105 +406,6 @@ button:active:not(:disabled) {
   height: 16px;
   color: var(--ink-2);
 }
-.chart-legend {
-  gap: 12px;
-}
-.chart-legend span {
-  gap: 5px;
-  color: var(--ink-2);
-  font-size: 0.72rem;
-}
-.chart-legend span:before {
-  content: '';
-  width: 14px;
-  border-top: 2px solid var(--s1);
-}
-.chart-legend .purchase-line:before {
-  border-color: var(--s2);
-  border-top-style: dashed;
-}
-.activity-plot {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) 16px;
-  gap: 7px 8px;
-  height: 166px;
-  min-height: 0;
-  margin: 19px 0 4px;
-}
-.activity .activity-plot {
-  flex: 1;
-  min-height: 135px;
-}
-.y-axis,
-.x-axis {
-  display: flex;
-  justify-content: space-between;
-  font-size: 0.65rem;
-  line-height: 1;
-  color: var(--ink-2);
-  font-variant-numeric: tabular-nums;
-}
-.y-axis {
-  flex-direction: column;
-  text-align: right;
-}
-.x-axis {
-  grid-column: 2;
-}
-.plot-field {
-  position: relative;
-  min-width: 0;
-  background-image:
-    linear-gradient(to right, var(--line) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--line) 1px, transparent 1px);
-  background-size:
-    25% 100%,
-    100% 33.3333%;
-  box-shadow: inset -1px -1px var(--line);
-}
-.plot-field svg,
-.plot-input {
-  position: absolute;
-  width: 100%;
-  height: 100%;
-  inset: 0;
-  overflow: visible;
-}
-.plot-input {
-  opacity: 0;
-  cursor: crosshair;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.plot-tip {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 1px;
-  background: var(--ink-2);
-  pointer-events: none;
-}
-.plot-tip span {
-  display: block;
-  position: absolute;
-  z-index: 1;
-  top: 9px;
-  left: 4px;
-  white-space: nowrap;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  color: var(--ink);
-  border-radius: 6px;
-  padding: 5px 8px;
-  font-size: 11px;
-  line-height: 1.4;
-}
-.plot-tip.left span {
-  right: 4px;
-  left: auto;
-}
 .chart-foot {
   justify-content: space-between;
   gap: 8px;
@@ -517,66 +419,11 @@ button:active:not(:disabled) {
   font-weight: 600;
   color: var(--ink);
 }
-.ring-layout {
-  display: flex;
-  align-items: center;
-  gap: 17px;
-  margin-top: 15px;
-}
-.ring {
-  flex: none;
-  width: 80px;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: var(--surface-2);
-  display: grid;
-  place-items: center;
-}
-.ring > div {
-  display: grid;
-  place-content: center;
-  text-align: center;
-  width: 77%;
-  height: 77%;
-  border-radius: 50%;
-  background: var(--paper);
-}
-.ring strong {
-  font-size: 19px;
-  letter-spacing: -0.04em;
-}
-.ring small {
-  font-size: 9px;
-}
-.ring-key {
-  display: grid;
-  gap: 8px;
-  flex: 1;
-  min-width: 0;
-}
-.ring-key span {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.76rem;
-  color: var(--ink-2);
-}
-.ring-key b {
-  margin-left: auto;
-  color: var(--ink);
-  font-variant-numeric: tabular-nums;
-}
 .dot {
   height: 7px;
   width: 7px;
   border-radius: 50%;
   flex: none;
-}
-.dot.cyan {
-  background: var(--s1);
-}
-.dot.pink {
-  background: var(--s2);
 }
 .channels ul {
   padding: 0;
@@ -928,9 +775,6 @@ dd {
   .panel {
     padding: 14px;
   }
-  .ring-layout {
-    gap: 9px;
-  }
 }
 @media (max-width: 899px) {
   body {
@@ -989,32 +833,11 @@ dd {
     grid-column: 1/-1;
     grid-row: auto;
   }
-  .activity .activity-plot {
-    min-height: 102px;
-    height: 102px;
-    flex: none;
-  }
   .chart-head h2 {
     font-size: 0.83rem;
   }
   .panel {
     padding: 12px;
-  }
-  .ring-layout {
-    flex-wrap: wrap;
-    justify-content: center;
-  }
-  .ring {
-    width: 60px;
-  }
-  .ring-key {
-    min-width: 85px;
-  }
-  .ring strong {
-    font-size: 14px;
-  }
-  .ring small {
-    font-size: 8px;
   }
   .channels ul {
     max-height: 145px;
@@ -1484,6 +1307,7 @@ th {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  white-space: nowrap;
   font-size: 0.78rem;
   font-weight: 600;
   padding: 3px 8px;
@@ -1504,6 +1328,33 @@ th {
 .chip.brand {
   background: var(--brand-soft);
   color: var(--brand);
+}
+.chip.plain {
+  background: var(--surface-2);
+  color: var(--ink-2);
+}
+.sat-state {
+  margin: 0 0 10px;
+}
+.sat-detail label .help {
+  margin: 2px 0 6px;
+}
+th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+@media (min-width: 900px) {
+  .annual-register .table-wrap {
+    max-height: 78vh;
+  }
+}
+.annual-table th:nth-child(n + 3):nth-child(-n + 10) {
+  text-align: right;
+}
+.annual-table .total-row td {
+  position: sticky;
+  bottom: 0;
 }
 .tema-toggle,
 .tema-selector label {

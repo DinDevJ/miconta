@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { lazy, Suspense } from 'react'
 import {
   Activity,
   ChartNoAxesColumn,
@@ -7,198 +7,25 @@ import {
 import { isCancelled, type Entry } from './model'
 import { paidDate } from './cierre'
 
-type Day = { compra: number; venta: number }
-const dayFormatter = new Intl.NumberFormat('es-MX')
-function pathFor(values: number[], top: number) {
-  const point = (i: number) => [
-    (i * 1000) / (values.length - 1),
-    100 - (values[i] * 100) / top,
-  ]
-  let path = 'M' + point(0).join(' ')
-  for (let i = 1; i < values.length; i++) {
-    const [x0, y0] = point(i - 1)
-    const [x1, y1] = point(i)
-    const mid = (x0 + x1) / 2
-    path += ` C ${mid} ${y0} ${mid} ${y1} ${x1} ${y1}`
-  }
-  return path
-}
-function ActivityPlot({
-  days,
-  interactive = true,
-}: {
-  days: Day[]
-  interactive?: boolean
-}) {
-  const [active, setActive] = useState<number | null>(null)
-  const id = useId().replace(/:/g, '')
-  const max = Math.max(3, ...days.map((d) => Math.max(d.compra, d.venta)))
-  const step = Math.ceil(max / 3)
-  const top = step * 3
-  const pos = (day: number) => ((day - 1) * 100) / (days.length - 1)
-  const day = active === null ? null : Math.min(active, days.length)
-  return (
-    <div className="activity-plot">
-      <div className="y-axis" aria-hidden="true">
-        {[top, 2 * step, step, 0].map((n) => (
-          <span key={n}>{dayFormatter.format(n)}</span>
-        ))}
-      </div>
-      <div
-        className="plot-field"
-        onPointerLeave={() => setActive(null)}
-        onPointerMove={
-          interactive
-            ? (e) => {
-                const r = e.currentTarget.getBoundingClientRect()
-                setActive(
-                  1 +
-                    Math.round(
-                      Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) *
-                        (days.length - 1),
-                    ),
-                )
-              }
-            : undefined
-        }
-      >
-        <svg
-          viewBox="0 0 1000 100"
-          preserveAspectRatio="none"
-          role="img"
-          aria-label="Número de facturas de compra y venta por día de emisión"
-        >
-          <defs>
-            {(['compra', 'venta'] as const).map((k) => (
-              <linearGradient key={k} id={id + k} x1="0" y1="0" x2="0" y2="1">
-                <stop
-                  style={{ stopColor: k === 'venta' ? 'var(--s1)' : 'var(--s2)' }}
-                  stopOpacity=".3"
-                />
-                <stop
-                  offset="1"
-                  style={{ stopColor: k === 'venta' ? 'var(--s1)' : 'var(--s2)' }}
-                  stopOpacity=".015"
-                />
-              </linearGradient>
-            ))}
-          </defs>
-          {(['compra', 'venta'] as const).map((k) => {
-            const path = pathFor(
-              days.map((d) => d[k]),
-              top,
-            )
-            return (
-              <g key={k}>
-                <path
-                  fill={`url(#${id + k})`}
-                  d={path + ' L1000 100 L0 100 Z'}
-                />
-                <path
-                  fill="none"
-                  style={{ stroke: k === 'venta' ? 'var(--s1)' : 'var(--s2)' }}
-                  strokeWidth="2"
-                  strokeDasharray={k === 'compra' ? '3 4' : undefined}
-                  strokeLinecap="round"
-                  vectorEffect="non-scaling-stroke"
-                  d={path}
-                />
-              </g>
-            )
-          })}
-        </svg>
-        {interactive && (
-          <input
-            className="plot-input"
-            type="range"
-            min="1"
-            max={days.length}
-            value={day ?? 1}
-            aria-label="Explorar actividad por día"
-            aria-valuetext={`Día ${day ?? 1}, ${days[(day ?? 1) - 1].compra} compras y ${days[(day ?? 1) - 1].venta} ventas`}
-            onFocus={() => setActive((v) => v ?? 1)}
-            onBlur={() => setActive(null)}
-            onChange={(e) => setActive(+e.target.value)}
-          />
-        )}
-        {day !== null && (
-          <div
-            className={'plot-tip ' + (day > days.length / 2 ? 'left' : '')}
-            style={{ left: pos(day) + '%' }}
-          >
-            <span>
-              Día {day}
-              <br />
-              {days[day - 1].compra} compras · {days[day - 1].venta} ventas
-            </span>
-          </div>
-        )}
-      </div>
-      <div className="x-axis" aria-hidden="true">
-        {[
-          1,
-          Math.round(days.length / 4),
-          Math.round(days.length / 2),
-          Math.round((days.length * 3) / 4),
-          days.length,
-        ].map((d) => (
-          <span key={d}>{String(d).padStart(2, '0')}</span>
-        ))}
-      </div>
-    </div>
-  )
-}
-function Legend() {
-  return (
-    <div className="chart-legend">
-      <span className="purchase-line">Compras</span>
-      <span className="sale-line">Ventas</span>
-    </div>
-  )
-}
-function Ring({ paid, open }: { paid: number; open: number }) {
-  const count = paid + open
-  const percent = count ? (paid * 100) / count : 0
-  return (
-    <div className="ring-layout">
-      <div
-        className="ring"
-        style={{
-          background: count
-            ? `conic-gradient(from -90deg, var(--cyan) 0 ${percent}%, var(--pink) ${percent}% 100%)`
-            : undefined,
-        }}
-      >
-        <div>
-          <strong>{count ? Math.round(percent) + '%' : '—'}</strong>
-          <small>Cobradas</small>
-        </div>
-      </div>
-      <div className="ring-key">
-        <span>
-          <i className="dot cyan" />
-          Cobradas <b>{paid}</b>
-        </span>
-        <span>
-          <i className="dot pink" />
-          Por cobrar <b>{open}</b>
-        </span>
-      </div>
-    </div>
-  )
-}
+const Actividad = lazy(() =>
+  import('./Graficas').then((m) => ({ default: m.Actividad })),
+)
+const Cobros = lazy(() =>
+  import('./Graficas').then((m) => ({ default: m.Cobros })),
+)
+
 export function Analytics({ rows, month }: { rows: Entry[]; month: string }) {
   const [year, m] = month.split('-').map(Number)
-  const days: Day[] = Array.from(
+  const days = Array.from(
     { length: new Date(year, m, 0).getDate() },
-    () => ({ compra: 0, venta: 0 }),
+    (_, i) => ({ day: i + 1, compras: 0, ventas: 0 }),
   )
   const platforms = new Map<string, number>()
   let paid = 0,
     open = 0
   for (const e of rows) {
     const index = Number(e.issued.slice(8, 10)) - 1
-    if (days[index]) days[index][e.direction]++
+    if (days[index]) days[index][e.direction === 'venta' ? 'ventas' : 'compras']++
     platforms.set(
       e.details.platform,
       (platforms.get(e.details.platform) ?? 0) + 1,
@@ -223,9 +50,10 @@ export function Analytics({ rows, month }: { rows: Entry[]; month: string }) {
             <Activity />
             Actividad del mes
           </h2>
-          <Legend />
         </div>
-        <ActivityPlot days={days} interactive={rows.length > 0} />
+        <Suspense fallback={<div className="g-skel" style={{ height: 230 }} />}>
+          <Actividad days={days} />
+        </Suspense>
         <div className="chart-foot">
           <span>Facturas por día de emisión</span>
           <a href="#registro">
@@ -240,7 +68,9 @@ export function Analytics({ rows, month }: { rows: Entry[]; month: string }) {
             Estado de cobros
           </h2>
         </div>
-        <Ring paid={paid} open={open} />
+        <Suspense fallback={<div className="g-skel" style={{ height: 190 }} />}>
+          <Cobros paid={paid} open={open} />
+        </Suspense>
       </section>
       <section className="panel channels">
         <div className="chart-head">

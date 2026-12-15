@@ -147,6 +147,13 @@ function Provisional({ value, provisional }: { value: bigint | null; provisional
   )
 }
 
+const statusTone: Record<AnnualMonth['status'], string> = {
+  Pagada: 'good',
+  'Presentada sin pago': 'warn',
+  Pendiente: 'warn',
+  'Antes del alta': 'plain',
+}
+
 function Row({
   m,
   total,
@@ -166,7 +173,11 @@ function Row({
           <small className="review-badge">Más de un acuse: revisa</small>
         )}
       </td>
-      <td>{total ? '' : m.status}</td>
+      <td>
+        {total ? null : (
+          <span className={'chip ' + statusTone[m.status]}>{m.status}</span>
+        )}
+      </td>
       <td className="amount">{money(m.incomePF, 'MXN')}</td>
       <td className="amount">{money(m.incomePM, 'MXN')}</td>
       <td className="amount">{money(m.income, 'MXN')}</td>

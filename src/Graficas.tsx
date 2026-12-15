@@ -2,8 +2,6 @@
 // Colors come from the tokens: ventas --s1, compras --s2, third series --s3.
 import type { ReactNode } from 'react'
 import {
-  Area,
-  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
@@ -196,13 +194,13 @@ export function Actividad({ days }: { days: Dia[] }) {
           { name: 'Compras', color: 'var(--s2)' },
         ]}
       />
-      <ResponsiveContainer width="100%" height={180}>
-        <AreaChart data={days} margin={{ top: 8, right: 4, bottom: 0, left: 0 }}>
+      <ResponsiveContainer width="100%" height={220}>
+        <BarChart data={days} margin={{ top: 8, right: 4, bottom: 0, left: 0 }} barGap={1}>
           <CartesianGrid vertical={false} stroke="var(--line)" />
-          <XAxis dataKey="day" {...axis} interval="preserveStartEnd" />
+          <XAxis dataKey="day" {...axis} interval="preserveStartEnd" minTickGap={14} />
           <YAxis {...axis} axisLine={false} width={32} allowDecimals={false} />
           <Tooltip
-            cursor={{ stroke: 'var(--line)' }}
+            cursor={{ fill: 'var(--surface-2)' }}
             content={({ active, payload }) => {
               const d = payload?.[0]?.payload as Dia | undefined
               if (!active || !d) return null
@@ -217,26 +215,9 @@ export function Actividad({ days }: { days: Dia[] }) {
               )
             }}
           />
-          <Area
-            type="monotone"
-            dataKey="ventas"
-            name="Ventas"
-            stroke="var(--s1)"
-            fill="var(--s1)"
-            fillOpacity={0.15}
-            strokeWidth={2}
-          />
-          <Area
-            type="monotone"
-            dataKey="compras"
-            name="Compras"
-            stroke="var(--s2)"
-            fill="var(--s2)"
-            fillOpacity={0.1}
-            strokeWidth={2}
-            strokeDasharray="4 4"
-          />
-        </AreaChart>
+          <Bar dataKey="ventas" name="Ventas" fill="var(--s1)" radius={[3, 3, 0, 0]} maxBarSize={10} />
+          <Bar dataKey="compras" name="Compras" fill="var(--s2)" radius={[3, 3, 0, 0]} maxBarSize={10} />
+        </BarChart>
       </ResponsiveContainer>
     </div>
   )
