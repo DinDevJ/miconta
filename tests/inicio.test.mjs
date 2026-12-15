@@ -5,6 +5,7 @@ import {
   dueLabel,
   dueMonth,
   lastMonths,
+  leftOutNote,
   monthSeries,
   platformSplit,
   recent,
@@ -34,8 +35,8 @@ function row(direction, issued, o = {}) {
       general: false,
       attachments: [],
       ...('vat' in o ? { vat: o.vat } : { vat: '160' }),
-      ...(o.vatWithheld !== undefined ? { vatWithheld: o.vatWithheld } : {}),
-      ...(o.isr !== undefined ? { isr: o.isr } : {}),
+      vatWithheld: o.vatWithheld ?? '0',
+      isr: o.isr ?? '0',
       ...(o.exchangeRate ? { exchangeRate: o.exchangeRate } : {}),
       ...(o.cancelada ? { cancelada: { fecha: issued } } : {}),
     },
@@ -144,9 +145,22 @@ test('serie por mes de emisión, en MXN con tipo de cambio y retenciones', () =>
   assert.equal(excluded, 0)
 })
 
-test('impuesto pendiente (vacío) se toma como cero', () => {
-  const rows = [row('venta', '2026-12-03', { total: '1160', vat: undefined })]
-  assert.equal(monthSeries(rows, ['2026-12']).series[0].ventas, 1160)
+test('impuesto pendiente (vacío) no se suma y se cuenta aparte', () => {
+  const rows = [
+    row('venta', '2026-12-03', { total: '1160', vat: undefined }),
+    row('compra', '2026-12-04', { total: '580', vat: '80', isr: '' }),
+    row('venta', '2026-12-05', { total: '1160', vat: '160' }),
+    row('venta', '2026-12-06', { total: '100', vat: undefined, currency: 'USD' }),
+  ]
+  const r = monthSeries(rows, ['2026-12'])
+  assert.deepEqual(r.series[0], { month: '2026-12', ventas: 1000, compras: 0 })
+  assert.equal(r.pending, 2)
+  assert.equal(r.excluded, 1)
+})
+
+test('impuesto en cero sí cuenta (sin impuesto)', () => {
+  const rows = [row('compra', '2026-12-03', { total: '500', vat: '0', vatWithheld: '0', isr: '0' })]
+  assert.equal(monthSeries(rows, ['2026-12']).series[0].compras, 500)
 })
 
 test('ventas por plataforma sin IVA, descendente', () => {
@@ -158,10 +172,15 @@ test('ventas por plataforma sin IVA, descendente', () => {
     row('venta', '2026-12-07', { total: '50', vat: '0', platform: 'Otra', currency: 'USD' }),
     row('compra', '2026-12-08', { total: '1160', vat: '160', platform: 'Amazon' }),
   ]
-  assert.deepEqual(platformSplit(rows), [
-    { name: 'Tornofit', amount: 3000, share: 3000 / 3900 },
-    { name: 'Janua', amount: 900, share: 900 / 3900 },
-  ])
+  rows.push(row('venta', '2026-12-09', { total: '70', vat: undefined, platform: 'Otra' }))
+  assert.deepEqual(platformSplit(rows), {
+    platforms: [
+      { name: 'Tornofit', amount: 3000, share: 3000 / 3900 },
+      { name: 'Janua', amount: 900, share: 900 / 3900 },
+    ],
+    excluded: 1,
+    pending: 1,
+  })
 })
 
 test('movimientos recientes por fecha de emisión y luego id', () => {
@@ -184,5 +203,13 @@ test('últimos meses cruzan el año', () => {
     '2026-12',
     '2027-01',
     '2027-02',
+  ])
+})
+
+test('notas de facturas fuera de la gráfica', () => {
+  assert.deepEqual(leftOutNote(0, 0), [])
+  assert.deepEqual(leftOutNote(1, 2), [
+    '1 factura en otra moneda sin tipo de cambio no se incluye',
+    '2 facturas con impuestos pendientes no se incluyen',
   ])
 })

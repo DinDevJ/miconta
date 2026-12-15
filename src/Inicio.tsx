@@ -10,14 +10,17 @@ import {
   X,
 } from 'lucide-react'
 import { listSince, sessionMissing } from './api'
-import { useCierre } from './Cierre'
+import { refreshCierre, useCierre } from './Cierre'
 import {
   daysLeft,
   defaultDue,
   dueLabel,
   dueMonth,
+  fullDate,
   lastMonths,
+  leftOutNote,
   monthSeries,
+  orZero,
   paymentLabel,
   paymentTone,
   platformSplit,
@@ -57,13 +60,6 @@ function readHidden() {
 }
 
 const monthName = (m: string) => monthLabel(m).split(' de ')[0]
-const longDate = (d: string) =>
-  new Intl.DateTimeFormat('es-MX', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  }).format(new Date(d + 'T12:00:00'))
-const orZero = (amounts: string[]) => (amounts.length ? amounts : ['$0.00 MXN'])
 const comprobantes = (n: number) =>
   n + ' ' + (n === 1 ? 'comprobante' : 'comprobantes')
 
@@ -93,7 +89,7 @@ function PagoCard({
   const left = daysLeft(hoy, receipt?.dueDate || defaultDue(month))
   const reason = beforeAlta
     ? 'Tu fecha de inicio de actividades es el ' +
-      longDate(settings.fechaAlta) +
+      fullDate(settings.fechaAlta) +
       '; no hay pago de ' +
       monthName(month) +
       '.'
@@ -118,7 +114,7 @@ function PagoCard({
             <>
               <Check size={14} />
               {summary.paidOn
-                ? 'Pagado el ' + longDate(summary.paidOn)
+                ? 'Pagado el ' + fullDate(summary.paidOn)
                 : 'Pagado'}
             </>
           ) : (
@@ -138,7 +134,9 @@ function PagoCard({
         </span>
       )}
       {reason ? (
-        <p className="hero-note">{reason}</p>
+        <p className="hero-note" role={state === 'error' ? 'alert' : undefined}>
+          {reason}
+        </p>
       ) : (
         <>
           <div className="hero-split">
@@ -156,9 +154,15 @@ function PagoCard({
           )}
         </>
       )}
-      <button className="hero-btn" onClick={() => openCierre(month)}>
-        Ver cierre
-      </button>
+      {state === 'error' && !beforeAlta ? (
+        <button className="hero-btn" onClick={refreshCierre}>
+          Reintentar
+        </button>
+      ) : (
+        <button className="hero-btn" onClick={() => openCierre(month)}>
+          Ver cierre
+        </button>
+      )}
     </section>
   )
 }
@@ -287,7 +291,7 @@ export function Inicio({
   openCierre: (month: string) => void
 }) {
   const series = useSeries(month, rows, ready, reload)
-  const platforms = ready ? platformSplit(rows) : []
+  const platforms = ready ? platformSplit(rows) : null
   const stats: {
     label: View
     icon: typeof ArrowUpRight
@@ -372,14 +376,11 @@ export function Inicio({
               <Suspense fallback={<div className="g-skel tall" />}>
                 <VentasCompras data={series.data.series} />
               </Suspense>
-              {series.data.excluded > 0 && (
-                <p className="hint">
-                  {series.data.excluded === 1
-                    ? '1 factura en otra moneda sin tipo de cambio no se incluye'
-                    : series.data.excluded +
-                      ' facturas en otra moneda sin tipo de cambio no se incluyen'}
+              {leftOutNote(series.data.excluded, series.data.pending).map((n) => (
+                <p className="hint" key={n}>
+                  {n}
                 </p>
-              )}
+              ))}
             </>
           ) : (
             <div className="g-skel tall" role="status" aria-label="Cargando gráfica" />
@@ -388,14 +389,23 @@ export function Inicio({
         <section className="card plat-card" aria-labelledby="plat-titulo">
           <h2 id="plat-titulo">Ventas por plataforma</h2>
           <p className="sub">{monthLabel(month)} · sin IVA en MXN</p>
-          {!ready ? (
+          {!platforms ? (
             <div className="g-skel" />
-          ) : platforms.length ? (
-            <Suspense fallback={<div className="g-skel" />}>
-              <Plataformas data={platforms} />
-            </Suspense>
           ) : (
-            <p className="quiet">Sin ventas este mes.</p>
+            <>
+              {platforms.platforms.length ? (
+                <Suspense fallback={<div className="g-skel" />}>
+                  <Plataformas data={platforms.platforms} />
+                </Suspense>
+              ) : (
+                <p className="quiet">Sin ventas este mes.</p>
+              )}
+              {leftOutNote(platforms.excluded, platforms.pending).map((n) => (
+                <p className="hint g-note" key={n}>
+                  {n}
+                </p>
+              ))}
+            </>
           )}
         </section>
         <section className="card recent-card" aria-labelledby="mov-titulo">

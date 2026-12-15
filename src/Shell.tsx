@@ -271,8 +271,9 @@ export function AuthFondo() {
         </svg>
         <span className="fondo-pill venta">Ventas +$38,450.00</span>
         <span className="fondo-pill compra">Compras −$14,120.00</span>
-        <span className="fondo-pill sat">A pagar al SAT $4,812.00</span>
       </div>
+      {/* Fuera de la gráfica: en la esquina, sin quedar detrás del formulario. */}
+      <span className="fondo-pill sat">A pagar al SAT $4,812.00</span>
     </div>
   )
 }

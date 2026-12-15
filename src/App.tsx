@@ -40,7 +40,7 @@ import {
   type Settings,
 } from './settings'
 import { paidDate } from './cierre'
-import { paymentLabel, paymentTone } from './inicio'
+import { orZero, paymentLabel, paymentTone } from './inicio'
 import { Inicio } from './Inicio'
 import {
   CierrePanel,
@@ -196,8 +196,6 @@ function Login({
     </main>
   )
 }
-// Every row cancelled (or none) still shows a zero total.
-const orZero = (amounts: string[]) => (amounts.length ? amounts : ['$0.00 MXN'])
 function shiftMonth(month: string, delta: number) {
   const d = new Date(month + '-15T12:00:00')
   d.setMonth(d.getMonth() + delta)

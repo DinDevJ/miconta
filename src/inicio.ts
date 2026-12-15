@@ -1,12 +1,26 @@
 // Pure helpers for the Inicio screen: the next SAT payment, the setup
 // checklist and the chart data. Amounts for charts are MXN pesos (number).
-import { paidDate, rate } from './cierre.ts'
+import { paidDate, rate, saleBase } from './cierre.ts'
 import type { Entry } from './model.ts'
-import { isCancelled, units } from './model.ts'
+import { isCancelled } from './model.ts'
 import type { Settings } from './settings.ts'
 import { rfcError } from './settings.ts'
 
-const ONE = 1000000n
+// Every row cancelled (or none) still shows a zero total.
+export const orZero = (amounts: string[]) =>
+  amounts.length ? amounts : ['$0.00 MXN']
+
+// "N facturas … no se incluyen" for the chart notes.
+export function leftOutNote(excluded: number, pending: number): string[] {
+  const note = (n: number, why: string) =>
+    n === 1
+      ? '1 factura ' + why + ' no se incluye'
+      : n + ' facturas ' + why + ' no se incluyen'
+  return [
+    ...(excluded > 0 ? [note(excluded, 'en otra moneda sin tipo de cambio')] : []),
+    ...(pending > 0 ? [note(pending, 'con impuestos pendientes')] : []),
+  ]
+}
 
 // The `n` months ending at `month`, oldest first.
 export function lastMonths(month: string, n: number): string[] {
@@ -51,7 +65,7 @@ const longDate = new Intl.DateTimeFormat('es-MX', {
   year: 'numeric',
   timeZone: 'UTC',
 })
-const fullDate = (d: string) => longDate.format(new Date(d + 'T12:00:00Z'))
+export const fullDate = (d: string) => longDate.format(new Date(d + 'T12:00:00Z'))
 
 // The 17th of the month after `month` (YYYY-MM-DD).
 export function defaultDue(month: string): string {
@@ -96,22 +110,11 @@ export function setupSteps(s: Settings): Paso[] {
   ]
 }
 
-// Amount without VAT, total − vat + vatWithheld + isr, in MXN millionths;
-// negative for credit notes; an empty (pending) tax counts as 0. Null
-// without an exchange rate.
-function baseMXN(e: Entry): bigint | null {
-  const r = rate(e)
-  if (r === null) return null
-  const { total, vat, vatWithheld, isr, cfdiType } = e.details
-  const amount =
-    units(total || '0') -
-    units(vat || '0') +
-    units(vatWithheld || '0') +
-    units(isr || '0')
-  const product = amount * r
-  const abs = product < 0n ? -product : product
-  const rounded = (abs + ONE / 2n) / ONE
-  return (cfdiType === 'E' ? -1n : 1n) * (product < 0n ? -rounded : rounded)
+// Amount without VAT in MXN (`saleBase`, valid for purchases too), or why
+// it cannot be added: no exchange rate, or a tax still pending (empty).
+function chartBase(e: Entry): bigint | 'excluded' | 'pending' {
+  if (rate(e) === null) return 'excluded'
+  return saleBase(e) ?? 'pending'
 }
 
 // Millionths to pesos with 2 decimals (half away from zero).
@@ -123,23 +126,26 @@ function pesos(v: bigint): number {
 
 // Sales and purchases by issue month, in MXN without VAT. Cancelled
 // invoices are skipped; invoices without an exchange rate are counted in
-// `excluded` and not added.
+// `excluded` and those with a pending tax in `pending`; neither is added.
 export function monthSeries(
   rows: Entry[],
   months: string[],
-): { series: { month: string; ventas: number; compras: number }[]; excluded: number } {
+): {
+  series: { month: string; ventas: number; compras: number }[]
+  excluded: number
+  pending: number
+} {
   const sums = new Map(months.map((m) => [m, { venta: 0n, compra: 0n }]))
   let excluded = 0
+  let pending = 0
   for (const e of rows) {
     if (isCancelled(e)) continue
     const sum = sums.get(e.issued.slice(0, 7))
     if (!sum) continue
-    const amount = baseMXN(e)
-    if (amount === null) {
-      excluded++
-      continue
-    }
-    sum[e.direction] += amount
+    const amount = chartBase(e)
+    if (amount === 'excluded') excluded++
+    else if (amount === 'pending') pending++
+    else sum[e.direction] += amount
   }
   return {
     series: months.map((month) => {
@@ -147,31 +153,44 @@ export function monthSeries(
       return { month, ventas: pesos(s.venta), compras: pesos(s.compra) }
     }),
     excluded,
+    pending,
   }
 }
 
 // Sales of the rows by platform, in MXN without VAT, largest first. Only
 // platforms with a positive amount; `share` is the fraction of their sum.
-export function platformSplit(
-  rows: Entry[],
-): { name: string; amount: number; share: number }[] {
+// Sales without a rate or with a pending tax are counted, not added.
+export function platformSplit(rows: Entry[]): {
+  platforms: { name: string; amount: number; share: number }[]
+  excluded: number
+  pending: number
+} {
   const sums = new Map<string, bigint>()
+  let excluded = 0
+  let pending = 0
   for (const e of rows) {
     if (isCancelled(e) || e.direction !== 'venta') continue
-    const amount = baseMXN(e)
-    if (amount === null) continue
-    const name = e.details.platform || 'Sin plataforma'
-    sums.set(name, (sums.get(name) ?? 0n) + amount)
+    const amount = chartBase(e)
+    if (amount === 'excluded') excluded++
+    else if (amount === 'pending') pending++
+    else {
+      const name = e.details.platform || 'Sin plataforma'
+      sums.set(name, (sums.get(name) ?? 0n) + amount)
+    }
   }
   const positive = [...sums].filter(([, v]) => v > 0n)
   const total = positive.reduce((a, [, v]) => a + v, 0n)
-  return positive
-    .sort(([a, x], [b, y]) => (y > x ? 1 : y < x ? -1 : a.localeCompare(b, 'es')))
-    .map(([name, v]) => ({
-      name,
-      amount: pesos(v),
-      share: Number(v) / Number(total),
-    }))
+  return {
+    platforms: positive
+      .sort(([a, x], [b, y]) => (y > x ? 1 : y < x ? -1 : a.localeCompare(b, 'es')))
+      .map(([name, v]) => ({
+        name,
+        amount: pesos(v),
+        share: Number(v) / Number(total),
+      })),
+    excluded,
+    pending,
+  }
 }
 
 // The latest `n` invoices by issue date, then id.
