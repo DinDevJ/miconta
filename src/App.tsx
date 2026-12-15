@@ -76,6 +76,7 @@ import { Receipts } from './Receipts'
 import { TaxEditor, TaxReport } from './Taxes'
 import { Access, readRecovery, type Recovery } from './Access'
 import {
+  AuthFondo,
   Brand,
   CuentaCard,
   Segmented,
@@ -122,9 +123,12 @@ function Login({
   }
   return (
     <main className="auth">
-      <div className="auth-box">
+      <AuthFondo />
+      <header className="auth-brand">
         <Brand />
-        <p className="auth-tag">Tu contabilidad, mes a mes.</p>
+        <p className="auth-tag">Tu contabilidad, mes a mes</p>
+      </header>
+      <div className="auth-box">
         <section className="card auth-card">
           {recover || token ? (
             <Access

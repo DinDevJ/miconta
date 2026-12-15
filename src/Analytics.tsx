@@ -1,8 +1,6 @@
 import { useId, useState } from 'react'
 import {
   Activity,
-  ArrowDownLeft,
-  ArrowUpRight,
   ChartNoAxesColumn,
   CircleDollarSign,
 } from 'lucide-react'
@@ -270,50 +268,5 @@ export function Analytics({ rows, month }: { rows: Entry[]; month: string }) {
         )}
       </section>
     </div>
-  )
-}
-
-export function AuthPreview() {
-  const sales = [1, 3, 2, 4, 5, 3, 4, 7, 6, 8, 6, 9]
-  const purchases = [0, 2, 1, 3, 3, 2, 3, 5, 4, 5, 4, 6]
-  return (
-    <figure className="auth-preview">
-      <figcaption>
-        <span>
-          <Activity size={15} /> Libro mensual
-        </span>
-        <small>Vista de ejemplo</small>
-      </figcaption>
-      <div className="preview-metrics">
-        <div className="gradient-card purple">
-          <small>
-            <ArrowDownLeft size={16} />
-            Compras
-          </small>
-          <b>
-            {purchases.reduce((n, v) => n + v, 0)} <em>facturas</em>
-          </b>
-        </div>
-        <div className="gradient-card blue">
-          <small>
-            <ArrowUpRight size={16} />
-            Ventas
-          </small>
-          <b>
-            {sales.reduce((n, v) => n + v, 0)} <em>facturas</em>
-          </b>
-        </div>
-      </div>
-      <div className="preview-chart">
-        <div className="chart-head">
-          <h2>Actividad del mes</h2>
-          <Legend />
-        </div>
-        <ActivityPlot
-          days={sales.map((venta, i) => ({ venta, compra: purchases[i] }))}
-          interactive={false}
-        />
-      </div>
-    </figure>
   )
 }

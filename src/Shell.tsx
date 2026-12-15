@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import {
   CalendarRange,
   CircleDollarSign,
@@ -222,5 +222,57 @@ export function CuentaCard({
         </button>
       </div>
     </section>
+  )
+}
+
+// Fondo decorativo del acceso: compras y ventas que suben y el pago al SAT.
+const fondoMeses = [
+  [0.35, 0.22],
+  [0.5, 0.3],
+  [0.42, 0.34],
+  [0.62, 0.28],
+  [0.55, 0.4],
+  [0.78, 0.36],
+  [0.7, 0.46],
+  [0.95, 0.42],
+]
+export function AuthFondo() {
+  return (
+    <div className="fondo" aria-hidden="true">
+      <div className="fondo-chart">
+        <div className="fondo-bars">
+          {fondoMeses.map(([venta, compra], i) => (
+            <div className="fondo-mes" key={i}>
+              <i
+                className="fondo-bar venta"
+                style={{ '--h': venta, '--i': i } as CSSProperties}
+              />
+              <i
+                className="fondo-bar compra"
+                style={{ '--h': compra, '--i': i + 0.5 } as CSSProperties}
+              />
+            </div>
+          ))}
+        </div>
+        <svg
+          className="fondo-line"
+          viewBox="0 0 800 300"
+          preserveAspectRatio="none"
+        >
+          <path
+            className="fondo-area"
+            d="M0 250 C100 230 160 200 260 190 S440 130 540 110 S720 50 800 30 L800 300 L0 300 Z"
+          />
+          <path
+            className="fondo-stroke"
+            pathLength="1"
+            d="M0 250 C100 230 160 200 260 190 S440 130 540 110 S720 50 800 30"
+          />
+        </svg>
+        <span className="fondo-pill venta">Ventas +$38,450.00</span>
+        <span className="fondo-pill compra">Compras −$14,120.00</span>
+        <span className="fondo-pill sat">A pagar al SAT $4,812.00</span>
+      </div>
+    </div>
   )
 }
