@@ -462,6 +462,9 @@ function Detail({
           disabled={busy || isCancelled(entry)}
           onChange={(e) => setCancelledOn(e.target.value)}
         />
+        <small className="help">
+          La fecha que muestra el SAT al consultar la factura cancelada.
+        </small>
       </div>
       {(d.paymentMethod == null || d.formaPago == null) &&
         invoiceXml(d.attachments) && (
@@ -573,6 +576,9 @@ function Detail({
                 disabled={busy}
                 onChange={(e) => setPaidOn(e.target.value)}
               />
+              <small className="help">
+                El día en que el dinero llegó (venta) o salió (compra) de tu cuenta.
+              </small>
             </label>
             <button
               disabled={
@@ -609,6 +615,9 @@ function Detail({
                 disabled={busy}
                 onChange={(e) => setPaidOn(e.target.value)}
               />
+              <small className="help">
+                El día en que el dinero llegó (venta) o salió (compra) de tu cuenta.
+              </small>
             </label>
             <button
               disabled={busy || !paidOn}

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, Copy, KeyRound, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Copy, Info, KeyRound, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { saveSettings } from './api'
 import { TemaSelector } from './Tema'
 import {
@@ -244,6 +244,10 @@ function IngresosAdicionales({
         Constancias de intereses (bancos, Nu, CETES) o de sueldos y salarios.
         Se muestran en la anual como información aparte; no entran en la base
         de RESICO.
+      </p>
+      <p className="help">
+        Intereses o sueldos que también van en tu declaración anual. Copia los
+        datos de la constancia que te da el banco o el patrón.
       </p>
       {list.length > 0 && (
         <ul className="member-list">
@@ -523,25 +527,6 @@ export function SettingsPanel({
       {cuenta}
 
       <section className="panel">
-        <h2>Apariencia</h2>
-        <p className="hint">
-          Se guarda solo en este dispositivo. «Sistema» sigue el modo claro u oscuro del equipo.
-        </p>
-        <TemaSelector />
-      </section>
-
-      <section className="panel">
-        <h2>Plataformas de venta y de compra</h2>
-        <p className="hint">
-          Aparecen como opciones al importar o editar una factura.
-        </p>
-        <div className="platform-grid">
-          <PlatformList title="Ventas" direction="venta" settings={settings} saved={saved} />
-          <PlatformList title="Compras" direction="compra" settings={settings} saved={saved} />
-        </div>
-      </section>
-
-      <section className="panel">
         <h2>Datos fiscales</h2>
         <div className="account-form">
           <label>
@@ -555,6 +540,10 @@ export function SettingsPanel({
                 setFiscalNotice('')
               }}
             />
+            <small className="help">
+              Tus 13 caracteres (12 si es persona moral). Aparece en tu
+              Constancia de Situación Fiscal.
+            </small>
           </label>
           <label>
             Régimen
@@ -568,9 +557,13 @@ export function SettingsPanel({
               <option value="">Sin especificar</option>
               <option value="626">RESICO persona física (626)</option>
             </select>
+            <small className="help">
+              RESICO es el régimen 626. Si no estás en RESICO, el ISR no se
+              calcula.
+            </small>
           </label>
           <label>
-            Fecha de alta en RESICO
+            Fecha de inicio de actividades
             <input
               type="date"
               value={fechaAlta}
@@ -579,6 +572,17 @@ export function SettingsPanel({
                 setFiscalNotice('')
               }}
             />
+            <small className="help">
+              Es la fecha en que te diste de alta en RESICO. La encuentras en tu
+              Constancia de Situación Fiscal, en “Fecha inicio de operaciones”.
+            </small>
+            <span className="tipbox">
+              <Info size={16} aria-hidden="true" />
+              <span>
+                Los meses antes de esta fecha se muestran en el libro anual,
+                pero no cuentan para tus impuestos.
+              </span>
+            </span>
           </label>
           <button className="primary" disabled={fiscalBusy} onClick={saveFiscal}>
             Guardar datos fiscales
@@ -626,6 +630,10 @@ export function SettingsPanel({
                 setSaldoNotice('')
               }}
             />
+            <small className="help">
+              El saldo a favor de IVA con el que empiezas a usar miconta, tal
+              como aparece en tu última declaración. Si no tienes, escribe 0.
+            </small>
           </label>
           <div className="platform-actions">
             <button
@@ -658,10 +666,29 @@ export function SettingsPanel({
         )}
       </section>
 
+      <section className="panel">
+        <h2>Plataformas de venta y de compra</h2>
+        <p className="hint">
+          Aparecen como opciones al importar o editar una factura.
+        </p>
+        <p className="help">
+          Los nombres con los que agrupas tus ventas y compras (por ejemplo,
+          Mercado Libre). Puedes cambiarlos cuando quieras.
+        </p>
+        <div className="platform-grid">
+          <PlatformList title="Ventas" direction="venta" settings={settings} saved={saved} />
+          <PlatformList title="Compras" direction="compra" settings={settings} saved={saved} />
+        </div>
+      </section>
+
       <IngresosAdicionales settings={settings} saved={saved} />
 
       <section className="panel">
         <h2>Token para Muse</h2>
+        <p className="help">
+          Sirve para que tu asistente Muse suba facturas por ti. Solo se
+          muestra una vez: guárdalo en Muse en cuanto lo generes.
+        </p>
         {!settings.rfc && <p className="hint">Captura tu RFC para generar el token</p>}
         {settings.apiToken ? (
           <>
@@ -716,6 +743,14 @@ export function SettingsPanel({
           </button>
         </div>
       </section>
+      <section className="panel">
+        <h2>Apariencia</h2>
+        <p className="hint">
+          Se guarda solo en este dispositivo. «Sistema» sigue el modo claro u oscuro del equipo.
+        </p>
+        <TemaSelector />
+      </section>
+
     </div>
   )
 }
