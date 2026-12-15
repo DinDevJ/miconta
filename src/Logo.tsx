@@ -10,17 +10,17 @@ export function Logo({ size = 32 }: { size?: number }) {
     >
       <rect width="64" height="64" rx="16" fill="var(--brand)" />
       <path
-        d="M44 20.5A16 16 0 1 0 44 43.5"
+        d="M39.5 22.4A15 15 0 1 0 39.5 41.6"
         fill="none"
         stroke="var(--brand-ink)"
-        strokeWidth="5"
+        strokeWidth="6"
         strokeLinecap="round"
       />
       <path
-        d="M26 25.5h12M23 32h15M26 38.5h12"
+        d="M44 26h10M44 32h14M44 38h8"
         fill="none"
         stroke="var(--brand-ink)"
-        strokeWidth="3.2"
+        strokeWidth="3.4"
         strokeLinecap="round"
       />
     </svg>

@@ -28,7 +28,7 @@ if (!existsSync(join(dist, 'index.html'))) {
 }
 
 const vercel = JSON.parse(readFileSync(join(raiz, 'vercel.json'), 'utf8'))
-const cabeceras = Object.fromEntries(vercel.headers[0].headers.map((h) => [h.key, h.value]))
+const cabeceras = Object.fromEntries(vercel.headers.find((h) => h.source === '/(.*)').headers.map((h) => [h.key, h.value]))
 const tipos = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -120,11 +120,15 @@ async function abrir(page, vista) {
     await page.locator('.workspace, .shell').first().waitFor({ timeout: 10000 })
   })
   const nombre = { inicio: null, mensual: 'Libro mensual', anual: 'Libro anual' }[vista]
+  // En móvil la barra inferior usa nombres cortos.
+  const boton = { mensual: /^(Libro mensual|Inicio)$/, anual: /^(Libro anual|Anual)$/ }[vista]
   if (vista === 'configuracion') {
     await page.getByRole('button', { name: /configuraci/i }).first().click()
     await page.locator('.settings-page').waitFor()
   } else if (nombre) {
-    await page.locator('aside nav, nav').getByRole('button', { name: nombre }).first().click().catch(() => {})
+    // Sin .catch: si no se puede navegar, la captura sería de otra vista.
+    await page.locator('aside nav, nav').getByRole('button', { name: boton }).filter({ visible: true }).first().click({ timeout: 5000 })
+    await page.getByRole('heading', { level: 1, name: nombre }).waitFor({ timeout: 5000 })
   }
 }
 
@@ -149,7 +153,14 @@ try {
         })
         page.on('pageerror', (e) => problemas.push(`pageerror: ${e.message}`))
         await simular(page, vista !== 'acceso')
-        await abrir(page, vista)
+        try {
+          await abrir(page, vista)
+        } catch (e) {
+          fallos++
+          console.error(`FALLO ${vista}-${tema}-${tam}: no se pudo abrir la vista (${String(e.message).split('\n')[0]})`)
+          await ctx.close()
+          continue
+        }
         await page.waitForLoadState('networkidle').catch(() => {})
         await page.waitForTimeout(400)
         const archivo = join(salida, `${vista}-${tema}-${tam}.png`)

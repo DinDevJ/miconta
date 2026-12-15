@@ -77,8 +77,8 @@ select {
 .filebox:focus-within,
 .month:focus-within,
 .plot-field:has(input:focus-visible) {
-  outline: 3px solid var(--brand-soft);
-  outline-offset: 3px;
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
 }
 label {
   display: grid;
@@ -1887,6 +1887,7 @@ input:focus,
 textarea:focus,
 select:focus {
   outline: 3px solid var(--brand-soft);
+  outline-offset: 0;
   border-color: var(--brand);
 }
 .num,
