@@ -197,7 +197,7 @@ export function Actividad({ days }: { days: Dia[] }) {
       <ResponsiveContainer width="100%" height={220}>
         <BarChart data={days} margin={{ top: 8, right: 4, bottom: 0, left: 0 }} barGap={1}>
           <CartesianGrid vertical={false} stroke="var(--line)" />
-          <XAxis dataKey="day" {...axis} interval="preserveStartEnd" minTickGap={14} />
+          <XAxis dataKey="day" {...axis} interval="preserveStartEnd" minTickGap={24} />
           <YAxis {...axis} axisLine={false} width={32} allowDecimals={false} />
           <Tooltip
             cursor={{ fill: 'var(--surface-2)' }}
@@ -238,8 +238,8 @@ export function Cobros({ paid, open }: { paid: number; open: number }) {
             data={total ? data : [{ name: 'Sin ventas', value: 1, color: 'var(--surface-2)' }]}
             dataKey="value"
             nameKey="name"
-            innerRadius={42}
-            outerRadius={62}
+            innerRadius="62%"
+            outerRadius="92%"
             stroke="var(--surface)"
             strokeWidth={2}
             isAnimationActive={false}

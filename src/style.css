@@ -849,15 +849,15 @@ dd {
   .search {
     max-width: 100%;
   }
-  .table-wrap td:nth-child(2),
-  .table-wrap th:nth-child(2),
-  .table-wrap td:nth-child(3),
-  .table-wrap th:nth-child(3),
-  .table-wrap td:nth-child(4),
-  .table-wrap th:nth-child(4) {
+  .register:not(.annual-register) .table-wrap td:nth-child(2),
+  .register:not(.annual-register) .table-wrap th:nth-child(2),
+  .register:not(.annual-register) .table-wrap td:nth-child(3),
+  .register:not(.annual-register) .table-wrap th:nth-child(3),
+  .register:not(.annual-register) .table-wrap td:nth-child(4),
+  .register:not(.annual-register) .table-wrap th:nth-child(4) {
     display: none;
   }
-  .table-wrap td:nth-child(5) {
+  .register:not(.annual-register) .table-wrap td:nth-child(5) {
     white-space: normal;
     text-align: right;
   }
@@ -869,8 +869,8 @@ dd {
   td:first-child {
     padding-left: 10px;
   }
-  th:last-child,
-  td:last-child {
+  .register:not(.annual-register) th:last-child,
+  .register:not(.annual-register) td:last-child {
     padding: 0 2px;
   }
   .row-link {
@@ -1053,8 +1053,8 @@ dd {
     position: absolute;
     inset: 0;
   }
-  .register td:last-child,
-  .register th:last-child {
+  .register:not(.annual-register) td:last-child,
+  .register:not(.annual-register) th:last-child {
     display: none;
   }
   .register td.amount {
@@ -1339,7 +1339,7 @@ th {
 .sat-detail label .help {
   margin: 2px 0 6px;
 }
-th {
+.table-wrap th {
   position: sticky;
   top: 0;
   z-index: 1;
@@ -2484,4 +2484,24 @@ dialog .modal-head h2 {
 }
 .g-note {
   margin-top: 12px;
+}
+
+.annual-table td:first-child,
+.annual-table th:first-child {
+  position: sticky;
+  left: 0;
+  background: var(--surface);
+  z-index: 2;
+}
+.annual-table th:first-child,
+.annual-table .total-row td:first-child {
+  background: var(--surface-2);
+}
+.g-cobros .recharts-responsive-container {
+  height: 140px !important;
+}
+@media (max-width: 899px) {
+  .g-cobros .recharts-responsive-container {
+    height: 96px !important;
+  }
 }
