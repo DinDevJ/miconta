@@ -9,6 +9,7 @@ import {
   Settings as SettingsIcon,
   ShoppingBag,
   UsersRound,
+  Wallet,
   type LucideIcon,
 } from 'lucide-react'
 import { Logo } from './Logo'
@@ -17,6 +18,7 @@ export const views = [
   { name: 'Inicio', icon: House },
   { name: 'Libro mensual', icon: LayoutGrid },
   { name: 'Libro anual', icon: CalendarRange },
+  { name: 'Finanzas', icon: Wallet },
   { name: 'Ventas', icon: ReceiptText },
   { name: 'Compras', icon: ShoppingBag },
   { name: 'Por cobrar', icon: CircleDollarSign },
@@ -133,7 +135,8 @@ export function TabBar(p: NavProps) {
     { label: 'Inicio', icon: House, view: 'Inicio' },
     { label: 'Mensual', icon: LayoutGrid, view: 'Libro mensual' },
     { label: 'Anual', icon: CalendarRange, view: 'Libro anual' },
-    { label: 'Cobros', icon: CircleDollarSign, view: 'Por cobrar' },
+    // "Por cobrar" stays in the monthly ledger's selector and on Inicio.
+    { label: 'Finanzas', icon: Wallet, view: 'Finanzas' },
     { label: 'Ajustes', icon: SettingsIcon },
   ]
   return (

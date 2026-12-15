@@ -2,7 +2,7 @@
 // checklist and the chart data. Amounts for charts are MXN pesos (number).
 import { paidDate, rate, saleBase } from './cierre.ts'
 import type { Entry } from './model.ts'
-import { isCancelled, isForeign } from './model.ts'
+import { isCancelled, isForeign, monthLabel } from './model.ts'
 import type { Settings } from './settings.ts'
 import { rfcError } from './settings.ts'
 
@@ -89,6 +89,30 @@ export function dueLabel(month: string, receipt?: { dueDate: string }): string {
 export function daysLeft(today: string, due: string): number {
   const day = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10))
   return Math.round((day(due) - day(today)) / 86400000)
+}
+
+// The payment month is before the start of activities: there is nothing to pay.
+export const antesDeAlta = (month: string, fechaAlta: string) =>
+  !!fechaAlta && month < fechaAlta.slice(0, 7)
+
+// Why the next SAT payment has no amount to show (null: it has one).
+export function pagoMotivo(p: {
+  month: string
+  fechaAlta: string
+  state: 'cargando' | 'listo' | 'error'
+  empty: string | null
+}): string | null {
+  if (antesDeAlta(p.month, p.fechaAlta))
+    return (
+      'Tu fecha de inicio de actividades es el ' +
+      fullDate(p.fechaAlta) +
+      '; no hay pago de ' +
+      monthLabel(p.month).split(' de ')[0] +
+      '.'
+    )
+  if (p.state === 'cargando') return 'Calculando…'
+  if (p.state === 'error') return 'No se pudo calcular'
+  return p.empty
 }
 
 export type Paso = {

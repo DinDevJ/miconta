@@ -2,6 +2,8 @@
 // Colors come from the tokens: ventas --s1, compras --s2, third series --s3.
 import type { ReactNode } from 'react'
 import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
@@ -400,6 +402,51 @@ export function Lineas({ data }: { data: LineaData[] }) {
           <Bar dataKey="ingresos" name="Ingresos" fill="var(--s1)" radius={[0, 4, 4, 0]} maxBarSize={16} />
           <Bar dataKey="gastos" name="Gastos" fill="var(--s2)" radius={[0, 4, 4, 0]} maxBarSize={16} />
         </BarChart>
+      </ResponsiveContainer>
+    </div>
+  )
+}
+
+type Total = { mes: string; total: number }
+
+// Total money in the accounts at the end of each month (Finanzas).
+export function Evolucion({ data }: { data: Total[] }) {
+  return (
+    <div className="g-plot">
+      <Leyenda items={[{ name: 'Total', color: 'var(--brand)' }]} />
+      <ResponsiveContainer width="100%" height={220}>
+        <AreaChart data={data} margin={{ top: 8, right: 4, bottom: 0, left: 0 }}>
+          <CartesianGrid vertical={false} stroke="var(--line)" />
+          <XAxis
+            dataKey="mes"
+            {...axis}
+            tickFormatter={(m: string) => shortMonth.format(monthDate(m))}
+          />
+          <YAxis {...axis} axisLine={false} width={60} tickFormatter={axisPesos} />
+          <Tooltip
+            cursor={{ stroke: 'var(--line)' }}
+            content={({ active, payload }) => {
+              const d = payload?.[0]?.payload as Total | undefined
+              if (!active || !d) return null
+              return (
+                <Tip
+                  title={longMonth.format(monthDate(d.mes))}
+                  rows={[{ name: 'Total', value: pesos.format(d.total), color: 'var(--brand)' }]}
+                />
+              )
+            }}
+          />
+          <Area
+            type="monotone"
+            dataKey="total"
+            name="Total"
+            stroke="var(--brand)"
+            strokeWidth={2}
+            fill="var(--brand)"
+            fillOpacity={0.14}
+            isAnimationActive={false}
+          />
+        </AreaChart>
       </ResponsiveContainer>
     </div>
   )

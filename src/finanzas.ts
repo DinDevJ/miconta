@@ -126,12 +126,48 @@ export function sinCuenta(f: Finanzas, id: string): Finanzas {
   }
 }
 
-// Balance in millionths as of `mes`: the latest balance up to that month is
-// carried forward; null before the first one.
-export function saldoEn(c: Cuenta, mes: string): bigint | null {
+// The latest balance up to `mes` (carried forward); null before the first one.
+export function ultimoSaldo(c: Cuenta, mes: string): Saldo | null {
   let ultimo: Saldo | null = null
   for (const s of c.saldos) if (s.mes <= mes && (!ultimo || s.mes > ultimo.mes)) ultimo = s
+  return ultimo
+}
+
+// Balance in millionths as of `mes`; null before the first one.
+export function saldoEn(c: Cuenta, mes: string): bigint | null {
+  const ultimo = ultimoSaldo(c, mes)
   return ultimo ? units(ultimo.monto) : null
+}
+
+// For the list: each pocket under its parent account (display only); pockets
+// without an existing parent stand alone. Keeps the stored order.
+export function agrupar(cuentas: Cuenta[]): { cuenta: Cuenta; apartados: Cuenta[] }[] {
+  const esMadre = (id?: string) => !!id && cuentas.some((c) => c.id === id && c.tipo === 'cuenta')
+  return cuentas
+    .filter((c) => !esMadre(c.madre))
+    .map((cuenta) => ({ cuenta, apartados: cuentas.filter((a) => a.madre === cuenta.id && esMadre(a.madre)) }))
+}
+
+export type DatosCuenta = Omit<Cuenta, 'id' | 'saldos'>
+
+// Adds the account `id` or edits it keeping its balances. Throws the form's
+// error in Spanish.
+export function conCuenta(f: Finanzas, id: string, datos: DatosCuenta): Finanzas {
+  const limpia: DatosCuenta = {
+    nombre: datos.nombre.trim(),
+    institucion: datos.institucion.trim(),
+    tipo: datos.tipo,
+  }
+  if (datos.tipo === 'apartado' && datos.madre) limpia.madre = datos.madre
+  if (datos.impuestos === true) limpia.impuestos = true
+  const otras = f.cuentas.filter((c) => c.id !== id)
+  const error = cuentaError(limpia, otras)
+  if (error) throw new Error(error)
+  if (limpia.tipo === 'apartado' && otras.some((c) => c.madre === id))
+    throw new Error('Esta cuenta tiene apartados: cámbialos de cuenta madre antes de convertirla en apartado.')
+  const previa = f.cuentas.find((c) => c.id === id)
+  const cuenta: Cuenta = { id, ...limpia, saldos: previa ? previa.saldos : [] }
+  return { cuentas: previa ? f.cuentas.map((c) => (c.id === id ? cuenta : c)) : [...f.cuentas, cuenta] }
 }
 
 // Each account and pocket adds up separately (the parent holds its available
@@ -155,6 +191,15 @@ export function resumen(
     if (c.impuestos) impuestos += s
   }
   return { total, apartados, impuestos, sinSaldo }
+}
+
+// The chart starts at the first month any account has a balance: before it
+// there is no data, not zero money.
+export function desdePrimerSaldo(f: Finanzas, meses: string[]): string[] {
+  const primeros = f.cuentas.flatMap((c) => (c.saldos.length ? [c.saldos[0].mes] : []))
+  if (!primeros.length) return []
+  const primero = primeros.reduce((a, b) => (b < a ? b : a))
+  return meses.filter((m) => m >= primero)
 }
 
 export function evolucion(f: Finanzas, meses: string[]): { mes: string; total: bigint }[] {

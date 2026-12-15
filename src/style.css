@@ -1314,16 +1314,19 @@ tr.cancelled td.amount {
   width: auto;
 }
 /* Gastos del extranjero: casilla de captura y nota de la tarjeta Compras. */
-.foreign-check {
+.foreign-check,
+.fin-check {
   grid-template-columns: auto 1fr;
   align-items: start;
   gap: 10px;
 }
-.foreign-check input {
+.foreign-check input,
+.fin-check input {
   width: auto;
   margin-top: 2px;
 }
-.foreign-check .help {
+.foreign-check .help,
+.fin-check .help {
   margin-top: 2px;
 }
 .summary-card .foreign-note {
@@ -2707,5 +2710,160 @@ dialog .modal-head h2 {
   .lineas-table th,
   .lineas-table td {
     padding-inline: 6px;
+  }
+}
+
+/* Finanzas: cuentas, apartados y saldos */
+.fin-title {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.fin-ayuda {
+  max-width: 72ch;
+  margin: -10px 0 16px;
+}
+.fin-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+.fin-wide {
+  grid-column: 1 / -1;
+}
+.finanzas .card h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 1rem;
+  letter-spacing: -0.01em;
+}
+.finanzas .card h2 svg {
+  color: var(--ink-2);
+}
+.finanzas .card .sub {
+  color: var(--ink-2);
+  font-size: 0.86rem;
+  margin: 2px 0 0;
+}
+.fin-card {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 8px;
+}
+.fin-card .hint {
+  margin: 0;
+}
+.fin-amount {
+  font-size: 1.9rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.fin-line {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 0.88rem;
+}
+.fin-line b {
+  color: var(--ink);
+  font-weight: 650;
+}
+.fin-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.fin-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.fin-list,
+.fin-sub {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.fin-list {
+  margin-top: 10px;
+}
+.fin-list > li {
+  border-bottom: 1px solid var(--line);
+}
+.fin-list > li:last-child {
+  border-bottom: 0;
+}
+.fin-sub {
+  margin: 0 0 10px 8px;
+  padding-left: 16px;
+  border-left: 2px solid var(--line);
+}
+.fin-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+}
+.fin-name {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  min-width: 0;
+}
+.fin-name small {
+  color: var(--ink-2);
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+.fin-saldo {
+  font-weight: 650;
+  white-space: nowrap;
+}
+.fin-actions {
+  display: flex;
+  gap: 4px;
+}
+.fin-form {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.fin-form .actions {
+  margin-top: 4px;
+}
+.fin-grupo {
+  display: grid;
+  gap: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.fin-grupo > label:not(:first-child) {
+  margin-left: 16px;
+}
+.fin-inst {
+  font-weight: 400;
+  color: var(--ink-2);
+}
+@media (max-width: 899px) {
+  .fin-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 620px) {
+  .fin-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 4px;
+  }
+  .fin-name {
+    grid-column: 1 / -1;
   }
 }

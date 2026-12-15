@@ -77,6 +77,7 @@ import { Analytics, PorLinea } from './Analytics'
 import AdminPanel from './AdminPanel'
 import { SettingsPanel } from './Settings'
 import { Anual } from './Anual'
+import { Finanzas } from './Finanzas'
 import { Receipts } from './Receipts'
 import { TaxEditor, TaxReport } from './Taxes'
 import { Access, readRecovery, type Recovery } from './Access'
@@ -934,13 +935,28 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
           )
         ) : adminOpen && user.labels?.includes('admin') ? (
           <AdminPanel close={() => setAdminOpen(false)} />
-        ) : view === 'Libro anual' ? (
+        ) : view === 'Libro anual' || view === 'Finanzas' ? (
           <>
             <TopBar>
               <TemaToggle />
             </TopBar>
             <div className="body">
-              {settingsState === 'listo' ? (
+              {settingsState !== 'listo' ? (
+                settingsState === 'cargando' ? (
+                  <p role="status">Cargando configuración…</p>
+                ) : (
+                  <>
+                    <p role="alert" className="error">
+                      No se pudo cargar la configuración.
+                    </p>
+                    <button onClick={() => setSettingsTry((n) => n + 1)}>
+                      Reintentar
+                    </button>
+                  </>
+                )
+              ) : view === 'Finanzas' ? (
+                <Finanzas settings={settings} saved={setSettings} />
+              ) : (
                 <Anual
                   settings={settings}
                   initialYear={month.slice(0, 4)}
@@ -953,17 +969,6 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                     setSettingsOpen(true)
                   }}
                 />
-              ) : settingsState === 'cargando' ? (
-                <p role="status">Cargando configuración…</p>
-              ) : (
-                <>
-                  <p role="alert" className="error">
-                    No se pudo cargar la configuración.
-                  </p>
-                  <button onClick={() => setSettingsTry((n) => n + 1)}>
-                    Reintentar
-                  </button>
-                </>
               )}
             </div>
           </>

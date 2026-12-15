@@ -7,6 +7,7 @@ import {
   lastMonths,
   leftOutNote,
   monthSeries,
+  pagoMotivo,
   platformSplit,
   recent,
   setupSteps,
@@ -234,4 +235,17 @@ test('monthSeries y platformSplit dan lo mismo con gastos extranjeros', () => {
   const months = ['2026-11', '2026-12']
   assert.deepEqual(monthSeries([...rows, ...ext], months), monthSeries(rows, months))
   assert.deepEqual(platformSplit([...rows, ...ext]), platformSplit(rows))
+})
+
+test('motivo del próximo pago: antes del alta, cargando, error o sin datos', () => {
+  const base = { month: '2026-04', fechaAlta: '', state: 'listo', empty: null }
+  assert.equal(pagoMotivo(base), null)
+  assert.equal(
+    pagoMotivo({ ...base, fechaAlta: '2026-05-01', state: 'error' }),
+    'Tu fecha de inicio de actividades es el 1 de mayo de 2026; no hay pago de abril.',
+  )
+  assert.equal(pagoMotivo({ ...base, fechaAlta: '2026-04-20' }), null)
+  assert.equal(pagoMotivo({ ...base, state: 'cargando', empty: 'x' }), 'Calculando…')
+  assert.equal(pagoMotivo({ ...base, state: 'error' }), 'No se pudo calcular')
+  assert.equal(pagoMotivo({ ...base, empty: 'No hay datos para este mes.' }), 'No hay datos para este mes.')
 })

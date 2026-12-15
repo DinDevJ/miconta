@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   readFinanzas, cuentaError, saldoError, conSaldos, sinCuenta, saldoEn, resumen, evolucion, alcance,
+  ultimoSaldo, agrupar, conCuenta, desdePrimerSaldo,
 } from '../src/finanzas.ts'
 import { readSettings } from '../src/settings.ts'
 
@@ -214,4 +215,66 @@ test('readSettings lee finanzas con valor inicial vacío', () => {
   assert.deepEqual(readSettings({ finanzas: 'x' }).finanzas, { cuentas: [] })
   const f = { cuentas: [cuenta('nu', { nombre: 'Nu', saldos: [saldo('2026-11', '10')] })] }
   assert.deepEqual(readSettings({ finanzas: f }).finanzas, f)
+})
+
+test('ultimoSaldo da el saldo más reciente hasta el mes, con su fecha', () => {
+  const c = cuenta('a', { saldos: [saldo('2026-01', '10', '2026-02-03'), saldo('2026-03', '30')] })
+  assert.equal(ultimoSaldo(c, '2025-12'), null)
+  assert.deepEqual(ultimoSaldo(c, '2026-02'), saldo('2026-01', '10', '2026-02-03'))
+  assert.deepEqual(ultimoSaldo(c, '2026-12'), saldo('2026-03', '30'))
+  assert.equal(saldoEn(c, '2026-02'), 10n * M)
+})
+
+test('agrupar pone cada apartado bajo su cuenta madre y deja sueltos los demás', () => {
+  const f = {
+    cuentas: [
+      cuenta('caja', { tipo: 'apartado', madre: 'nu' }),
+      cuenta('nu'),
+      cuenta('suelto', { tipo: 'apartado' }),
+      cuenta('bbva'),
+      cuenta('caja2', { tipo: 'apartado', madre: 'nu' }),
+      cuenta('huerfano', { tipo: 'apartado', madre: 'no-existe' }),
+    ],
+  }
+  assert.deepEqual(
+    agrupar(f.cuentas).map((g) => [g.cuenta.id, g.apartados.map((a) => a.id)]),
+    [['nu', ['caja', 'caja2']], ['suelto', []], ['bbva', []], ['huerfano', []]],
+  )
+})
+
+const datos = (o = {}) => ({ nombre: 'Nu', institucion: 'Nu México', tipo: 'cuenta', ...o })
+
+test('conCuenta agrega una cuenta limpia y sin saldos', () => {
+  const f = conCuenta({ cuentas: [] }, 'a', datos({ nombre: '  Nu ', institucion: ' Nu México ', madre: 'x', impuestos: true }))
+  assert.deepEqual(f.cuentas, [
+    { id: 'a', nombre: 'Nu', institucion: 'Nu México', tipo: 'cuenta', impuestos: true, saldos: [] },
+  ])
+})
+
+test('conCuenta edita conservando saldos y valida con cuentaError', () => {
+  const inicial = {
+    cuentas: [cuenta('a', { nombre: 'Nu', saldos: [saldo('2026-01', '5')] }), cuenta('b', { nombre: 'BBVA' })],
+  }
+  const f = conCuenta(inicial, 'b', datos({ nombre: 'Caja', tipo: 'apartado', madre: 'a' }))
+  assert.deepEqual(f.cuentas[1], { id: 'b', nombre: 'Caja', institucion: 'Nu México', tipo: 'apartado', madre: 'a', saldos: [] })
+  assert.deepEqual(conCuenta(inicial, 'a', datos({ nombre: 'Nu 2' })).cuentas[0].saldos, [saldo('2026-01', '5')])
+  // Su propio nombre no cuenta como repetido; el de otra sí.
+  assert.equal(conCuenta(inicial, 'a', datos({ nombre: 'nu' })).cuentas[0].nombre, 'nu')
+  assert.throws(() => conCuenta(inicial, 'a', datos({ nombre: 'bbva' })), /Ya tienes una cuenta con ese nombre/)
+  assert.throws(() => conCuenta(inicial, 'c', datos({ nombre: '' })), /El nombre/)
+  assert.equal(inicial.cuentas[1].nombre, 'BBVA')
+})
+
+test('conCuenta no convierte en apartado una cuenta que tiene apartados', () => {
+  const inicial = { cuentas: [cuenta('a'), cuenta('b', { tipo: 'apartado', madre: 'a' })] }
+  assert.throws(() => conCuenta(inicial, 'a', datos({ tipo: 'apartado' })), /tiene apartados/)
+})
+
+test('desdePrimerSaldo quita los meses anteriores al primer saldo de cualquier cuenta', () => {
+  const meses = ['2026-08', '2026-09', '2026-10', '2026-11']
+  assert.deepEqual(desdePrimerSaldo({ cuentas: [cuenta('a')] }, meses), [])
+  const f = { cuentas: [cuenta('a', { saldos: [saldo('2026-10', '1')] }), cuenta('b', { saldos: [saldo('2026-09', '1')] })] }
+  assert.deepEqual(desdePrimerSaldo(f, meses), ['2026-09', '2026-10', '2026-11'])
+  const viejo = { cuentas: [cuenta('a', { saldos: [saldo('2025-01', '1')] })] }
+  assert.deepEqual(desdePrimerSaldo(viejo, meses), meses)
 })

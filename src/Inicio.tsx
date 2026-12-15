@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react'
 import { listSince, sessionMissing } from './api'
-import { refreshCierre, useCierre } from './Cierre'
+import { refreshCierre } from './Cierre'
 import {
   aCentavos,
   conLibro,
@@ -20,10 +20,7 @@ import {
   flujoSerie,
 } from './flujo'
 import {
-  daysLeft,
-  defaultDue,
   dueLabel,
-  dueMonth,
   fullDate,
   lastMonths,
   leftOutNote,
@@ -43,15 +40,15 @@ import {
   money,
   monthLabel,
   partyName,
-  today,
   totals,
   units,
   type Entry,
 } from './model'
-import { moneyOr, saldoSummary } from './saldo'
+import { moneyOr } from './saldo'
 import type { Settings } from './settings'
 import { initials, type View } from './Shell'
 import { useFlujo } from './useFlujo'
+import { useProximoPago } from './useProximoPago'
 
 const VentasCompras = lazy(() =>
   import('./Graficas').then((m) => ({ default: m.VentasCompras })),
@@ -83,34 +80,8 @@ function PagoCard({
   settings: Settings
   openCierre: (month: string) => void
 }) {
-  const hoy = today()
-  const month = dueMonth(hoy)
-  const { state, step, noOpening, receipts, isr } = useCierre(month, settings)
-  const receipt = receipts.get(month)
-  const summary = saldoSummary({
-    month,
-    step,
-    isr,
-    receipt,
-    resico: settings.regimen === '626',
-    noOpening,
-    receipts,
-  })
-  const beforeAlta =
-    !!settings.fechaAlta && month < settings.fechaAlta.slice(0, 7)
-  const ongoing = month === hoy.slice(0, 7)
-  const left = daysLeft(hoy, receipt?.dueDate || defaultDue(month))
-  const reason = beforeAlta
-    ? 'Tu fecha de inicio de actividades es el ' +
-      fullDate(settings.fechaAlta) +
-      '; no hay pago de ' +
-      monthName(month) +
-      '.'
-    : state === 'cargando'
-      ? 'Calculando…'
-      : state === 'error'
-        ? 'No se pudo calcular'
-        : summary.empty
+  const { month, state, receipt, summary, beforeAlta, ongoing, left, reason } =
+    useProximoPago(settings)
   return (
     <section className="card hero-pago" aria-labelledby="pago-titulo">
       <h2 id="pago-titulo" className="hero-label">
