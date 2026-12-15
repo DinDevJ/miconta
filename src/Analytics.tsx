@@ -110,7 +110,9 @@ export function Analytics({ rows, month }: { rows: Entry[]; month: string }) {
   )
 }
 
-const mxn = (v: bigint) => money(aCentavos(v), 'MXN')
+// Table cells: the subtitle already says "en MXN", and the suffix in each
+// cell cut the Utilidad column on a phone.
+const cifra = (v: bigint) => money(aCentavos(v), 'MXN').replace(/ MXN$/, '')
 
 // Profit of each business line in the month, without VAT and on a cash
 // basis. `lineas` is null while Configuración is still loading.
@@ -180,10 +182,10 @@ export function PorLinea({
                     {result.lineas.map((l) => (
                       <tr key={l.linea}>
                         <th scope="row">{l.linea}</th>
-                        <td className="num">{mxn(l.ingresos)}</td>
-                        <td className="num">{mxn(l.gastos)}</td>
+                        <td className="num">{cifra(l.ingresos)}</td>
+                        <td className="num">{cifra(l.gastos)}</td>
                         <td className="num">
-                          <b>{mxn(l.utilidad)}</b>
+                          <b>{cifra(l.utilidad)}</b>
                         </td>
                       </tr>
                     ))}

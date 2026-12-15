@@ -2709,7 +2709,13 @@ dialog .modal-head h2 {
   }
   .lineas-table th,
   .lineas-table td {
-    padding-inline: 6px;
+    padding-inline: 4px;
+  }
+  /* On a phone the three amounts must fit whole: the name wraps instead. */
+  .lineas-table tbody th {
+    min-width: 5.5em;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 
