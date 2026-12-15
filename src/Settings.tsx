@@ -58,6 +58,7 @@ function NameList({
   function edit(next: string[]) {
     setList(next)
     setNotice('')
+    setError('')
   }
   function move(i: number, d: number) {
     const next = [...list]
@@ -71,7 +72,15 @@ function NameList({
     setDraft('')
   }
   async function save() {
-    const clean = list.map((p) => p.trim())
+    // Text typed in the add box but not added yet is added now, so Guardar
+    // never silently drops it.
+    const pending = draft.trim()
+    const next = pending ? [...list, pending] : list
+    if (pending) {
+      setList(next)
+      setDraft('')
+    }
+    const clean = next.map((p) => p.trim())
     const problem = check(clean)
     if (problem) return setError(problem)
     setBusy(true)
