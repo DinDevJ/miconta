@@ -73,7 +73,7 @@ import {
   type Attachment,
   type Entry,
 } from './model'
-import { Analytics } from './Analytics'
+import { Analytics, PorLinea } from './Analytics'
 import AdminPanel from './AdminPanel'
 import { SettingsPanel } from './Settings'
 import { Anual } from './Anual'
@@ -1158,7 +1158,18 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                     className={graphs ? '' : 'mobile-folded'}
                   >
                     {ready ? (
-                      <Analytics key={month} rows={all} month={month} />
+                      <>
+                        <Analytics key={month} rows={all} month={month} />
+                        <PorLinea
+                          rows={all}
+                          month={month}
+                          reload={reload}
+                          lineas={
+                            settingsState === 'listo' ? settings.lineas : null
+                          }
+                          openSettings={nav.openSettings}
+                        />
+                      </>
                     ) : (
                       <div className="charts pending" aria-hidden="true">
                         <div className="panel activity" />

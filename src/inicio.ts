@@ -118,7 +118,7 @@ function chartBase(e: Entry): bigint | 'excluded' | 'pending' {
 }
 
 // Millionths to pesos with 2 decimals (half away from zero).
-function pesos(v: bigint): number {
+export function pesos(v: bigint): number {
   const abs = v < 0n ? -v : v
   const cents = (abs + 5000n) / 10000n
   return (v < 0n ? -1 : 1) * (Number(cents) / 100)

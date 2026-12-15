@@ -3,15 +3,22 @@ import {
   Activity,
   ChartNoAxesColumn,
   CircleDollarSign,
+  Layers,
 } from 'lucide-react'
-import { isCancelled, isForeign, type Entry } from './model'
+import { isCancelled, isForeign, money, monthLabel, type Entry } from './model'
 import { paidDate } from './cierre'
+import { aCentavos, conLibro, porLinea } from './flujo'
+import { leftOutNote, pesos } from './inicio'
+import { useFlujo } from './useFlujo'
 
 const Actividad = lazy(() =>
   import('./Graficas').then((m) => ({ default: m.Actividad })),
 )
 const Cobros = lazy(() =>
   import('./Graficas').then((m) => ({ default: m.Cobros })),
+)
+const Lineas = lazy(() =>
+  import('./Graficas').then((m) => ({ default: m.Lineas })),
 )
 
 export function Analytics({ rows, month }: { rows: Entry[]; month: string }) {
@@ -100,5 +107,112 @@ export function Analytics({ rows, month }: { rows: Entry[]; month: string }) {
         )}
       </section>
     </div>
+  )
+}
+
+const mxn = (v: bigint) => money(aCentavos(v), 'MXN')
+
+// Profit of each business line in the month, without VAT and on a cash
+// basis. `lineas` is null while Configuración is still loading.
+export function PorLinea({
+  rows,
+  month,
+  reload,
+  lineas,
+  openSettings,
+}: {
+  rows: Entry[]
+  month: string
+  reload: number
+  lineas: string[] | null
+  openSettings: () => void
+}) {
+  const flujo = useFlujo(month, reload)
+  const all = flujo.state === 'listo' ? conLibro(flujo.rows, month, rows) : null
+  const result = all && porLinea(all, month)
+  const unused =
+    !!all && lineas?.length === 0 && !all.some((e) => e.details.linea)
+  return (
+    <section className="panel lineas-card" aria-labelledby="lineas-titulo">
+      <div className="chart-head">
+        <h2 id="lineas-titulo">
+          <Layers />
+          Por línea de negocio
+        </h2>
+      </div>
+      <p className="hint">
+        {monthLabel(month)} · cobrado y pagado en el mes, sin IVA, en MXN
+      </p>
+      {flujo.state === 'error' ? (
+        <div className="g-error">
+          <p role="alert">{flujo.error}</p>
+          <button className="secondary" onClick={flujo.retry}>
+            Reintentar
+          </button>
+        </div>
+      ) : !result ? (
+        <div className="g-skel" role="status" aria-label="Calculando líneas de negocio" />
+      ) : unused ? (
+        <div className="lineas-vacio">
+          <p className="quiet">
+            Aún no tienes líneas de negocio. Agrégalas en Configuración para ver
+            cuánto deja cada proyecto o área.
+          </p>
+          <button className="secondary" onClick={openSettings}>
+            Ir a Configuración
+          </button>
+        </div>
+      ) : (
+        <>
+          {result.lineas.length ? (
+            <div className="lineas-body">
+              <div className="table-wrap">
+                <table className="lineas-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Línea</th>
+                      <th scope="col">Ingresos</th>
+                      <th scope="col">Gastos</th>
+                      <th scope="col">Utilidad</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {result.lineas.map((l) => (
+                      <tr key={l.linea}>
+                        <th scope="row">{l.linea}</th>
+                        <td className="num">{mxn(l.ingresos)}</td>
+                        <td className="num">{mxn(l.gastos)}</td>
+                        <td className="num">
+                          <b>{mxn(l.utilidad)}</b>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <Suspense fallback={<div className="g-skel" />}>
+                <Lineas
+                  data={result.lineas.map((l) => ({
+                    linea: l.linea,
+                    ingresos: pesos(l.ingresos),
+                    gastos: pesos(l.gastos),
+                  }))}
+                />
+              </Suspense>
+            </div>
+          ) : (
+            <p className="quiet">Sin cobros ni pagos este mes.</p>
+          )}
+          {[
+            ...leftOutNote(result.excluded, result.pending),
+            'El pago al SAT no se reparte entre líneas.',
+          ].map((n) => (
+            <p className="hint g-note" key={n}>
+              {n}
+            </p>
+          ))}
+        </>
+      )}
+    </section>
   )
 }

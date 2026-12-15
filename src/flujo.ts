@@ -146,3 +146,17 @@ export function porLinea(
   )
   return { lineas, excluded, pending }
 }
+
+// The history loaded for the flow, with `month`'s invoices taken from the
+// ledger instead, so an edit or a deletion there shows right away.
+export function conLibro(rows: Entry[], month: string, libro: Entry[]): Entry[] {
+  return [...rows.filter((e) => e.issued.slice(0, 7) !== month), ...libro]
+}
+
+// For display only: millionths rounded to the cent, halves away from zero
+// (amounts converted with an exchange rate carry more decimals).
+export function aCentavos(v: bigint): bigint {
+  const abs = v < 0n ? -v : v
+  const cents = ((abs + 5000n) / 10000n) * 10000n
+  return v < 0n ? -cents : cents
+}

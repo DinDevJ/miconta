@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  aCentavos,
+  conLibro,
   flujoAcumulado,
   flujoLibre,
   flujoSerie,
@@ -380,4 +382,31 @@ test('porLinea agrupa por el texto guardado y ordena por utilidad y nombre', () 
       ['Zeta', 100n * M],
     ],
   )
+})
+
+test('conLibro toma las facturas del mes del libro y conserva las de otros meses', () => {
+  const mayo = entry({ issued: '2026-05-20', total: '100' })
+  const junioViejo = entry({ issued: '2026-06-03', total: '200', payment: 'abierta' })
+  const borrada = entry({ issued: '2026-06-04', total: '300' })
+  const junioEditado = { ...junioViejo, payment: 'cobrada' }
+  const nueva = entry({ issued: '2026-06-25', total: '400' })
+  const merged = conLibro(
+    [mayo, junioViejo, borrada],
+    '2026-06',
+    [junioEditado, nueva],
+  )
+  assert.deepEqual(
+    merged.map((e) => e.id),
+    [mayo.id, junioEditado.id, nueva.id],
+  )
+  assert.equal(merged[1].payment, 'cobrada')
+})
+
+test('aCentavos redondea millonésimas al centavo, mitades lejos de cero', () => {
+  assert.equal(aCentavos(19870707500n), 19870710000n)
+  assert.equal(aCentavos(1004999n), 1000000n)
+  assert.equal(aCentavos(1005000n), 1010000n)
+  assert.equal(aCentavos(-1005000n), -1010000n)
+  assert.equal(aCentavos(-1004999n), -1000000n)
+  assert.equal(aCentavos(0n), 0n)
 })

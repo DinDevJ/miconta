@@ -2608,3 +2608,104 @@ dialog .modal-head h2 {
 .anual-sim {
   margin-bottom: 12px;
 }
+
+/* Flujo libre real (Inicio) y utilidad por línea (Libro mensual) */
+.flujo-card {
+  grid-column: span 12;
+}
+.flujo-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.inicio .flujo-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.flujo-head h2 svg {
+  color: var(--ink-2);
+}
+.flujo-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: 20px;
+  align-items: start;
+  margin-top: 12px;
+}
+.flujo-text {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+.flujo-amount {
+  font-size: 1.9rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.flujo-calc,
+.flujo-year {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+.flujo-year b {
+  color: var(--ink);
+  font-weight: 650;
+}
+.flujo-text .hint {
+  margin: 0;
+}
+.g-tip-name {
+  text-transform: none;
+}
+.lineas-card {
+  margin-bottom: 16px;
+}
+.lineas-card > .hint {
+  margin: 4px 0 0;
+}
+.lineas-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+  margin-top: 12px;
+}
+.lineas-table th:not(:first-child),
+.lineas-table td {
+  text-align: right;
+  white-space: nowrap;
+}
+.lineas-table tbody th {
+  background: none;
+  color: var(--ink);
+  font-size: 0.83rem;
+  font-weight: 560;
+  border-top: 1px solid var(--line);
+  min-width: 8em;
+}
+.lineas-table td b {
+  font-weight: 650;
+}
+.lineas-vacio {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  margin-top: 12px;
+}
+@media (max-width: 899px) {
+  .flujo-body,
+  .lineas-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lineas-table th,
+  .lineas-table td {
+    padding-inline: 6px;
+  }
+}

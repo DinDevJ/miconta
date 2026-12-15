@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  Banknote,
   Check,
   ChevronRight,
   CircleDollarSign,
@@ -11,6 +12,13 @@ import {
 } from 'lucide-react'
 import { listSince, sessionMissing } from './api'
 import { refreshCierre, useCierre } from './Cierre'
+import {
+  aCentavos,
+  conLibro,
+  flujoAcumulado,
+  flujoLibre,
+  flujoSerie,
+} from './flujo'
 import {
   daysLeft,
   defaultDue,
@@ -23,6 +31,7 @@ import {
   orZero,
   paymentLabel,
   paymentTone,
+  pesos,
   platformSplit,
   recent,
   setupSteps,
@@ -42,12 +51,16 @@ import {
 import { moneyOr, saldoSummary } from './saldo'
 import type { Settings } from './settings'
 import { initials, type View } from './Shell'
+import { useFlujo } from './useFlujo'
 
 const VentasCompras = lazy(() =>
   import('./Graficas').then((m) => ({ default: m.VentasCompras })),
 )
 const Plataformas = lazy(() =>
   import('./Graficas').then((m) => ({ default: m.Plataformas })),
+)
+const FlujoMeses = lazy(() =>
+  import('./Graficas').then((m) => ({ default: m.FlujoMeses })),
 )
 
 const HIDE_KEY = 'miconta-ocultar-pasos'
@@ -227,6 +240,111 @@ function SetupCard({
           </li>
         ))}
       </ol>
+    </section>
+  )
+}
+
+const mxn = (v: bigint) => money(aCentavos(v), 'MXN')
+
+// Money that stayed after paying suppliers, foreign services and the SAT,
+// on a cash basis. The selected month's invoices come from the ledger.
+function FlujoCard({
+  month,
+  rows,
+  ready,
+  error,
+  reload,
+}: {
+  month: string
+  rows: Entry[]
+  ready: boolean
+  error: string
+  reload: number
+}) {
+  const flujo = useFlujo(month, reload)
+  const months = lastMonths(month, 6)
+  const data =
+    ready && flujo.state === 'listo'
+      ? (() => {
+          const all = conLibro(flujo.rows, month, rows)
+          return {
+            mes: flujoLibre(all, flujo.receipts, month),
+            acumulado: flujoAcumulado(all, flujo.receipts, month),
+            serie: flujoSerie(all, flujo.receipts, months),
+            enGrafica: months.reduce(
+              (n, m) => n + flujoLibre(all, flujo.receipts, m).excluded,
+              0,
+            ),
+          }
+        })()
+      : null
+  const failed = flujo.state === 'error' ? flujo.error : error
+  const negative = !!data && aCentavos(data.mes.libre) < 0n
+  const desde = month.slice(5) === '01' ? 'enero' : 'enero a ' + monthName(month)
+  return (
+    <section className="card flujo-card" aria-labelledby="flujo-titulo">
+      <div className="flujo-head">
+        <h2 id="flujo-titulo">
+          <Banknote size={18} />
+          Flujo libre real
+        </h2>
+        {data && (
+          <span className={'chip ' + (negative ? 'bad' : 'good')}>
+            {negative ? 'Negativo' : 'Positivo'}
+          </span>
+        )}
+      </div>
+      <p className="sub">
+        {monthLabel(month)} · lo que te quedó después de pagar, en MXN
+      </p>
+      {failed ? (
+        <div className="g-error">
+          <p role="alert">{failed}</p>
+          {flujo.state === 'error' && (
+            <button className="secondary" onClick={flujo.retry}>
+              Reintentar
+            </button>
+          )}
+        </div>
+      ) : !data ? (
+        <div className="g-skel tall" role="status" aria-label="Calculando flujo libre" />
+      ) : (
+        <div className="flujo-body">
+          <div className="flujo-text">
+            <div className="flujo-amount num">{mxn(data.mes.libre)}</div>
+            <p className="flujo-calc num">
+              Cobrado {mxn(data.mes.cobrado)} − Proveedores{' '}
+              {mxn(data.mes.proveedores)} − Extranjero{' '}
+              {mxn(data.mes.extranjeros)} − SAT{' '}
+              {mxn(data.mes.sat)}
+            </p>
+            <p className="flujo-year">
+              Acumulado de {desde} de {month.slice(0, 4)}:{' '}
+              <b className="num">{mxn(data.acumulado.libre)}</b>
+            </p>
+            {[
+              ...leftOutNote(data.mes.excluded, 0),
+              ...(data.acumulado.excluded > data.mes.excluded
+                ? leftOutNote(data.acumulado.excluded, 0).map(
+                    (n) => n + ' en el acumulado',
+                  )
+                : []),
+              ...(data.enGrafica > data.mes.excluded
+                ? leftOutNote(data.enGrafica, 0).map((n) => n + ' en la gráfica')
+                : []),
+            ].map((n) => (
+              <p className="hint" key={n}>
+                {n}
+              </p>
+            ))}
+          </div>
+          <Suspense fallback={<div className="g-skel tall" />}>
+            <FlujoMeses
+              data={data.serie.map((s) => ({ mes: s.month, libre: pesos(s.libre) }))}
+            />
+          </Suspense>
+        </div>
+      )}
     </section>
   )
 }
@@ -412,6 +530,13 @@ export function Inicio({
             </>
           )}
         </section>
+        <FlujoCard
+          month={month}
+          rows={rows}
+          ready={ready}
+          error={error}
+          reload={reload}
+        />
         <section className="card recent-card" aria-labelledby="mov-titulo">
           <div className="recent-head">
             <h2 id="mov-titulo">Movimientos recientes</h2>

@@ -6,6 +6,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  LabelList,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -275,6 +276,131 @@ export function Cobros({ paid, open }: { paid: number; open: number }) {
       <Leyenda
         items={data.map((d) => ({ name: d.name + ' ' + count.format(d.value), color: d.color }))}
       />
+    </div>
+  )
+}
+
+type Libre = { mes: string; libre: number }
+const signed = (v: number) => (v > 0 ? '+' : v < 0 ? '−' : '') + pesos.format(Math.abs(v))
+const compact = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 1 })
+// No spaces: Recharts would wrap the label to the bar's width.
+const signedShort = (v: number) => {
+  const abs = Math.abs(v)
+  return (
+    (v > 0 ? '+' : v < 0 ? '−' : '') +
+    '$' +
+    (abs >= 1000 ? compact.format(abs / 1000) + 'k' : compact.format(abs))
+  )
+}
+const libreColor = (v: number) => (v < 0 ? 'var(--bad)' : 'var(--good)')
+
+// Free cash flow per month: the sign is in the label too, not only the color.
+export function FlujoMeses({ data }: { data: Libre[] }) {
+  return (
+    <div className="g-plot">
+      <Leyenda
+        items={[
+          { name: 'Flujo libre positivo', color: 'var(--good)' },
+          { name: 'Flujo libre negativo', color: 'var(--bad)' },
+        ]}
+      />
+      <ResponsiveContainer width="100%" height={200}>
+        <BarChart data={data} margin={{ top: 22, right: 4, bottom: 18, left: 0 }}>
+          <CartesianGrid vertical={false} stroke="var(--line)" />
+          <XAxis
+            dataKey="mes"
+            {...axis}
+            tickFormatter={(m: string) => shortMonth.format(monthDate(m))}
+          />
+          <YAxis
+            {...axis}
+            axisLine={false}
+            width={60}
+            tickFormatter={(v: number) => (v < 0 ? '−' : '') + axisPesos(Math.abs(v))}
+          />
+          <Tooltip
+            cursor={{ fill: 'var(--surface-2)' }}
+            content={({ active, payload }) => {
+              const d = payload?.[0]?.payload as Libre | undefined
+              if (!active || !d) return null
+              return (
+                <Tip
+                  title={longMonth.format(monthDate(d.mes))}
+                  rows={[
+                    { name: 'Flujo libre', value: signed(d.libre), color: libreColor(d.libre) },
+                  ]}
+                />
+              )
+            }}
+          />
+          <Bar dataKey="libre" name="Flujo libre" radius={[4, 4, 4, 4]} maxBarSize={28}>
+            {data.map((d) => (
+              <Cell key={d.mes} fill={libreColor(d.libre)} />
+            ))}
+            <LabelList
+              dataKey="libre"
+              position="top"
+              formatter={(v: unknown) => signedShort(Number(v))}
+              fill="var(--ink-2)"
+              fontSize={12}
+            />
+          </Bar>
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  )
+}
+
+type LineaData = { linea: string; ingresos: number; gastos: number }
+const shortName = (s: string) => (s.length > 16 ? s.slice(0, 15) + '…' : s)
+
+// Income and expenses per business line (horizontal: names can be long).
+export function Lineas({ data }: { data: LineaData[] }) {
+  return (
+    <div className="g-plot">
+      <Leyenda
+        items={[
+          { name: 'Ingresos', color: 'var(--s1)' },
+          { name: 'Gastos', color: 'var(--s2)' },
+        ]}
+      />
+      <ResponsiveContainer width="100%" height={40 + data.length * 52}>
+        <BarChart
+          data={data}
+          layout="vertical"
+          margin={{ top: 0, right: 8, bottom: 0, left: 0 }}
+          barGap={2}
+        >
+          <CartesianGrid horizontal={false} stroke="var(--line)" />
+          <XAxis type="number" {...axis} tickFormatter={axisPesos} />
+          <YAxis
+            type="category"
+            dataKey="linea"
+            {...axis}
+            axisLine={false}
+            width={112}
+            tickFormatter={shortName}
+          />
+          <Tooltip
+            cursor={{ fill: 'var(--surface-2)' }}
+            content={({ active, payload }) => {
+              const d = payload?.[0]?.payload as LineaData | undefined
+              if (!active || !d) return null
+              return (
+                <Tip
+                  title={<span className="g-tip-name">{d.linea}</span>}
+                  rows={[
+                    { name: 'Ingresos', value: pesos.format(d.ingresos), color: 'var(--s1)' },
+                    { name: 'Gastos', value: pesos.format(d.gastos), color: 'var(--s2)' },
+                  ]}
+                />
+              )
+            }}
+          />
+          <Bar dataKey="ingresos" name="Ingresos" fill="var(--s1)" radius={[0, 4, 4, 0]} maxBarSize={16} />
+          <Bar dataKey="gastos" name="Gastos" fill="var(--s2)" radius={[0, 4, 4, 0]} maxBarSize={16} />
+        </BarChart>
+      </ResponsiveContainer>
     </div>
   )
 }
