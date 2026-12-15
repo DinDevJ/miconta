@@ -21,6 +21,7 @@ import {
   asksOpening,
   blockingLists,
   moneyOr,
+  RESICO_MISSING,
   saldoSummary,
   satPayment,
 } from './saldo'
@@ -168,8 +169,6 @@ export function percent(rate: bigint) {
     ' %'
   )
 }
-
-const RESICO_MISSING = 'Configura tu régimen RESICO (626) para calcular el ISR'
 
 export function SaldoCard({
   month,

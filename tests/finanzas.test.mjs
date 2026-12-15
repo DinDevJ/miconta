@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   readFinanzas, cuentaError, saldoError, conSaldos, sinCuenta, saldoEn, resumen, evolucion, alcance,
   ultimoSaldo, agrupar, conCuenta, desdePrimerSaldo, editarCuenta, prefsConFinanzas,
+  normalizarMonto, saldoCuentaError, CuentaBorrada,
 } from '../src/finanzas.ts'
 import { readSettings } from '../src/settings.ts'
 
@@ -34,12 +35,40 @@ test('readFinanzas descarta cuentas sin id o nombre válidos, tipos raros y ids 
       { ...cuenta('g'), saldos: 'x', impuestos: 'si' },
     ],
   })
-  assert.deepEqual(f.cuentas.map((c) => c.id), ['a', 'f', 'g'])
+  assert.deepEqual(f.cuentas.map((c) => c.id), ['a', 'e', 'f', 'g'])
   assert.equal(f.cuentas[0].nombre, 'Nu')
   assert.equal(f.cuentas[0].institucion, 'Nu México')
-  assert.equal(f.cuentas[1].institucion, '')
-  assert.deepEqual(f.cuentas[2].saldos, [])
-  assert.equal('impuestos' in f.cuentas[2], false)
+  assert.equal(f.cuentas[1].nombre, 'x'.repeat(60))
+  assert.equal(f.cuentas[2].institucion, '')
+  assert.deepEqual(f.cuentas[3].saldos, [])
+  assert.equal('impuestos' in f.cuentas[3], false)
+})
+
+test('readFinanzas recorta a 60 un nombre o una institución larga sin perder los saldos', () => {
+  const largo = 'Institución con un nombre larguísimo que pasa de sesenta letras sin duda'
+  const f = readFinanzas({
+    cuentas: [cuenta('a', { nombre: 'N'.repeat(70), institucion: largo, saldos: [saldo('2026-11', '100')] })],
+  })
+  assert.equal(f.cuentas.length, 1)
+  assert.equal(f.cuentas[0].nombre, 'N'.repeat(60))
+  assert.equal(f.cuentas[0].institucion, largo.slice(0, 60).trim())
+  assert.deepEqual(f.cuentas[0].saldos, [saldo('2026-11', '100')])
+})
+
+test('readFinanzas conserva saldos de meses futuros; la vista no los usa antes de su mes', () => {
+  const f = readFinanzas({
+    cuentas: [cuenta('a', { saldos: [saldo('2026-11', '100'), saldo('2027-05', '99999')] })],
+  })
+  assert.deepEqual(f.cuentas[0].saldos.map((s) => s.mes), ['2026-11', '2027-05'])
+  assert.deepEqual(ultimoSaldo(f.cuentas[0], '2026-12'), saldo('2026-11', '100'))
+  assert.equal(resumen(f, '2026-12').total, 100n * M)
+  assert.deepEqual(evolucion(f, ['2026-11', '2026-12']).map((e) => e.total), [100n * M, 100n * M])
+  // Solo con un saldo futuro, la gráfica no tiene meses todavía.
+  const futuro = { cuentas: [cuenta('a', { saldos: [saldo('2027-05', '1')] })] }
+  assert.deepEqual(desdePrimerSaldo(futuro, ['2026-11', '2026-12']), [])
+  // Guardar saldos de otro mes no borra el futuro.
+  const g = conSaldos(f, '2026-12', '2026-12-15', { a: '150' }, '2026-12-15')
+  assert.deepEqual(g.cuentas[0].saldos.map((s) => s.mes), ['2026-11', '2026-12', '2027-05'])
 })
 
 test('readFinanzas descarta saldos inválidos, deja uno por mes (fecha mayor) y los ordena', () => {
@@ -144,8 +173,37 @@ test('conSaldos reemplaza el saldo del mes, deja sin cambio los vacíos y no mut
 test('conSaldos rechaza montos inválidos', () => {
   const f = { cuentas: [cuenta('a')] }
   assert.throws(() => conSaldos(f, '2026-11', '2026-12-15', { a: '-3' }, '2026-12-15'), {
-    message: 'El saldo debe ser un número sin signo con hasta 2 decimales.',
+    message: 'El saldo de Cuenta a debe ser un número sin signo con hasta 2 decimales, como 1,000.50.',
   })
+})
+
+test('normalizarMonto quita $, comas de miles y espacios', () => {
+  assert.equal(normalizarMonto('1,000'), '1000')
+  assert.equal(normalizarMonto('1,000.50'), '1000.50')
+  assert.equal(normalizarMonto('$1,000'), '1000')
+  assert.equal(normalizarMonto(' 1000 '), '1000')
+  assert.equal(normalizarMonto('$ 12,345,678.9'), '12345678.9')
+  assert.equal(normalizarMonto(''), '')
+  // Una coma que no separa miles se deja: saldoError la rechaza.
+  assert.equal(normalizarMonto('1,5'), '1,5')
+  assert.equal(normalizarMonto('10,00,000'), '10,00,000')
+  assert.notEqual(saldoError(normalizarMonto('1,5')), null)
+})
+
+test('saldoCuentaError nombra la cuenta y acepta vacío o montos con formato', () => {
+  assert.equal(saldoCuentaError('Nu', ''), null)
+  assert.equal(saldoCuentaError('Nu', '  '), null)
+  assert.equal(saldoCuentaError('Nu', '$1,000.50'), null)
+  assert.equal(
+    saldoCuentaError('Nu', '-3'),
+    'El saldo de Nu debe ser un número sin signo con hasta 2 decimales, como 1,000.50.',
+  )
+})
+
+test('conSaldos guarda los montos con formato ya normalizados', () => {
+  const f = { cuentas: [cuenta('a'), cuenta('b'), cuenta('c'), cuenta('d')] }
+  const g = conSaldos(f, '2026-12', '2026-12-15', { a: '1,000', b: '1,000.50', c: '$1,000', d: ' 1000 ' }, '2026-12-15')
+  assert.deepEqual(g.cuentas.map((c) => c.saldos[0].monto), ['1000', '1000.50', '1000', '1000'])
 })
 
 test('sinCuenta borra la cuenta con su historial y deja huérfanos sus apartados', () => {
@@ -305,5 +363,16 @@ test('prefsConFinanzas aplica el cambio sobre lo último guardado, no sobre una 
 test('editarCuenta no revive una cuenta que otra sesión ya borró', () => {
   const f = { cuentas: [cuenta('a', { nombre: 'Nu', saldos: [saldo('2026-01', '5')] })] }
   assert.deepEqual(editarCuenta(f, 'a', datos({ nombre: 'Nu 2' })).cuentas[0].saldos, [saldo('2026-01', '5')])
-  assert.throws(() => editarCuenta(f, 'b', datos({ nombre: 'BBVA' })), /ya no existe/)
+  assert.throws(() => editarCuenta(f, 'b', datos({ nombre: 'BBVA' })), (e) =>
+    e instanceof CuentaBorrada && e.message === 'Esta cuenta se borró en otra sesión; ya actualicé la lista.')
+})
+
+test('editar sin cambios una cuenta guardada con nombre repetido no falla', () => {
+  // Dos sesiones guardaron «Nu» y «nu»; editar cualquiera sin cambiar el nombre se permite.
+  const f = { cuentas: [cuenta('a', { nombre: 'Nu' }), cuenta('b', { nombre: 'nu' })] }
+  assert.equal(editarCuenta(f, 'b', datos({ nombre: 'nu', institucion: '' })).cuentas[1].nombre, 'nu')
+  assert.equal(cuentaError({ nombre: 'nu', institucion: '', tipo: 'cuenta' }, [f.cuentas[0]], 'nu'), null)
+  // Cambiarlo a otro nombre repetido sigue sin permitirse.
+  const g = { cuentas: [...f.cuentas, cuenta('c', { nombre: 'BBVA' })] }
+  assert.throws(() => editarCuenta(g, 'b', datos({ nombre: 'bbva' })), /Ya tienes una cuenta con ese nombre/)
 })

@@ -8,17 +8,19 @@ import {
   Trash2,
   Wallet,
 } from 'lucide-react'
-import { saveFinanzas } from './api'
+import { loadSettings, saveFinanzas } from './api'
 import { refreshCierre } from './Cierre'
 import {
   agrupar,
   alcance,
   conCuenta,
   conSaldos,
+  CuentaBorrada,
   desdePrimerSaldo,
   editarCuenta,
   evolucion,
   resumen,
+  saldoCuentaError,
   sinCuenta,
   ultimoSaldo,
   type Cuenta,
@@ -28,7 +30,7 @@ import {
 import { fullDate, lastMonths, pesos } from './inicio'
 import { Modal } from './ImportDialog'
 import { message, money, monthLabel, today, units } from './model'
-import { moneyOr } from './saldo'
+import { comparacionMotivo, esProvisional, moneyOr } from './saldo'
 import type { Settings } from './settings'
 import { useProximoPago } from './useProximoPago'
 
@@ -45,12 +47,11 @@ const cuentas = (n: number) => n + ' ' + (n === 1 ? 'cuenta' : 'cuentas')
 function ImpuestosCard({ settings, impuestos }: { settings: Settings; impuestos: bigint }) {
   const { month, state, summary, ongoing, reason } = useProximoPago(settings)
   const marcadas = settings.finanzas.cuentas.some((c) => c.impuestos)
-  const motivo =
-    reason ??
-    (summary.total === null
-      ? summary.parts.join(' · ') || 'No hay datos para este mes.'
-      : null)
-  const comparacion = motivo || summary.paid ? null : alcance(impuestos, summary.total)
+  const motivo = comparacionMotivo(summary, settings.regimen === '626', reason)
+  // Without an account marked for taxes there is nothing to compare: only
+  // the help to mark one.
+  const comparacion =
+    motivo || summary.paid || !marcadas ? null : alcance(impuestos, summary.total)
   return (
     <section className="card fin-card" aria-labelledby="fin-impuestos">
       <h2 id="fin-impuestos">
@@ -77,7 +78,9 @@ function ImpuestosCard({ settings, impuestos }: { settings: Settings; impuestos:
               </span>
             )
           )}
-          {ongoing && <span className="chip plain">provisional</span>}
+          {esProvisional(summary, ongoing) && (
+            <span className="chip plain">provisional</span>
+          )}
         </div>
       )}
       {state === 'error' && (
@@ -104,11 +107,14 @@ function CuentaDialog({
   cuenta,
   store,
   close,
+  borrada,
 }: {
   finanzas: Datos
   cuenta: Cuenta | null
   store: (cambio: Cambio) => Promise<void>
   close: () => void
+  // Another session deleted the account being edited.
+  borrada: (aviso: string) => Promise<void>
 }) {
   const [datos, setDatos] = useState<DatosCuenta>(() =>
     cuenta
@@ -138,6 +144,7 @@ function CuentaDialog({
       await store((f) => (cuenta ? editarCuenta(f, id, datos) : conCuenta(f, id, datos)))
       close()
     } catch (err) {
+      if (err instanceof CuentaBorrada) return void (await borrada(err.message))
       setError(message(err))
       setBusy(false)
     }
@@ -239,11 +246,28 @@ function SaldosDialog({
   const hoy = today()
   const [mes, setMes] = useState(hoy.slice(0, 7)),
     [montos, setMontos] = useState<Record<string, string>>({}),
+    [errores, setErrores] = useState<Record<string, string>>({}),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   const grupos = agrupar(finanzas.cuentas)
+  const campoId = (c: Cuenta) => 'saldo-' + c.id
   async function submit(e: FormEvent) {
     e.preventDefault()
+    // Each wrong amount is shown under its own field, naming the account,
+    // and the first one gets the focus.
+    const malos: Record<string, string> = {}
+    for (const c of finanzas.cuentas) {
+      const problema = saldoCuentaError(c.nombre, montos[c.id] ?? '')
+      if (problema) malos[c.id] = problema
+    }
+    setErrores(malos)
+    const primera = finanzas.cuentas.find((c) => malos[c.id])
+    if (primera) {
+      const input = document.getElementById(campoId(primera))
+      input?.focus()
+      input?.scrollIntoView({ block: 'center' })
+      return
+    }
     setBusy(true)
     setError('')
     try {
@@ -263,15 +287,24 @@ function SaldosDialog({
           {c.institucion && <small className="fin-inst"> · {c.institucion}</small>}
         </span>
         <input
+          id={campoId(c)}
           inputMode="decimal"
-          maxLength={18}
+          maxLength={24}
           placeholder={ultimo ? ultimo.monto : '0.00'}
           value={montos[c.id] ?? ''}
+          aria-invalid={errores[c.id] ? true : undefined}
+          aria-describedby={errores[c.id] ? campoId(c) + '-error' : undefined}
           onChange={(e) => {
             setMontos((m) => ({ ...m, [c.id]: e.target.value }))
+            setErrores(({ [c.id]: _, ...resto }) => resto)
             setError('')
           }}
         />
+        {errores[c.id] && (
+          <small className="error field-error" id={campoId(c) + '-error'}>
+            {errores[c.id]}
+          </small>
+        )}
         {madre && <small className="help">{APARTE}</small>}
         <small className="help">
           {ultimo
@@ -342,6 +375,18 @@ export function Finanzas({
   // Each change is applied to the finanzas stored now (see `saveFinanzas`).
   async function store(cambio: Cambio) {
     saved(await saveFinanzas(cambio))
+  }
+  // The account was deleted in another session: close the form, reload the
+  // list and say so.
+  async function borrada(aviso: string) {
+    setEditing(null)
+    setError('')
+    try {
+      saved(await loadSettings())
+      setError(aviso)
+    } catch (e) {
+      setError('Esta cuenta se borró en otra sesión. No pude actualizar la lista: ' + message(e))
+    }
   }
   async function borrar(c: Cuenta, apartados: number) {
     if (
@@ -503,6 +548,7 @@ export function Finanzas({
           cuenta={editing === 'nueva' ? null : editing}
           store={store}
           close={() => setEditing(null)}
+          borrada={borrada}
         />
       )}
       {saldos && (

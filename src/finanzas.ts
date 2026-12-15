@@ -24,14 +24,37 @@ export function saldoError(monto: string): string | null {
   return saldoMonto.test(monto) ? null : 'El saldo debe ser un número sin signo con hasta 2 decimales.'
 }
 
+// A balance as typed from the bank app: "$1,000.50", " 1000 " or "1 000"
+// become "1000.50" / "1000". Commas are removed only when they separate
+// thousands ("1,5" stays as is and fails `saldoError`).
+export function normalizarMonto(texto: string): string {
+  const s = texto.replace(/[\s$]/g, '')
+  return /^\d{1,3}(,\d{3})+(\.\d*)?$/.test(s) ? s.replace(/,/g, '') : s
+}
+
+// The error of one typed balance, naming its account; null when it is blank
+// (unchanged) or valid.
+export function saldoCuentaError(nombre: string, texto: string): string | null {
+  const monto = normalizarMonto(texto)
+  if (!monto || saldoError(monto) === null) return null
+  return `El saldo de ${nombre} debe ser un número sin signo con hasta 2 decimales, como 1,000.50.`
+}
+
 // Null when valid; otherwise the reason, in Spanish, for the form. `otras` are
-// the other accounts (without the one being edited).
-export function cuentaError(c: Omit<Cuenta, 'id' | 'saldos'>, otras: Cuenta[]): string | null {
+// the other accounts (without the one being edited); `nombreActual` is the
+// stored name of the one being edited, which may keep it even if a duplicate
+// was saved before.
+export function cuentaError(
+  c: Omit<Cuenta, 'id' | 'saldos'>,
+  otras: Cuenta[],
+  nombreActual?: string,
+): string | null {
   const nombre = c.nombre.trim()
   if (nombre.length < 1 || nombre.length > 60) return 'El nombre debe tener de 1 a 60 caracteres.'
   if (c.institucion.trim().length > 60) return 'La institución debe tener hasta 60 caracteres.'
   if (!tipos.includes(c.tipo)) return 'Elige si es cuenta o apartado.'
-  if (otras.some((o) => o.nombre.trim().toLowerCase() === nombre.toLowerCase()))
+  const mismo = nombreActual !== undefined && nombreActual.trim().toLowerCase() === nombre.toLowerCase()
+  if (!mismo && otras.some((o) => o.nombre.trim().toLowerCase() === nombre.toLowerCase()))
     return 'Ya tienes una cuenta con ese nombre.'
   if (c.madre) {
     if (c.tipo !== 'apartado') return 'Solo un apartado puede tener cuenta madre.'
@@ -69,14 +92,17 @@ export function readFinanzas(value: unknown): Finanzas {
     const r = raw as Record<string, unknown>
     if (typeof r.id !== 'string' || !r.id || cuentas.some((c) => c.id === r.id)) continue
     if (typeof r.nombre !== 'string' || typeof r.tipo !== 'string' || !tipos.includes(r.tipo)) continue
+    // Too-long texts are cut to 60 characters instead of losing the account
+    // and its balances.
+    const corto = (t: string) => t.trim().slice(0, 60).trim()
     const c: Cuenta = {
       id: r.id,
-      nombre: r.nombre.trim(),
-      institucion: typeof r.institucion === 'string' ? r.institucion.trim() : '',
+      nombre: corto(r.nombre),
+      institucion: typeof r.institucion === 'string' ? corto(r.institucion) : '',
       tipo: r.tipo as TipoCuenta,
       saldos: readSaldos(r.saldos),
     }
-    if (c.nombre.length < 1 || c.nombre.length > 60 || c.institucion.length > 60) continue
+    if (c.nombre.length < 1) continue
     if (r.impuestos === true) c.impuestos = true
     madres.set(c.id, r.madre)
     cuentas.push(c)
@@ -90,8 +116,9 @@ export function readFinanzas(value: unknown): Finanzas {
   return { cuentas }
 }
 
-// Replaces the balance of `mes` for each account with a typed amount; blank
-// amounts leave the account unchanged. Future months are rejected.
+// Replaces the balance of `mes` for each account with a typed amount
+// (normalized with `normalizarMonto`); blank amounts leave the account
+// unchanged. Future months are rejected.
 export function conSaldos(
   f: Finanzas,
   mes: string,
@@ -103,9 +130,9 @@ export function conSaldos(
   if (mes > hoy.slice(0, 7)) throw new Error('No puedes capturar saldos de meses futuros.')
   return {
     cuentas: f.cuentas.map((c) => {
-      const monto = (montos[c.id] ?? '').trim()
+      const monto = normalizarMonto(montos[c.id] ?? '')
       if (!monto) return c
-      const error = saldoError(monto)
+      const error = saldoCuentaError(c.nombre, monto)
       if (error) throw new Error(error)
       const saldos = [...c.saldos.filter((s) => s.mes !== mes), { mes, fecha, monto }]
       return { ...c, saldos: saldos.sort((a, b) => a.mes.localeCompare(b.mes)) }
@@ -127,6 +154,8 @@ export function sinCuenta(f: Finanzas, id: string): Finanzas {
 }
 
 // The latest balance up to `mes` (carried forward); null before the first one.
+// Balances of later months (a future month saved by another device's clock)
+// are kept when reading but never shown before their month.
 export function ultimoSaldo(c: Cuenta, mes: string): Saldo | null {
   let ultimo: Saldo | null = null
   for (const s of c.saldos) if (s.mes <= mes && (!ultimo || s.mes > ultimo.mes)) ultimo = s
@@ -161,20 +190,28 @@ export function conCuenta(f: Finanzas, id: string, datos: DatosCuenta): Finanzas
   if (datos.tipo === 'apartado' && datos.madre) limpia.madre = datos.madre
   if (datos.impuestos === true) limpia.impuestos = true
   const otras = f.cuentas.filter((c) => c.id !== id)
-  const error = cuentaError(limpia, otras)
+  const previa = f.cuentas.find((c) => c.id === id)
+  const error = cuentaError(limpia, otras, previa?.nombre)
   if (error) throw new Error(error)
   if (limpia.tipo === 'apartado' && otras.some((c) => c.madre === id))
     throw new Error('Esta cuenta tiene apartados: cámbialos de cuenta madre antes de convertirla en apartado.')
-  const previa = f.cuentas.find((c) => c.id === id)
   const cuenta: Cuenta = { id, ...limpia, saldos: previa ? previa.saldos : [] }
   return { cuentas: previa ? f.cuentas.map((c) => (c.id === id ? cuenta : c)) : [...f.cuentas, cuenta] }
 }
 
-// Edits an existing account; throws if another session already deleted it
-// (so an edit never brings it back without its history).
+// Thrown by `editarCuenta` when another session deleted the account: the view
+// reloads the preferences and then shows this message.
+export class CuentaBorrada extends Error {
+  constructor() {
+    super('Esta cuenta se borró en otra sesión; ya actualicé la lista.')
+    this.name = 'CuentaBorrada'
+  }
+}
+
+// Edits an existing account; throws `CuentaBorrada` if another session
+// already deleted it (so an edit never brings it back without its history).
 export function editarCuenta(f: Finanzas, id: string, datos: DatosCuenta): Finanzas {
-  if (!f.cuentas.some((c) => c.id === id))
-    throw new Error('Esta cuenta ya no existe: se borró en otra sesión. Cierra y vuelve a abrir Finanzas.')
+  if (!f.cuentas.some((c) => c.id === id)) throw new CuentaBorrada()
   return conCuenta(f, id, datos)
 }
 

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { saldoSummary } from '../src/saldo.ts'
+import { comparacionMotivo, esProvisional, RESICO_MISSING, saldoSummary } from '../src/saldo.ts'
 
 const close = {
   missingRate: [],
@@ -152,4 +152,29 @@ test('pagado con fecha y folio cuenta como pagado', () => {
   assert.equal(s.paid, true)
   assert.equal(s.paidOn, '2026-12-16')
   assert.equal(s.paidIncomplete, false)
+})
+
+test('comparacionMotivo: sin RESICO o sin ISR calculado y sin acuse no se compara', () => {
+  assert.equal(RESICO_MISSING, 'Configura tu régimen RESICO (626) para calcular el ISR')
+  assert.equal(comparacionMotivo(saldoSummary(base), true, null), null)
+  // Otro régimen: el total solo tendría IVA.
+  assert.equal(comparacionMotivo(saldoSummary({ ...base, resico: false }), false, null), RESICO_MISSING)
+  // RESICO pero el ISR aún no está calculado.
+  assert.equal(comparacionMotivo(saldoSummary({ ...base, isr: null }), true, null), RESICO_MISSING)
+  // Con acuse, el total declarado sí se compara aunque no haya régimen.
+  assert.equal(comparacionMotivo(saldoSummary({ ...base, resico: false, receipt }), false, null), null)
+  // El motivo de Inicio y el total desconocido mandan.
+  assert.equal(comparacionMotivo(saldoSummary(base), true, 'Cargando…'), 'Cargando…')
+  assert.equal(
+    comparacionMotivo(saldoSummary({ ...base, step: null, isr: null }), true, null),
+    'No hay datos para este mes.',
+  )
+})
+
+test('esProvisional: mes en curso o saldo a favor provisional, como en Inicio', () => {
+  assert.equal(esProvisional(saldoSummary(base), false), false)
+  assert.equal(esProvisional(saldoSummary(base), true), true)
+  const prov = saldoSummary({ ...base, step: { ...step, provisional: true } })
+  assert.ok(prov.parts.includes('provisional'))
+  assert.equal(esProvisional(prov, false), true)
 })

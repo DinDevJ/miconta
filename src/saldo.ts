@@ -85,6 +85,31 @@ export function blockingLists(
   }
 }
 
+export const RESICO_MISSING =
+  'Configura tu régimen RESICO (626) para calcular el ISR'
+
+// Why Finanzas cannot compare the money set aside for taxes with the next SAT
+// payment (null: it can). `reason` is Inicio's (before alta, loading, error);
+// without an acuse the total only includes ISR with RESICO (626), so another
+// régimen, or an ISR not computed yet, gives no comparison.
+export function comparacionMotivo(
+  summary: SaldoSummary,
+  resico: boolean,
+  reason: string | null,
+): string | null {
+  if (reason) return reason
+  if (summary.total === null)
+    return summary.parts.join(' · ') || 'No hay datos para este mes.'
+  if (!summary.declared && (!resico || summary.isr === null))
+    return RESICO_MISSING
+  return null
+}
+
+// The "provisional" tag: the month is still running or its saldo a favor is
+// provisional (same criteria as Inicio's payment card).
+export const esProvisional = (summary: SaldoSummary, ongoing: boolean) =>
+  ongoing || summary.parts.includes('provisional')
+
 export const moneyOr = (v: bigint | null, empty: string) =>
   v === null ? empty : money(v, 'MXN')
 

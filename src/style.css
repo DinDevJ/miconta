@@ -2848,6 +2848,12 @@ dialog .modal-head h2 {
   font-size: 0.82rem;
   overflow-wrap: anywhere;
 }
+.fin-form .field-error {
+  display: block;
+  margin: 4px 0 0 !important;
+  padding: 6px 10px;
+  font-size: 0.84rem;
+}
 .fin-saldo {
   font-weight: 650;
   white-space: nowrap;
