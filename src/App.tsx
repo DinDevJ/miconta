@@ -40,6 +40,8 @@ import {
   type Settings,
 } from './settings'
 import { paidDate } from './cierre'
+import { paymentLabel, paymentTone } from './inicio'
+import { Inicio } from './Inicio'
 import {
   CierrePanel,
   SaldoCard,
@@ -193,16 +195,6 @@ function Login({
       </div>
     </main>
   )
-}
-// Payment state follows the same rule as the VAT close: paidDate decides.
-function paymentLabel(e: Entry) {
-  const paid = paidDate(e).date !== null
-  if (e.direction === 'venta') return paid ? 'Cobrada' : 'Por cobrar'
-  return paid ? 'Pagada' : 'Por pagar'
-}
-function paymentTone(e: Entry) {
-  if (isCancelled(e)) return 'bad'
-  return paidDate(e).date !== null ? 'good' : 'warn'
 }
 // Every row cancelled (or none) still shows a zero total.
 const orZero = (amounts: string[]) => (amounts.length ? amounts : ['$0.00 MXN'])
@@ -757,7 +749,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
         e.details.cfdiType !== 'E' &&
         paidDate(e).date === null,
     )
-  const monthly = view === 'Inicio' || view === 'Libro mensual'
+  const monthly = view === 'Libro mensual'
   const group =
     view === 'Compras'
       ? purchases
@@ -824,6 +816,19 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
     },
     logout: signOut,
   }
+  const noticeBox = notice && (
+    <div className="notice" role="status">
+      <Check size={17} />
+      {notice}
+      <button
+        className="icon"
+        aria-label="Descartar aviso"
+        onClick={() => setNotice('')}
+      >
+        <X size={14} />
+      </button>
+    </div>
+  )
   const cuenta = (
     <CuentaCard
       email={user.email}
@@ -952,6 +957,33 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                 Subir factura
               </button>
             </TopBar>
+            {view === 'Inicio' ? (
+              <div className="body">
+                {noticeBox}
+                <Inicio
+                  name={user.name}
+                  month={month}
+                  rows={all}
+                  ready={ready}
+                  error={error}
+                  reload={reload}
+                  settings={settings}
+                  settingsState={settingsState}
+                  retrySettings={() => setSettingsTry((n) => n + 1)}
+                  ventas={sales}
+                  compras={purchases}
+                  porCobrar={outstanding}
+                  select={(e) => setSelected(e.id)}
+                  selectView={selectView}
+                  openSettings={nav.openSettings}
+                  openCierre={(m) => {
+                    selectView('Libro mensual')
+                    selectMonth(m)
+                    setCierreOpen(true)
+                  }}
+                />
+              </div>
+            ) : (
             <div className="body">
               {listViews.includes(view) && (
                 <Segmented view={view} select={selectView} />
@@ -1079,19 +1111,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                   )}
                 </div>
               )}
-              {notice && (
-                <div className="notice" role="status">
-                  <Check size={17} />
-                  {notice}
-                  <button
-                    className="icon"
-                    aria-label="Descartar aviso"
-                    onClick={() => setNotice('')}
-                  >
-                    <X size={14} />
-                  </button>
-                </div>
-              )}
+              {noticeBox}
               <section className="register" id="registro">
                 <div className="register-head">
                   <div>
@@ -1278,6 +1298,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                 )}
               </section>
             </div>
+            )}
           </>
         )}
       </main>

@@ -1,0 +1,177 @@
+// What to pay the SAT for a month, as shown by SaldoCard (Libro mensual) and
+// the payment card of Inicio. Pure: amounts are bigint millionths.
+import type { Receipt } from './api.ts'
+import type { CarryStep, DeclaredPayment, IsrClose } from './cierre.ts'
+import {
+  declaredCarry,
+  declaredPayment,
+  nextMonth,
+  roundPesos,
+} from './cierre.ts'
+import type { Entry } from './model.ts'
+import { money, monthLabel } from './model.ts'
+
+export function previousMonth(month: string) {
+  const year = Number(month.slice(0, 4))
+  const m = Number(month.slice(5, 7))
+  return m === 1
+    ? String(year - 1).padStart(4, '0') + '-12'
+    : month.slice(0, 5) + String(m - 1).padStart(2, '0')
+}
+
+// What to type in the SAT for the month: the receipt's declared values when
+// the month has one (frozen), otherwise the computed amounts in whole pesos.
+// `vat` is null when the receipt's VAT is pending (empty); `isr` when it is
+// unknown (régimen other than 626, or not declared); `total` when the
+// receipt has no amount.
+export type SatPayment = {
+  vat: bigint | null
+  isr: bigint | null
+  total: bigint | null
+  declared: DeclaredPayment | null
+}
+
+export function satPayment(
+  step: CarryStep | null,
+  isr: IsrClose | null,
+  receipt: Receipt | undefined,
+  resico: boolean,
+): SatPayment | null {
+  if (receipt) {
+    const declared = declaredPayment(receipt)
+    return {
+      vat: declared.vat,
+      isr: declared.isr,
+      total: declared.total,
+      declared,
+    }
+  }
+  if (!step) return null
+  const vat = roundPesos(step.payable)
+  const isrPayable = resico && isr ? roundPesos(isr.payable) : null
+  return { vat, isr: isrPayable, total: vat + (isrPayable ?? 0n), declared: null }
+}
+
+// Ask for the opening "saldo a favor" only while the carried saldo depends on
+// it: no step yet, a provisional saldo, or no receipt for the previous month.
+export function asksOpening(
+  noOpening: boolean,
+  step: CarryStep | null,
+  receipts: Map<string, Receipt>,
+  month: string,
+) {
+  return (
+    noOpening &&
+    (!step || step.provisional || !receipts.has(previousMonth(month)))
+  )
+}
+
+// Invoices left out of the computed totals for lack of a rate or of taxes,
+// from the VAT close and, with RESICO, from the ISR close (once each).
+export function blockingLists(
+  step: CarryStep | null,
+  isr: IsrClose | null,
+  resico: boolean,
+) {
+  const merge = (a: Entry[], b: Entry[]) => {
+    const out = [...a]
+    for (const e of b) if (!out.some((m) => m.id === e.id)) out.push(e)
+    return out
+  }
+  const isrLists = resico && isr ? isr : { missingRate: [], missingTaxes: [] }
+  return {
+    missingRate: merge(step?.close.missingRate ?? [], isrLists.missingRate),
+    missingTaxes: merge(step?.close.missingTaxes ?? [], isrLists.missingTaxes),
+  }
+}
+
+export const moneyOr = (v: bigint | null, empty: string) =>
+  v === null ? empty : money(v, 'MXN')
+
+export type SaldoSummary = {
+  total: bigint | null
+  vat: bigint | null
+  isr: bigint | null
+  declared: boolean
+  paid: boolean
+  paidOn: string
+  parts: string[]
+  // The text shown when there is neither a close nor a receipt.
+  empty: string | null
+}
+
+export function saldoSummary(input: {
+  month: string
+  step: CarryStep | null
+  isr: IsrClose | null
+  receipt: Receipt | undefined
+  resico: boolean
+  noOpening: boolean
+  receipts: Map<string, Receipt>
+}): SaldoSummary {
+  const { month, step, isr, receipt, resico, noOpening, receipts } = input
+  const name = (m: string) => monthLabel(m).split(' de ')[0]
+  const pay = satPayment(step, isr, receipt, resico)
+  // In a declared month only the receipt's "saldo a favor" is shown, never
+  // the computed one.
+  const declaredFavor = receipt ? declaredCarry(receipt) : null
+  const favor = pay?.declared
+    ? declaredFavor !== null && !(pay.vat !== null && pay.vat > 0n)
+      ? declaredFavor
+      : 0n
+    : step && step.payable === 0n
+      ? step.computedFavorOut
+      : 0n
+  const parts: string[] = []
+  if (pay) {
+    parts.push(
+      favor > 0n
+        ? 'IVA a favor para ' + name(nextMonth(month)) + ' ' + money(favor, 'MXN')
+        : pay.vat === null
+          ? 'IVA pendiente'
+          : 'IVA ' + money(pay.vat, 'MXN'),
+    )
+    if (pay.declared)
+      parts.push(
+        'ISR ' +
+          moneyOr(pay.isr, '—') +
+          (pay.declared.isrDerived ? ' (derivado del total)' : ''),
+      )
+    else if (resico) parts.push('ISR ' + money(pay.isr ?? 0n, 'MXN'))
+    else parts.push('ISR sin calcular')
+    if (pay.declared) parts.push('declarado')
+    if (pay.declared && pay.vat === 0n && declaredFavor === null)
+      parts.push('completa el saldo a favor del acuse')
+  }
+  if (step && step.carriedIn > 0n)
+    parts.push(
+      'saldo a favor de ' +
+        name(previousMonth(month)) +
+        ' ' +
+        money(step.carriedIn, 'MXN'),
+    )
+  if (step?.provisional && !pay?.declared) parts.push('provisional')
+  if (pay && !pay.declared) {
+    const blocking = blockingLists(step, isr, resico)
+    if (blocking.missingRate.length > 0 || blocking.missingTaxes.length > 0)
+      parts.push('faltan datos')
+  }
+  if (step && asksOpening(noOpening, step, receipts, month))
+    parts.push('Captura tu saldo a favor inicial')
+  const paid = receipt?.paid === true
+  return {
+    total: pay ? pay.total : null,
+    vat: pay ? pay.vat : null,
+    isr: pay ? pay.isr : null,
+    declared: !!pay?.declared,
+    paid,
+    paidOn: paid ? receipt.paidOn : '',
+    parts,
+    empty:
+      !step && !pay
+        ? noOpening
+          ? 'Captura tu saldo a favor inicial'
+          : 'No hay datos para este mes.'
+        : null,
+  }
+}

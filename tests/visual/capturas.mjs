@@ -1,6 +1,7 @@
 // Arnés visual: sirve dist/ con los encabezados de vercel.json, simula Appwrite
 // con datos falsos y guarda capturas claro/oscuro × escritorio/móvil.
 //   node tests/visual/capturas.mjs <dirSalida> [vista...]
+// Con COMPLETA=1 captura la página completa en vez de solo la ventana.
 // Falla (código ≠ 0) si la consola registra una violación de CSP o un error.
 import { createServer } from 'node:http'
 import { spawnSync } from 'node:child_process'
@@ -62,7 +63,10 @@ const todas = filas(hoy)
 const lista = acuses(hoy)
 
 function consulta(url, tabla) {
-  const qs = new URL(url).searchParams.getAll('queries[]').map((q) => JSON.parse(q))
+  // El SDK manda queries[0], queries[1]…
+  const qs = [...new URL(url).searchParams]
+    .filter(([k]) => /^queries\[\d*\]$/.test(k))
+    .map(([, q]) => JSON.parse(q))
   let rows = tabla
   for (const q of qs) {
     if (q.attribute !== 'month') continue
@@ -165,8 +169,23 @@ try {
         }
         await page.waitForLoadState('networkidle').catch(() => {})
         await page.waitForTimeout(400)
+        // Pasa el puntero por la gráfica para revisar el tooltip con la CSP.
+        if (vista === 'inicio') {
+          const grafica = page.locator('.g-plot .recharts-surface').first()
+          await grafica.waitFor({ timeout: 5000 }).catch(() => {})
+          const caja = await grafica.boundingBox().catch(() => null)
+          if (!caja) problemas.push('no apareció la gráfica de ventas y compras')
+          else {
+            await grafica.hover({ position: { x: caja.width * 0.92, y: caja.height * 0.6 } })
+            const tip = await page.locator('.g-tip').first().waitFor({ timeout: 3000 }).then(() => true, () => false)
+            if (!tip) problemas.push('la gráfica no mostró el tooltip')
+            await page.mouse.move(0, 0)
+            await page.evaluate(() => window.scrollTo(0, 0))
+            await page.waitForTimeout(300)
+          }
+        }
         const archivo = join(salida, `${vista}-${tema}-${tam}.png`)
-        await page.screenshot({ path: archivo })
+        await page.screenshot({ path: archivo, fullPage: process.env.COMPLETA === '1' })
         // 401 esperado en acceso: el navegador lo registra como error de red.
         const reales = problemas.filter((p) => !(vista === 'acceso' && /401/.test(p)))
         if (reales.length) {

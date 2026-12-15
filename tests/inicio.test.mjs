@@ -1,0 +1,188 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  daysLeft,
+  dueLabel,
+  dueMonth,
+  lastMonths,
+  monthSeries,
+  platformSplit,
+  recent,
+  setupSteps,
+} from '../src/inicio.ts'
+import { readSettings } from '../src/settings.ts'
+
+let n = 0
+function row(direction, issued, o = {}) {
+  n++
+  return {
+    id: o.id ?? 'id' + String(n).padStart(3, '0'),
+    issued,
+    direction,
+    payment: 'cobrada',
+    details: {
+      uuid: 'U' + n,
+      issued,
+      total: o.total ?? '1160',
+      currency: o.currency ?? 'MXN',
+      cfdiType: o.cfdiType ?? 'I',
+      issuer: { name: 'Emisor', rfc: '' },
+      receiver: { name: 'Receptor', rfc: '' },
+      lines: [],
+      platform: o.platform ?? 'Janua',
+      category: '',
+      general: false,
+      attachments: [],
+      ...('vat' in o ? { vat: o.vat } : { vat: '160' }),
+      ...(o.vatWithheld !== undefined ? { vatWithheld: o.vatWithheld } : {}),
+      ...(o.isr !== undefined ? { isr: o.isr } : {}),
+      ...(o.exchangeRate ? { exchangeRate: o.exchangeRate } : {}),
+      ...(o.cancelada ? { cancelada: { fecha: issued } } : {}),
+    },
+  }
+}
+
+test('mes del próximo pago', () => {
+  assert.equal(dueMonth('2026-12-17'), '2026-11')
+  assert.equal(dueMonth('2026-12-18'), '2026-12')
+  assert.equal(dueMonth('2027-01-05'), '2026-12')
+  assert.equal(dueMonth('2027-01-18'), '2027-01')
+})
+
+test('fecha límite', () => {
+  assert.equal(
+    dueLabel('2026-11'),
+    '17 de diciembre de 2026 (si es inhábil, el siguiente día hábil)',
+  )
+  assert.equal(dueLabel('2026-11', { dueDate: '2026-12-17' }), '17 de diciembre de 2026')
+  assert.equal(
+    dueLabel('2026-12'),
+    '17 de enero de 2027 (si es inhábil, el siguiente día hábil)',
+  )
+  assert.equal(dueLabel('2026-11', { dueDate: '' }), dueLabel('2026-11'))
+  assert.equal(daysLeft('2026-12-15', '2026-12-17'), 2)
+  assert.equal(daysLeft('2026-12-31', '2027-01-17'), 17)
+  assert.equal(daysLeft('2026-12-18', '2026-12-17'), -1)
+})
+
+test('pasos con configuración vacía', () => {
+  const p = setupSteps(readSettings({}))
+  assert.deepEqual(
+    p.map((x) => [x.id, x.done, x.optional]),
+    [
+      ['rfc', false, false],
+      ['regimen', false, false],
+      ['alta', false, false],
+      ['saldo', false, false],
+      ['muse', false, true],
+    ],
+  )
+  assert.ok(p.every((x) => x.label.length > 0))
+})
+
+test('pasos completos', () => {
+  const p = setupSteps(
+    readSettings({
+      rfc: 'xaxx010101000',
+      regimen: '626',
+      fechaAlta: '2026-05-01',
+      saldoInicial: { mes: '2026-04', monto: '120.50' },
+      apiToken: { hash: 'h', creado: '2026-06-01' },
+    }),
+  )
+  assert.ok(p.every((x) => x.done))
+})
+
+test('RFC inválido no cuenta como listo', () => {
+  const p = setupSteps(readSettings({ rfc: 'ABC' }))
+  assert.equal(p.find((x) => x.id === 'rfc').done, false)
+})
+
+test('saldo inicial en cero cuenta como capturado', () => {
+  const p = setupSteps(readSettings({ saldoInicial: { mes: '2026-05', monto: '0' } }))
+  assert.equal(p.find((x) => x.id === 'saldo').done, true)
+})
+
+test('excluye moneda sin tipo de cambio', () => {
+  const rows = [
+    row('venta', '2026-12-03', { total: '1160', vat: '160' }),
+    row('venta', '2026-12-04', { total: '100', vat: '0', currency: 'USD' }),
+    row('compra', '2026-12-05', { total: '580', vat: '80', cancelada: true }),
+  ]
+  const { series, excluded } = monthSeries(rows, ['2026-12'])
+  assert.deepEqual(series[0], { month: '2026-12', ventas: 1000, compras: 0 })
+  assert.equal(excluded, 1)
+})
+
+test('nota de crédito resta', () => {
+  const rows = [
+    row('venta', '2026-12-03', { total: '1160', vat: '160' }),
+    row('venta', '2026-12-08', { total: '116', vat: '16', cfdiType: 'E' }),
+  ]
+  assert.equal(monthSeries(rows, ['2026-12']).series[0].ventas, 900)
+})
+
+test('serie por mes de emisión, en MXN con tipo de cambio y retenciones', () => {
+  const rows = [
+    row('venta', '2026-11-30', {
+      total: '100',
+      vat: '16',
+      vatWithheld: '10.67',
+      isr: '1.25',
+      currency: 'USD',
+      exchangeRate: '17.5',
+    }),
+    row('compra', '2026-12-01', { total: '580', vat: '80' }),
+    row('compra', '2026-10-01', { total: '580', vat: '80' }),
+  ]
+  const { series, excluded } = monthSeries(rows, ['2026-11', '2026-12'])
+  // (100 − 16 + 10.67 + 1.25) × 17.5 = 1678.60
+  assert.deepEqual(series, [
+    { month: '2026-11', ventas: 1678.6, compras: 0 },
+    { month: '2026-12', ventas: 0, compras: 500 },
+  ])
+  assert.equal(excluded, 0)
+})
+
+test('impuesto pendiente (vacío) se toma como cero', () => {
+  const rows = [row('venta', '2026-12-03', { total: '1160', vat: undefined })]
+  assert.equal(monthSeries(rows, ['2026-12']).series[0].ventas, 1160)
+})
+
+test('ventas por plataforma sin IVA, descendente', () => {
+  const rows = [
+    row('venta', '2026-12-03', { total: '1160', vat: '160', platform: 'Janua' }),
+    row('venta', '2026-12-04', { total: '3480', vat: '480', platform: 'Tornofit' }),
+    row('venta', '2026-12-05', { total: '116', vat: '16', cfdiType: 'E', platform: 'Janua' }),
+    row('venta', '2026-12-06', { total: '9999', vat: '0', platform: 'Otra', cancelada: true }),
+    row('venta', '2026-12-07', { total: '50', vat: '0', platform: 'Otra', currency: 'USD' }),
+    row('compra', '2026-12-08', { total: '1160', vat: '160', platform: 'Amazon' }),
+  ]
+  assert.deepEqual(platformSplit(rows), [
+    { name: 'Tornofit', amount: 3000, share: 3000 / 3900 },
+    { name: 'Janua', amount: 900, share: 900 / 3900 },
+  ])
+})
+
+test('movimientos recientes por fecha de emisión y luego id', () => {
+  const rows = [
+    row('venta', '2026-12-03', { id: 'b' }),
+    row('compra', '2026-12-09', { id: 'c' }),
+    row('venta', '2026-12-03', { id: 'a' }),
+    row('venta', '2026-12-01', { id: 'd' }),
+  ]
+  assert.deepEqual(recent(rows, 3).map((e) => e.id), ['c', 'a', 'b'])
+  assert.equal(recent(rows, 10).length, 4)
+  assert.equal(rows[0].id, 'b')
+})
+
+test('últimos meses cruzan el año', () => {
+  assert.deepEqual(lastMonths('2027-02', 6), [
+    '2026-09',
+    '2026-10',
+    '2026-11',
+    '2026-12',
+    '2027-01',
+    '2027-02',
+  ])
+})

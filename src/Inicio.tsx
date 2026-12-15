@@ -1,0 +1,457 @@
+import { lazy, Suspense, useEffect, useState } from 'react'
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  Check,
+  ChevronRight,
+  CircleDollarSign,
+  Clock,
+  Landmark,
+  X,
+} from 'lucide-react'
+import { listSince, sessionMissing } from './api'
+import { useCierre } from './Cierre'
+import {
+  daysLeft,
+  defaultDue,
+  dueLabel,
+  dueMonth,
+  lastMonths,
+  monthSeries,
+  paymentLabel,
+  paymentTone,
+  platformSplit,
+  recent,
+  setupSteps,
+} from './inicio'
+import {
+  dateLabel,
+  isCancelled,
+  message,
+  money,
+  monthLabel,
+  partyName,
+  today,
+  totals,
+  units,
+  type Entry,
+} from './model'
+import { moneyOr, saldoSummary } from './saldo'
+import type { Settings } from './settings'
+import { initials, type View } from './Shell'
+
+const VentasCompras = lazy(() =>
+  import('./Graficas').then((m) => ({ default: m.VentasCompras })),
+)
+const Plataformas = lazy(() =>
+  import('./Graficas').then((m) => ({ default: m.Plataformas })),
+)
+
+const HIDE_KEY = 'miconta-ocultar-pasos'
+function readHidden() {
+  try {
+    return localStorage.getItem(HIDE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+const monthName = (m: string) => monthLabel(m).split(' de ')[0]
+const longDate = (d: string) =>
+  new Intl.DateTimeFormat('es-MX', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(new Date(d + 'T12:00:00'))
+const orZero = (amounts: string[]) => (amounts.length ? amounts : ['$0.00 MXN'])
+const comprobantes = (n: number) =>
+  n + ' ' + (n === 1 ? 'comprobante' : 'comprobantes')
+
+function PagoCard({
+  settings,
+  openCierre,
+}: {
+  settings: Settings
+  openCierre: (month: string) => void
+}) {
+  const hoy = today()
+  const month = dueMonth(hoy)
+  const { state, step, noOpening, receipts, isr } = useCierre(month, settings)
+  const receipt = receipts.get(month)
+  const summary = saldoSummary({
+    month,
+    step,
+    isr,
+    receipt,
+    resico: settings.regimen === '626',
+    noOpening,
+    receipts,
+  })
+  const beforeAlta =
+    !!settings.fechaAlta && month < settings.fechaAlta.slice(0, 7)
+  const ongoing = month === hoy.slice(0, 7)
+  const left = daysLeft(hoy, receipt?.dueDate || defaultDue(month))
+  const reason = beforeAlta
+    ? 'Tu fecha de inicio de actividades es el ' +
+      longDate(settings.fechaAlta) +
+      '; no hay pago de ' +
+      monthName(month) +
+      '.'
+    : state === 'cargando'
+      ? 'Calculando…'
+      : state === 'error'
+        ? 'No se pudo calcular'
+        : summary.empty
+  return (
+    <section className="card hero-pago" aria-labelledby="pago-titulo">
+      <h2 id="pago-titulo" className="hero-label">
+        <Landmark size={18} />
+        Tu próximo pago al SAT · {monthName(month)}
+        {ongoing && <span className="hero-tag">en curso · provisional</span>}
+      </h2>
+      <div className="hero-amount num">
+        {reason ? '—' : moneyOr(summary.total, '—')}
+      </div>
+      {!beforeAlta && (
+        <span className="hero-due">
+          {summary.paid ? (
+            <>
+              <Check size={14} />
+              {summary.paidOn
+                ? 'Pagado el ' + longDate(summary.paidOn)
+                : 'Pagado'}
+            </>
+          ) : (
+            <>
+              <Clock size={14} />
+              Vence el {dueLabel(month, receipt)}
+              {' · '}
+              {left > 1
+                ? 'faltan ' + left + ' días'
+                : left === 1
+                  ? 'falta 1 día'
+                  : left === 0
+                    ? 'vence hoy'
+                    : 'venció hace ' + -left + (left === -1 ? ' día' : ' días')}
+            </>
+          )}
+        </span>
+      )}
+      {reason ? (
+        <p className="hero-note">{reason}</p>
+      ) : (
+        <>
+          <div className="hero-split">
+            <div>
+              <small>IVA</small>
+              <strong className="num">{moneyOr(summary.vat, 'Pendiente')}</strong>
+            </div>
+            <div>
+              <small>ISR RESICO</small>
+              <strong className="num">{moneyOr(summary.isr, '—')}</strong>
+            </div>
+          </div>
+          {summary.parts.length > 0 && (
+            <p className="hero-note">{summary.parts.join(' · ')}</p>
+          )}
+        </>
+      )}
+      <button className="hero-btn" onClick={() => openCierre(month)}>
+        Ver cierre
+      </button>
+    </section>
+  )
+}
+
+function SetupCard({
+  settings,
+  openSettings,
+}: {
+  settings: Settings
+  openSettings: () => void
+}) {
+  const [hidden, setHidden] = useState(readHidden)
+  const steps = setupSteps(settings)
+  const required = steps.filter((s) => !s.optional)
+  if (hidden || required.every((s) => s.done)) return null
+  const done = steps.filter((s) => s.done).length
+  return (
+    <section className="card setup" aria-labelledby="pasos-titulo">
+      <div className="setup-head">
+        <h2 id="pasos-titulo">Termina de configurar tu cuenta</h2>
+        <button
+          className="text-btn"
+          onClick={() => {
+            try {
+              localStorage.setItem(HIDE_KEY, '1')
+            } catch {
+              // Sin almacenamiento se oculta solo en esta sesión.
+            }
+            setHidden(true)
+          }}
+        >
+          <X size={14} />
+          Ocultar
+        </button>
+      </div>
+      <p className="sub">
+        {done} de {steps.length} listos
+      </p>
+      <div className="setup-bar" aria-hidden="true">
+        <i style={{ width: (done * 100) / steps.length + '%' }} />
+      </div>
+      <ol className="steps">
+        {steps.map((s) => (
+          <li key={s.id} className={s.done ? 'done' : undefined}>
+            <button onClick={openSettings}>
+              <span className="dot" aria-hidden="true">
+                {s.done && <Check size={13} />}
+              </span>
+              <span>
+                {s.label}
+                {s.optional && <small className="chip brand">Opcional</small>}
+              </span>
+              <span className="go">
+                {s.done ? 'Listo' : 'Completar'}
+                <ChevronRight size={14} />
+              </span>
+            </button>
+          </li>
+        ))}
+      </ol>
+    </section>
+  )
+}
+
+// Sales and purchases of the 5 previous months come from the server; the
+// selected month uses the ledger's rows, so edits show right away.
+function useSeries(month: string, rows: Entry[], ready: boolean, reload: number) {
+  const months = lastMonths(month, 6)
+  const [prev, setPrev] = useState<{ key: string; rows: Entry[] } | null>(null)
+  const [error, setError] = useState('')
+  const [retry, setRetry] = useState(0)
+  const key = month + '|' + reload + '|' + retry
+  useEffect(() => {
+    let active = true
+    setError('')
+    listSince(months[0], months[4])
+      .then((r) => active && setPrev({ key, rows: r }))
+      .catch((e) => {
+        if (active && !sessionMissing(e)) setError(message(e))
+      })
+    return () => {
+      active = false
+    }
+  }, [key])
+  const loaded = ready && prev?.key === key
+  return {
+    error,
+    retry: () => setRetry((n) => n + 1),
+    data: loaded ? monthSeries([...prev.rows, ...rows], months) : null,
+  }
+}
+
+export function Inicio({
+  name,
+  month,
+  rows,
+  ready,
+  error,
+  reload,
+  settings,
+  settingsState,
+  retrySettings,
+  ventas,
+  compras,
+  porCobrar,
+  select,
+  selectView,
+  openSettings,
+  openCierre,
+}: {
+  name: string
+  month: string
+  rows: Entry[]
+  ready: boolean
+  error: string
+  reload: number
+  settings: Settings
+  settingsState: 'cargando' | 'listo' | 'error'
+  retrySettings: () => void
+  ventas: Entry[]
+  compras: Entry[]
+  porCobrar: Entry[]
+  select: (e: Entry) => void
+  selectView: (v: View) => void
+  openSettings: () => void
+  openCierre: (month: string) => void
+}) {
+  const series = useSeries(month, rows, ready, reload)
+  const platforms = ready ? platformSplit(rows) : []
+  const stats: {
+    label: View
+    icon: typeof ArrowUpRight
+    tone: string
+    list: Entry[]
+  }[] = [
+    { label: 'Ventas', icon: ArrowUpRight, tone: 'ventas', list: ventas },
+    { label: 'Compras', icon: ArrowDownLeft, tone: 'compras', list: compras },
+    { label: 'Por cobrar', icon: CircleDollarSign, tone: 'cobrar', list: porCobrar },
+  ]
+  return (
+    <div className="inicio">
+      <p className="saludo">
+        <b>Hola{name ? ', ' + name.split(/\s+/)[0] : ''}</b>
+        Así va tu negocio en {monthLabel(month)}
+      </p>
+      <div className="inicio-grid">
+        {settingsState === 'listo' ? (
+          <>
+            <PagoCard settings={settings} openCierre={openCierre} />
+            <SetupCard settings={settings} openSettings={openSettings} />
+          </>
+        ) : (
+          <section className="card hero-pago">
+            <h2 className="hero-label">
+              <Landmark size={18} />
+              Tu próximo pago al SAT
+            </h2>
+            <div className="hero-amount num">—</div>
+            {settingsState === 'cargando' ? (
+              <p className="hero-note" role="status">
+                Cargando configuración…
+              </p>
+            ) : (
+              <>
+                <p className="hero-note" role="alert">
+                  No se pudo cargar la configuración.
+                </p>
+                <button className="hero-btn" onClick={retrySettings}>
+                  Reintentar
+                </button>
+              </>
+            )}
+          </section>
+        )}
+        {stats.map(({ label, icon: Icon, tone, list }) => (
+          <button
+            key={label}
+            className={'card stat ' + tone}
+            onClick={() => selectView(label)}
+          >
+            <span className="stat-head">
+              <span className="stat-ico" aria-hidden="true">
+                <Icon size={18} />
+              </span>
+              {label}
+            </span>
+            <span className="stat-val num">
+              {!ready
+                ? '—'
+                : orZero(totals(list)).map((v) => <span key={v}>{v}</span>)}
+            </span>
+            <span className="chip brand">
+              {ready ? comprobantes(list.length) : 'Cargando'}
+            </span>
+          </button>
+        ))}
+        <section className="card chart-card" aria-labelledby="vc-titulo">
+          <h2 id="vc-titulo">Ventas y compras</h2>
+          <p className="sub">Últimos 6 meses, montos sin IVA en MXN</p>
+          {series.error || error ? (
+            <div className="g-error">
+              <p role="alert">{series.error || error}</p>
+              {series.error && (
+                <button className="secondary" onClick={series.retry}>
+                  Volver a intentar
+                </button>
+              )}
+            </div>
+          ) : series.data ? (
+            <>
+              <Suspense fallback={<div className="g-skel tall" />}>
+                <VentasCompras data={series.data.series} />
+              </Suspense>
+              {series.data.excluded > 0 && (
+                <p className="hint">
+                  {series.data.excluded === 1
+                    ? '1 factura en otra moneda sin tipo de cambio no se incluye'
+                    : series.data.excluded +
+                      ' facturas en otra moneda sin tipo de cambio no se incluyen'}
+                </p>
+              )}
+            </>
+          ) : (
+            <div className="g-skel tall" role="status" aria-label="Cargando gráfica" />
+          )}
+        </section>
+        <section className="card plat-card" aria-labelledby="plat-titulo">
+          <h2 id="plat-titulo">Ventas por plataforma</h2>
+          <p className="sub">{monthLabel(month)} · sin IVA en MXN</p>
+          {!ready ? (
+            <div className="g-skel" />
+          ) : platforms.length ? (
+            <Suspense fallback={<div className="g-skel" />}>
+              <Plataformas data={platforms} />
+            </Suspense>
+          ) : (
+            <p className="quiet">Sin ventas este mes.</p>
+          )}
+        </section>
+        <section className="card recent-card" aria-labelledby="mov-titulo">
+          <div className="recent-head">
+            <h2 id="mov-titulo">Movimientos recientes</h2>
+            <button className="text-btn" onClick={() => selectView('Libro mensual')}>
+              Ver todas
+              <ChevronRight size={14} />
+            </button>
+          </div>
+          {!ready ? (
+            <p className="quiet" role="status">
+              Cargando facturas…
+            </p>
+          ) : rows.length === 0 ? (
+            <p className="quiet">Sin facturas este mes.</p>
+          ) : (
+            <ul className="movs">
+              {recent(rows, 5).map((e) => {
+                const income =
+                  e.direction === 'venta' && e.details.cfdiType !== 'E'
+                return (
+                  <li key={e.id} className={isCancelled(e) ? 'cancelled' : undefined}>
+                    <button onClick={() => select(e)}>
+                      <span
+                        className={'av ' + (e.direction === 'venta' ? 'in' : '')}
+                        aria-hidden="true"
+                      >
+                        {initials(partyName(e))}
+                      </span>
+                      <span className="mov-text">
+                        <b className="party">{partyName(e)}</b>
+                        <small>
+                          {dateLabel(e.issued)} ·{' '}
+                          {e.direction === 'venta' ? 'Venta' : 'Compra'}{' '}
+                          <span className={'chip ' + paymentTone(e)}>
+                            {isCancelled(e) ? 'Cancelada' : paymentLabel(e)}
+                          </span>
+                        </small>
+                      </span>
+                      <span className={'amount num' + (income ? ' in' : '')}>
+                        {income ? '+' : ''}
+                        {money(
+                          units(e.details.total) *
+                            (e.details.cfdiType === 'E' ? -1n : 1n),
+                          e.details.currency,
+                        )}
+                      </span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </section>
+      </div>
+    </div>
+  )
+}
