@@ -170,6 +170,25 @@ export function conCuenta(f: Finanzas, id: string, datos: DatosCuenta): Finanzas
   return { cuentas: previa ? f.cuentas.map((c) => (c.id === id ? cuenta : c)) : [...f.cuentas, cuenta] }
 }
 
+// Edits an existing account; throws if another session already deleted it
+// (so an edit never brings it back without its history).
+export function editarCuenta(f: Finanzas, id: string, datos: DatosCuenta): Finanzas {
+  if (!f.cuentas.some((c) => c.id === id))
+    throw new Error('Esta cuenta ya no existe: se borró en otra sesión. Cierra y vuelve a abrir Finanzas.')
+  return conCuenta(f, id, datos)
+}
+
+// The preferences to save after applying `cambio` to the stored finanzas (not
+// to a copy in memory), so a stale tab never erases what another session saved.
+// Other keys are kept untouched.
+export function prefsConFinanzas(
+  prefs: unknown,
+  cambio: (f: Finanzas) => Finanzas,
+): Record<string, unknown> {
+  const stored = prefs && typeof prefs === 'object' ? (prefs as Record<string, unknown>) : {}
+  return { ...stored, finanzas: cambio(readFinanzas(stored.finanzas)) }
+}
+
 // Each account and pocket adds up separately (the parent holds its available
 // balance without its pockets).
 export function resumen(

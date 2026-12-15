@@ -30,6 +30,7 @@ import {
 } from './model'
 import { paymentDefaults, paymentPatch, recoveredPayment } from './cierre'
 import { readSettings, type Settings } from './settings'
+import { prefsConFinanzas, type Finanzas } from './finanzas'
 import { importZip, zipInvoice, type ZipSummary } from './masivo'
 import {
   complementName,
@@ -474,6 +475,15 @@ export async function saveSettings(patch: Partial<Settings>): Promise<Settings> 
   const merged: Record<string, unknown> = { ...stored, ...patch }
   if (patch.apiToken === null) delete merged.apiToken
   if (patch.saldoInicial === null) delete merged.saldoInicial
+  await account.updatePrefs({ prefs: merged })
+  return readSettings(merged)
+}
+// Applies `cambio` to the finanzas stored now, not to this tab's copy, so
+// balances or accounts saved from another session are never overwritten.
+export async function saveFinanzas(
+  cambio: (f: Finanzas) => Finanzas,
+): Promise<Settings> {
+  const merged = prefsConFinanzas(await account.getPrefs(), cambio)
   await account.updatePrefs({ prefs: merged })
   return readSettings(merged)
 }

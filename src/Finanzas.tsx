@@ -8,7 +8,7 @@ import {
   Trash2,
   Wallet,
 } from 'lucide-react'
-import { saveSettings } from './api'
+import { saveFinanzas } from './api'
 import { refreshCierre } from './Cierre'
 import {
   agrupar,
@@ -16,6 +16,7 @@ import {
   conCuenta,
   conSaldos,
   desdePrimerSaldo,
+  editarCuenta,
   evolucion,
   resumen,
   sinCuenta,
@@ -94,6 +95,8 @@ function ImpuestosCard({ settings, impuestos }: { settings: Settings; impuestos:
   )
 }
 
+type Cambio = (f: Datos) => Datos
+
 const nueva = (): DatosCuenta => ({ nombre: '', institucion: '', tipo: 'cuenta' })
 
 function CuentaDialog({
@@ -104,7 +107,7 @@ function CuentaDialog({
 }: {
   finanzas: Datos
   cuenta: Cuenta | null
-  store: (next: Datos) => Promise<void>
+  store: (cambio: Cambio) => Promise<void>
   close: () => void
 }) {
   const [datos, setDatos] = useState<DatosCuenta>(() =>
@@ -130,7 +133,9 @@ function CuentaDialog({
     setBusy(true)
     setError('')
     try {
-      await store(conCuenta(finanzas, cuenta?.id ?? crypto.randomUUID(), datos))
+      // Validated against the stored data: errors come from these functions.
+      const id = cuenta?.id ?? crypto.randomUUID()
+      await store((f) => (cuenta ? editarCuenta(f, id, datos) : conCuenta(f, id, datos)))
       close()
     } catch (err) {
       setError(message(err))
@@ -228,7 +233,7 @@ function SaldosDialog({
   close,
 }: {
   finanzas: Datos
-  store: (next: Datos) => Promise<void>
+  store: (cambio: Cambio) => Promise<void>
   close: () => void
 }) {
   const hoy = today()
@@ -242,7 +247,7 @@ function SaldosDialog({
     setBusy(true)
     setError('')
     try {
-      await store(conSaldos(finanzas, mes, hoy, montos, hoy))
+      await store((f) => conSaldos(f, mes, hoy, montos, hoy))
       close()
     } catch (err) {
       setError(message(err))
@@ -334,8 +339,9 @@ export function Finanzas({
     [error, setError] = useState('')
   const r = resumen(finanzas, mes)
   const serie = evolucion(finanzas, desdePrimerSaldo(finanzas, lastMonths(mes, 12)))
-  async function store(next: Datos) {
-    saved(await saveSettings({ finanzas: next }))
+  // Each change is applied to the finanzas stored now (see `saveFinanzas`).
+  async function store(cambio: Cambio) {
+    saved(await saveFinanzas(cambio))
   }
   async function borrar(c: Cuenta, apartados: number) {
     if (
@@ -348,7 +354,7 @@ export function Finanzas({
     setBusy(true)
     setError('')
     try {
-      await store(sinCuenta(finanzas, c.id))
+      await store((f) => sinCuenta(f, c.id))
     } catch (e) {
       setError(message(e))
     } finally {

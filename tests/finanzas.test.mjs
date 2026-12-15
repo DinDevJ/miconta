@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   readFinanzas, cuentaError, saldoError, conSaldos, sinCuenta, saldoEn, resumen, evolucion, alcance,
-  ultimoSaldo, agrupar, conCuenta, desdePrimerSaldo,
+  ultimoSaldo, agrupar, conCuenta, desdePrimerSaldo, editarCuenta, prefsConFinanzas,
 } from '../src/finanzas.ts'
 import { readSettings } from '../src/settings.ts'
 
@@ -277,4 +277,33 @@ test('desdePrimerSaldo quita los meses anteriores al primer saldo de cualquier c
   assert.deepEqual(desdePrimerSaldo(f, meses), ['2026-09', '2026-10', '2026-11'])
   const viejo = { cuentas: [cuenta('a', { saldos: [saldo('2025-01', '1')] })] }
   assert.deepEqual(desdePrimerSaldo(viejo, meses), meses)
+})
+
+test('prefsConFinanzas aplica el cambio sobre lo último guardado, no sobre una copia vieja', () => {
+  // Pestaña A abrió con estos datos; desde el celular (B) se capturaron saldos.
+  const viejo = { cuentas: [cuenta('a', { nombre: 'Cuenta Demo', saldos: [saldo('2026-12', '24750.00')] })] }
+  const guardado = {
+    rfc: 'XAXX010101000',
+    lineas: ['Web'],
+    finanzas: conSaldos(viejo, '2026-12', '2026-12-15', { a: '41000' }, '2026-12-15'),
+  }
+  const agregar = (f) => conCuenta(f, 'mp', datos({ nombre: 'Mercado Pago', institucion: '' }))
+  const prefs = prefsConFinanzas(guardado, agregar)
+  assert.deepEqual(prefs.finanzas.cuentas.map((c) => [c.nombre, c.saldos.map((s) => s.monto)]), [
+    ['Cuenta Demo', ['41000']],
+    ['Mercado Pago', []],
+  ])
+  // Las demás claves de prefs se conservan y lo guardado no se muta.
+  assert.equal(prefs.rfc, 'XAXX010101000')
+  assert.deepEqual(prefs.lineas, ['Web'])
+  assert.equal(guardado.finanzas.cuentas.length, 1)
+  // Prefs vacías o basura empiezan sin cuentas.
+  assert.deepEqual(prefsConFinanzas(null, (f) => f), { finanzas: { cuentas: [] } })
+  assert.deepEqual(prefsConFinanzas({ finanzas: 'x' }, (f) => f).finanzas, { cuentas: [] })
+})
+
+test('editarCuenta no revive una cuenta que otra sesión ya borró', () => {
+  const f = { cuentas: [cuenta('a', { nombre: 'Nu', saldos: [saldo('2026-01', '5')] })] }
+  assert.deepEqual(editarCuenta(f, 'a', datos({ nombre: 'Nu 2' })).cuentas[0].saldos, [saldo('2026-01', '5')])
+  assert.throws(() => editarCuenta(f, 'b', datos({ nombre: 'BBVA' })), /ya no existe/)
 })
