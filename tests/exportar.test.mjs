@@ -376,7 +376,7 @@ test('gastosRows: el gasto extranjero lleva estatus Extranjero e importes fiscal
   assert.equal(rows[3][col('Total')], 116)
 })
 
-test('zipPlan: el gasto extranjero va en 03_Gastos_extranjero, no en Recibidas', () => {
+test('zipPlan: el gasto extranjero va en 04_Gastos_extranjero, no en Recibidas ni junto a los acuses', () => {
   const ext = extranjero('999.00', {
     issued: '2026-07-01',
     attachments: [{ id: 'p1', name: 'recibo.pdf', type: 'PDF' }],
@@ -395,7 +395,7 @@ test('zipPlan: el gasto extranjero va en 03_Gastos_extranjero, no en Recibidas',
   )
   assert.deepEqual(plan, [
     {
-      path: `07_Julio/03_Gastos_extranjero/2026-07-01_SIN_RFC_${ext.id.slice(0, 8)}.pdf`,
+      path: `07_Julio/04_Gastos_extranjero/2026-07-01_SIN_RFC_${ext.id.slice(0, 8)}.pdf`,
       fileId: 'p1',
     },
     {

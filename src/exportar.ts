@@ -290,7 +290,7 @@ export function zipPlan(
       (sale
         ? '/01_Emitidas_XML_PDF'
         : isForeign(e)
-          ? '/03_Gastos_extranjero'
+          ? '/04_Gastos_extranjero'
           : '/02_Recibidas_XML_PDF')
     const rfc = (sale ? e.details.receiver : e.details.issuer).rfc || 'SIN_RFC'
     const id = (e.details.uuid || e.id).slice(0, 8)
