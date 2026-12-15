@@ -2,7 +2,7 @@
 // Mexican CFDI: it is stored as a purchase marked `extranjero`, with no taxes
 // and not creditable, so every tax calculation skips it (`isForeign`).
 import type { Details, Entry } from './model.ts'
-import { exchangeRateValid, foreignTotals, taxAmount } from './model.ts'
+import { exchangeRateValid, foreignTotals, isForeign, taxAmount } from './model.ts'
 import { readDate } from './settings.ts'
 
 export type ForeignInput = {
@@ -70,3 +70,8 @@ export function foreignNote(rows: Entry[]): string | null {
     ? 'Gastos del extranjero: ' + amounts.join(', ') + ' (fuera de impuestos)'
     : null
 }
+
+// "N comprobantes" in the Compras/Ventas cards and "Ver facturas (N)": a
+// foreign expense is not a Mexican invoice, so it is not counted.
+export const comprobantes = (rows: Entry[]): number =>
+  rows.filter((e) => !isForeign(e)).length

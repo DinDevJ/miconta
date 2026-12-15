@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import { isCancelled, isForeign, money, monthLabel, type Entry } from './model'
 import { paidDate } from './cierre'
+import { comprobantes } from './extranjero'
 import { aCentavos, conLibro, porLinea } from './flujo'
 import { leftOutNote, pesos } from './inicio'
 import { useFlujo } from './useFlujo'
@@ -66,7 +67,7 @@ export function Analytics({ rows, month }: { rows: Entry[]; month: string }) {
         <div className="chart-foot">
           <span>Facturas por día de emisión</span>
           <a href="#registro">
-            Ver facturas ({rows.length}) <span aria-hidden="true">→</span>
+            Ver facturas ({comprobantes(rows)}) <span aria-hidden="true">→</span>
           </a>
         </div>
       </section>

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { foreignDetails, foreignError, foreignNote } from '../src/extranjero.ts'
+import { comprobantes, foreignDetails, foreignError, foreignNote } from '../src/extranjero.ts'
 
 const input = (o = {}) => ({
   proveedor: '  DigitalOcean ',
@@ -114,4 +114,13 @@ test('foreignNote resume los gastos del extranjero de la tarjeta Compras', () =>
 test('foreignNote no cuenta un gasto extranjero cancelado', () => {
   const cancelado = row('compra', { ...foreignDetails(input()), cancelada: { fecha: '2026-11-04' } })
   assert.equal(foreignNote([cancelado]), null)
+})
+
+test('comprobantes no cuenta los gastos del extranjero', () => {
+  const nacional = row('compra', { ...foreignDetails(input({ total: '580' })), extranjero: undefined })
+  const venta = row('venta', { ...foreignDetails(input({ total: '900' })), extranjero: true })
+  assert.equal(comprobantes([]), 0)
+  assert.equal(comprobantes([nacional, row('compra', foreignDetails(input()))]), 1)
+  // The mark only counts on purchases (isForeign), like every other guard.
+  assert.equal(comprobantes([venta]), 1)
 })

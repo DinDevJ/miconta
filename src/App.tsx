@@ -41,7 +41,7 @@ import {
 } from './settings'
 import { paidDate } from './cierre'
 import { orZero, paymentLabel, paymentTone } from './inicio'
-import { foreignNote } from './extranjero'
+import { comprobantes, foreignNote } from './extranjero'
 import { Inicio } from './Inicio'
 import {
   CierrePanel,
@@ -1066,9 +1066,11 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                       </strong>
                       <small>
                         {ready
-                          ? list.length +
+                          ? comprobantes(list) +
                             ' ' +
-                            (list.length === 1 ? 'comprobante' : 'comprobantes')
+                            (comprobantes(list) === 1
+                              ? 'comprobante'
+                              : 'comprobantes')
                           : 'Cargando'}
                       </small>
                       {note && <small className="foreign-note">{note}</small>}

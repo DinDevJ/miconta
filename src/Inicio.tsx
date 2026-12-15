@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { listSince, sessionMissing } from './api'
 import { refreshCierre } from './Cierre'
+import { comprobantes, foreignNote } from './extranjero'
 import {
   aCentavos,
   conLibro,
@@ -70,8 +71,10 @@ function readHidden() {
 }
 
 const monthName = (m: string) => monthLabel(m).split(' de ')[0]
-const comprobantes = (n: number) =>
-  n + ' ' + (n === 1 ? 'comprobante' : 'comprobantes')
+const comprobantesTexto = (rows: Entry[]) => {
+  const n = comprobantes(rows)
+  return n + ' ' + (n === 1 ? 'comprobante' : 'comprobantes')
+}
 
 function PagoCard({
   settings,
@@ -448,8 +451,11 @@ export function Inicio({
                 : orZero(totals(list)).map((v) => <span key={v}>{v}</span>)}
             </span>
             <span className="chip brand">
-              {ready ? comprobantes(list.length) : 'Cargando'}
+              {ready ? comprobantesTexto(list) : 'Cargando'}
             </span>
+            {ready && label === 'Compras' && foreignNote(list) && (
+              <span className="foreign-note">{foreignNote(list)}</span>
+            )}
           </button>
         ))}
         <section className="card chart-card" aria-labelledby="vc-titulo">

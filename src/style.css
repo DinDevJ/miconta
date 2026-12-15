@@ -1329,9 +1329,14 @@ tr.cancelled td.amount {
 .fin-check .help {
   margin-top: 2px;
 }
-.summary-card .foreign-note {
+.summary-card .foreign-note,
+.stat .foreign-note {
   line-height: 1.35;
   overflow-wrap: anywhere;
+}
+.stat .foreign-note {
+  color: var(--ink-2);
+  font-size: 0.82rem;
 }
 .complement-result {
   margin: 0 0 14px;
