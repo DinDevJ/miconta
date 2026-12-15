@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>miconta · maqueta del rediseño</title>
+<style>
+/* ---------- Tokens: una sola paleta con light-dark() ---------- */
+:root {
+  color-scheme: light dark;
+  --bg:        light-dark(#f4f5f9, #0b0e17);
+  --surface:   light-dark(#ffffff, #141925);
+  --surface-2: light-dark(#eef0f6, #1c2232);
+  --line:      light-dark(#e3e6ee, #262d40);
+  --ink:       light-dark(#111827, #eef1f8);
+  --ink-2:     light-dark(#5b6478, #9aa3b8);
+  --brand:     light-dark(#2952e3, #6b8aff);
+  --brand-ink: light-dark(#ffffff, #0b0e17);
+  --brand-soft:light-dark(#e8edff, #1d2a55);
+  --good:      light-dark(#0f8a4a, #34c77b);
+  --good-soft: light-dark(#e3f6ec, #12301f);
+  --warn:      light-dark(#a15c00, #f5b544);
+  --warn-soft: light-dark(#fff3dc, #33270f);
+  --bad:       light-dark(#c8323b, #ff6b72);
+  --bad-soft:  light-dark(#fde8ea, #3a1519);
+  /* Series de gráficas (validadas: azul, naranja, aqua) */
+  --s1: light-dark(#257de0, #338ced);
+  --s2: light-dark(#f47230, #e76624);
+  --s3: light-dark(#00b894, #00a888);
+  --radius: 16px;
+  --shadow: light-dark(0 1px 2px rgb(16 24 40 / .05), 0 1px 2px rgb(0 0 0 / .4));
+  font-family: "Geist Variable", "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 15px;
+  background: var(--bg);
+  color: var(--ink);
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"]  { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+.num { font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+/* ---------- Estructura ---------- */
+.app { display: grid; grid-template-columns: 240px 1fr; min-height: 100vh; }
+.side { padding: 20px 14px; border-right: 1px solid var(--line); background: var(--surface); position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 4px; }
+.logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.15rem; padding: 4px 10px 18px; }
+.logo b { width: 32px; height: 32px; border-radius: 10px; background: var(--brand); color: var(--brand-ink); display: grid; place-items: center; font-size: .95rem; }
+.nav { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; color: var(--ink-2); font-weight: 550; text-align: left; width: 100%; }
+.nav:hover { background: var(--surface-2); color: var(--ink); }
+.nav[aria-current] { background: var(--brand-soft); color: var(--brand); }
+.nav .tag { margin-left: auto; font-size: .7rem; padding: 2px 7px; border-radius: 99px; background: var(--brand); color: var(--brand-ink); }
+.side .spacer { flex: 1; }
+
+main { padding: 24px 32px 48px; max-width: 1180px; width: 100%; }
+.top { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; flex-wrap: wrap; }
+.top h1 { font-size: 1.5rem; margin: 0; letter-spacing: -0.02em; }
+.top p { margin: 2px 0 0; color: var(--ink-2); }
+.top .grow { flex: 1; }
+.month { display: flex; align-items: center; gap: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 4px; }
+.month button { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; }
+.month button:hover { background: var(--surface-2); }
+.month span { padding: 0 8px; font-weight: 600; }
+.icon-btn { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--surface); border: 1px solid var(--line); }
+.btn { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px; border-radius: 12px; font-weight: 600; background: var(--brand); color: var(--brand-ink); }
+.btn.ghost { background: var(--surface); color: var(--ink); border: 1px solid var(--line); }
+
+.grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 16px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; box-shadow: var(--shadow); }
+.card h2 { font-size: 1rem; margin: 0; }
+.card .sub { color: var(--ink-2); font-size: .86rem; margin: 2px 0 0; }
+
+/* Tarjeta principal tipo banco */
+.hero { grid-column: span 7; color: #fff; border: 0; position: relative; overflow: hidden;
+  background: radial-gradient(120% 140% at 100% 0%, #5b7cff 0%, transparent 55%), linear-gradient(135deg, #1e3fd0, #2952e3 55%, #3a2fb8); }
+.hero .label { opacity: .85; font-weight: 500; display: flex; align-items: center; gap: 8px; }
+.hero .amount { font-size: 2.6rem; font-weight: 700; letter-spacing: -0.03em; margin: 8px 0 4px; }
+.hero .due { display: inline-flex; gap: 6px; align-items: center; background: rgb(255 255 255 / .16); padding: 5px 10px; border-radius: 99px; font-size: .85rem; font-weight: 600; }
+.hero .split { display: flex; gap: 28px; margin-top: 22px; padding-top: 16px; border-top: 1px solid rgb(255 255 255 / .2); }
+.hero .split small { display: block; opacity: .8; font-size: .8rem; }
+.hero .split strong { font-size: 1.1rem; }
+.hero .btn { position: absolute; right: 20px; bottom: 20px; background: #fff; color: #1e3fd0; }
+
+.setup { grid-column: span 5; }
+.steps { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 6px; }
+.steps li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); font-weight: 550; }
+.steps li .dot { width: 22px; height: 22px; border-radius: 99px; display: grid; place-items: center; border: 2px solid var(--line); }
+.steps li.done { color: var(--ink-2); }
+.steps li.done .dot { background: var(--good); border-color: var(--good); color: #fff; }
+.steps li .go { margin-left: auto; color: var(--brand); font-size: .85rem; }
+.bar { height: 6px; background: var(--surface-2); border-radius: 99px; margin-top: 14px; overflow: hidden; }
+.bar i { display: block; height: 100%; width: 60%; background: var(--good); border-radius: 99px; }
+
+.stat { grid-column: span 4; }
+.stat .head { display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-weight: 550; font-size: .9rem; }
+.stat .ico { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; }
+.stat .val { font-size: 1.7rem; font-weight: 700; letter-spacing: -0.02em; margin: 12px 0 6px; }
+.chip { display: inline-flex; align-items: center; gap: 4px; font-size: .78rem; font-weight: 600; padding: 3px 8px; border-radius: 99px; }
+.chip.good { background: var(--good-soft); color: var(--good); }
+.chip.warn { background: var(--warn-soft); color: var(--warn); }
+.chip.bad  { background: var(--bad-soft);  color: var(--bad); }
+.chip.brand{ background: var(--brand-soft); color: var(--brand); }
+
+.chart { grid-column: span 8; }
+.chart .legend { display: flex; gap: 16px; font-size: .85rem; color: var(--ink-2); margin-top: 10px; }
+.chart .legend span { display: inline-flex; align-items: center; gap: 6px; }
+.chart .legend i { width: 10px; height: 10px; border-radius: 3px; }
+.plot { position: relative; margin-top: 8px; }
+.plot svg { width: 100%; height: 240px; display: block; overflow: visible; }
+.plot .tip { position: absolute; pointer-events: none; background: var(--ink); color: var(--bg); padding: 8px 10px; border-radius: 10px; font-size: .8rem; line-height: 1.5; opacity: 0; transition: opacity .12s; white-space: nowrap; transform: translate(-50%, -110%); }
+.plot .tip.on { opacity: 1; }
+
+.donut { grid-column: span 4; }
+.donut .rows { display: grid; gap: 10px; margin-top: 16px; }
+.donut .row { display: grid; grid-template-columns: 12px 1fr auto; gap: 10px; align-items: center; font-size: .9rem; }
+.donut .row i { width: 10px; height: 10px; border-radius: 3px; }
+.meter { height: 10px; display: flex; gap: 2px; border-radius: 99px; overflow: hidden; margin-top: 14px; }
+
+.list { grid-column: span 7; }
+.inv { display: grid; grid-template-columns: 40px 1fr auto; gap: 12px; align-items: center; padding: 12px 4px; border-bottom: 1px solid var(--line); }
+.inv:last-child { border-bottom: 0; }
+.inv .av { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; font-weight: 700; background: var(--surface-2); color: var(--ink-2); }
+.inv .who { font-weight: 600; }
+.inv .meta { color: var(--ink-2); font-size: .82rem; display: flex; gap: 8px; align-items: center; margin-top: 2px; }
+.inv .amt { text-align: right; font-weight: 650; }
+.inv .amt.in { color: var(--good); }
+.inv.cancel .who, .inv.cancel .amt { text-decoration: line-through; color: var(--ink-2); }
+
+.form { grid-column: span 5; }
+.field { display: grid; gap: 6px; margin-top: 16px; }
+.field label { font-weight: 600; font-size: .9rem; display: flex; align-items: center; gap: 6px; }
+.field input { height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); padding: 0 12px; font: inherit; }
+.field input:focus { outline: 3px solid var(--brand-soft); border-color: var(--brand); }
+.field .help { font-size: .82rem; color: var(--ink-2); line-height: 1.45; }
+.tipbox { display: flex; gap: 10px; background: var(--brand-soft); color: var(--ink); border-radius: 12px; padding: 12px; font-size: .84rem; line-height: 1.5; margin-top: 10px; }
+.tipbox svg { color: var(--brand); margin-top: 2px; }
+.note { margin-top: 28px; color: var(--ink-2); font-size: .82rem; text-align: center; }
+
+.tabbar { display: none; }
+@media (max-width: 900px) {
+  .app { grid-template-columns: 1fr; }
+  .side { display: none; }
+  main { padding: 16px 16px 96px; }
+  .hero, .setup, .stat, .chart, .donut, .list, .form { grid-column: span 12; }
+  .hero .btn { position: static; margin-top: 18px; }
+  .tabbar { display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; inset: auto 0 0; background: var(--surface); border-top: 1px solid var(--line); padding: 8px 4px calc(8px + env(safe-area-inset-bottom)); }
+  .tabbar button { display: grid; justify-items: center; gap: 4px; font-size: .7rem; color: var(--ink-2); font-weight: 600; }
+  .tabbar button[aria-current] { color: var(--brand); }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="book" viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M8 7h7M8 11h7"/></symbol>
+  <symbol id="cal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></symbol>
+  <symbol id="bag" viewBox="0 0 24 24"><path d="M5 8h14l-1 13H6z"/><path d="M9 8a3 3 0 0 1 6 0"/></symbol>
+  <symbol id="rec" viewBox="0 0 24 24"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="wallet" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h13v4"/><rect x="3" y="7" width="18" height="13" rx="2"/><circle cx="16" cy="13.5" r="1.3"/></symbol>
+  <symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
+  <symbol id="left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+  <symbol id="right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="up" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="M17 7 7 17M16 17H7V8"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+  <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+  <symbol id="landmark" viewBox="0 0 24 24"><path d="M3 21h18M5 21V10M19 21V10M9.5 21V10M14.5 21V10M2 10l10-6 10 6z"/></symbol>
+</svg>
+
+<div class="app">
+  <aside class="side">
+    <div class="logo"><b>mc</b>miconta</div>
+    <button class="nav" aria-current="page"><svg class="i"><use href="#home"/></svg>Inicio</button>
+    <button class="nav"><svg class="i"><use href="#book"/></svg>Libro mensual</button>
+    <button class="nav"><svg class="i"><use href="#cal"/></svg>Libro anual</button>
+    <button class="nav"><svg class="i"><use href="#rec"/></svg>Ventas</button>
+    <button class="nav"><svg class="i"><use href="#bag"/></svg>Compras</button>
+    <button class="nav"><svg class="i"><use href="#clock"/></svg>Por cobrar</button>
+    <button class="nav"><svg class="i"><use href="#wallet"/></svg>Mis finanzas<span class="tag">Paso 4</span></button>
+    <div class="spacer"></div>
+    <button class="nav"><svg class="i"><use href="#gear"/></svg>Configuración</button>
+  </aside>
+
+  <main>
+    <div class="top">
+      <div>
+        <h1>Hola 👋</h1>
+        <p>Así va tu negocio en diciembre</p>
+      </div>
+      <div class="grow"></div>
+      <div class="month">
+        <button aria-label="Mes anterior"><svg class="i"><use href="#left"/></svg></button>
+        <span>Diciembre 2026</span>
+        <button aria-label="Mes siguiente"><svg class="i"><use href="#right"/></svg></button>
+      </div>
+      <button class="icon-btn" id="theme" aria-label="Cambiar tema"><svg class="i"><use href="#moon"/></svg></button>
+      <button class="btn"><svg class="i"><use href="#plus"/></svg>Subir factura</button>
+    </div>
+
+    <div class="grid">
+      <section class="card hero">
+        <div class="label"><svg class="i"><use href="#landmark"/></svg>A pagar al SAT por noviembre</div>
+        <div class="amount num">$4,812.00</div>
+        <span class="due"><svg class="i" style="width:14px;height:14px"><use href="#clock"/></svg>Vence el 17 de diciembre · faltan 2 días</span>
+        <div class="split">
+          <div><small>IVA</small><strong class="num">$3,964.00</strong></div>
+          <div><small>ISR RESICO</small><strong class="num">$848.00</strong></div>
+        </div>
+        <button class="btn">Ver cierre</button>
+      </section>
+
+      <section class="card setup">
+        <h2>Termina de configurar tu cuenta</h2>
+        <p class="sub">3 de 5 listos · te toma 2 minutos</p>
+        <div class="bar"><i></i></div>
+        <ol class="steps">
+          <li class="done"><span class="dot"><svg class="i" style="width:13px;height:13px"><use href="#check"/></svg></span>RFC y régimen fiscal</li>
+          <li class="done"><span class="dot"><svg class="i" style="width:13px;height:13px"><use href="#check"/></svg></span>Plataformas de venta</li>
+          <li class="done"><span class="dot"><svg class="i" style="width:13px;height:13px"><use href="#check"/></svg></span>Fecha de inicio de actividades</li>
+          <li><span class="dot"></span>Saldo a favor inicial<span class="go">Completar →</span></li>
+          <li><span class="dot"></span>Conectar a Muse<span class="go">Completar →</span></li>
+        </ol>
+      </section>
+
+      <section class="card stat">
+        <div class="head"><span class="ico" style="background:var(--good-soft);color:var(--good)"><svg class="i"><use href="#up"/></svg></span>Ventas cobradas</div>
+        <div class="val num">$38,450.00</div>
+        <span class="chip good">▲ 12% vs. octubre</span>
+      </section>
+      <section class="card stat">
+        <div class="head"><span class="ico" style="background:var(--warn-soft);color:var(--warn)"><svg class="i"><use href="#down"/></svg></span>Compras pagadas</div>
+        <div class="val num">$14,120.00</div>
+        <span class="chip warn">1 en efectivo &gt; $2,000</span>
+      </section>
+      <section class="card stat">
+        <div class="head"><span class="ico" style="background:var(--brand-soft);color:var(--brand)"><svg class="i"><use href="#clock"/></svg></span>Por cobrar</div>
+        <div class="val num">$9,280.00</div>
+        <span class="chip brand">3 facturas PPD</span>
+      </section>
+
+      <section class="card chart">
+        <h2>Ventas y compras</h2>
+        <p class="sub">Últimos 6 meses, montos sin IVA en MXN</p>
+        <div class="legend"><span><i style="background:var(--s1)"></i>Ventas</span><span><i style="background:var(--s2)"></i>Compras</span></div>
+        <div class="plot" id="plot"><svg id="bars" role="img" aria-label="Gráfica de ventas y compras por mes"></svg><div class="tip" id="tip"></div></div>
+      </section>
+
+      <section class="card donut">
+        <h2>Ventas por plataforma</h2>
+        <p class="sub">Diciembre</p>
+        <div class="meter"><i style="flex:58;background:var(--s1)"></i><i style="flex:27;background:var(--s2)"></i><i style="flex:15;background:var(--s3)"></i></div>
+        <div class="rows">
+          <div class="row"><i style="background:var(--s1)"></i>Mercado Libre<span class="num">58% · $22,301</span></div>
+          <div class="row"><i style="background:var(--s2)"></i>Amazon<span class="num">27% · $10,382</span></div>
+          <div class="row"><i style="background:var(--s3)"></i>Directo<span class="num">15% · $5,767</span></div>
+        </div>
+      </section>
+
+      <section class="card list">
+        <h2>Movimientos recientes</h2>
+        <div class="inv"><span class="av">ML</span><div><div class="who">Mercado Libre · venta</div><div class="meta">12 dic · PUE <span class="chip good">Cobrada</span></div></div><div class="amt in num">+$2,436.00</div></div>
+        <div class="inv"><span class="av">CF</span><div><div class="who">CFE Suministrador</div><div class="meta">10 dic · Luz <span class="chip good">Pagada</span></div></div><div class="amt num">−$1,284.00</div></div>
+        <div class="inv"><span class="av">DH</span><div><div class="who">DHL Express</div><div class="meta">8 dic · PPD <span class="chip warn">Por pagar</span></div></div><div class="amt num">−$918.40</div></div>
+        <div class="inv cancel"><span class="av">AZ</span><div><div class="who">Amazon · venta</div><div class="meta">5 dic <span class="chip bad">Cancelada</span></div></div><div class="amt num">+$1,160.00</div></div>
+      </section>
+
+      <section class="card form">
+        <h2>Así se verán los campos con ayuda</h2>
+        <div class="field">
+          <label for="alta">Fecha de inicio de actividades <svg class="i" style="width:15px;height:15px;color:var(--ink-2)"><use href="#info"/></svg></label>
+          <input id="alta" type="date" value="2026-05-01">
+          <div class="help">Es la fecha en que te diste de alta en RESICO. La encuentras en tu <b>Constancia de Situación Fiscal</b>, en “Fecha inicio de operaciones”.</div>
+        </div>
+        <div class="tipbox"><svg class="i"><use href="#info"/></svg><div>Los meses antes de esta fecha se muestran en el libro anual, pero no cuentan para tus impuestos.</div></div>
+      </section>
+    </div>
+    <p class="note">Maqueta con datos de ejemplo · el botón de la luna cambia entre modo claro y oscuro</p>
+  </main>
+</div>
+
+<nav class="tabbar">
+  <button aria-current="page"><svg class="i"><use href="#home"/></svg>Inicio</button>
+  <button><svg class="i"><use href="#book"/></svg>Mensual</button>
+  <button><svg class="i"><use href="#cal"/></svg>Anual</button>
+  <button><svg class="i"><use href="#wallet"/></svg>Finanzas</button>
+  <button><svg class="i"><use href="#gear"/></svg>Ajustes</button>
+</nav>
+
+<script>
+const data = [
+  ['Jul', 24100, 11800], ['Ago', 29800, 13200], ['Sep', 27400, 16900],
+  ['Oct', 34300, 12600], ['Nov', 31900, 15400], ['Dic', 38450, 14120],
+]
+const svg = document.getElementById('bars'), tip = document.getElementById('tip'), plot = document.getElementById('plot')
+const fmt = n => '$' + n.toLocaleString('es-MX')
+function draw() {
+  const W = svg.clientWidth, H = 240, top = 8, bottom = 26, left = 44
+  const max = 40000, y = v => top + (H - top - bottom) * (1 - v / max)
+  let out = ''
+  for (const t of [0, 10000, 20000, 30000, 40000]) {
+    out += `<line x1="${left}" x2="${W}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)" stroke-width="1"/>`
+    out += `<text x="${left - 8}" y="${y(t) + 4}" text-anchor="end" font-size="11" fill="var(--ink-2)">${t / 1000}k</text>`
+  }
+  const step = (W - left) / data.length, bw = Math.min(22, step / 3.2)
+  data.forEach(([m, v, c], i) => {
+    const cx = left + step * i + step / 2
+    for (const [k, val, color] of [[0, v, 'var(--s1)'], [1, c, 'var(--s2)']]) {
+      const x = cx + (k ? 1 : -bw - 1), h = y(0) - y(val), r = 4
+      out += `<path d="M${x},${y(0)} v${-(h - r)} q0,-${r} ${r},-${r} h${bw - 2 * r} q${r},0 ${r},${r} v${h - r} z" fill="${color}"/>`
+    }
+    out += `<text x="${cx}" y="${H - 6}" text-anchor="middle" font-size="12" fill="var(--ink-2)">${m}</text>`
+    out += `<rect x="${cx - step / 2}" y="0" width="${step}" height="${H - bottom}" fill="transparent" data-i="${i}" data-x="${cx}"/>`
+  })
+  svg.innerHTML = out
+}
+draw(); addEventListener('resize', draw)
+svg.addEventListener('mousemove', e => {
+  const r = e.target.closest('rect[data-i]'); if (!r) return tip.classList.remove('on')
+  const [m, v, c] = data[r.dataset.i]
+  tip.innerHTML = `<b>${m} 2026</b><br>Ventas ${fmt(v)}<br>Compras ${fmt(c)}`
+  tip.style.left = r.dataset.x + 'px'; tip.style.top = '40px'; tip.classList.add('on')
+})
+svg.addEventListener('mouseleave', () => tip.classList.remove('on'))
+const root = document.documentElement, btn = document.getElementById('theme')
+btn.onclick = () => {
+  const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches
+  root.dataset.theme = dark ? 'light' : 'dark'
+  btn.innerHTML = `<svg class="i"><use href="#${dark ? 'moon' : 'sun'}"/></svg>`
+}
+</script>
+</body>
+</html>
