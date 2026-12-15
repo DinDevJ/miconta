@@ -29,7 +29,12 @@ if (!existsSync(join(dist, 'index.html'))) {
 }
 
 const vercel = JSON.parse(readFileSync(join(raiz, 'vercel.json'), 'utf8'))
-const cabeceras = Object.fromEntries(vercel.headers.find((h) => h.source === '/(.*)').headers.map((h) => [h.key, h.value]))
+const reglaGlobal = vercel.headers?.find((h) => h.source === '/(.*)')
+if (!reglaGlobal) {
+  console.error('vercel.json no tiene la regla de encabezados "/(.*)"; el arnés no puede reproducir la CSP de producción.')
+  process.exit(2)
+}
+const cabeceras = Object.fromEntries(reglaGlobal.headers.map((h) => [h.key, h.value]))
 const tipos = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -116,12 +121,13 @@ async function simular(page, sesion) {
 async function abrir(page, vista) {
   await page.goto(origen + '/')
   if (vista === 'acceso') {
-    await page.getByRole('button', { name: /iniciar sesi/i }).first().waitFor({ timeout: 10000 }).catch(() => {})
+    await page.getByRole('button', { name: /iniciar sesi/i }).first().waitFor({ timeout: 10000 }).catch(() => {
+      throw new Error('no apareció el botón "Iniciar sesión" en la pantalla de acceso')
+    })
     return
   }
-  await page.locator('nav.side, nav.tabbar').filter({ visible: true }).first().waitFor({ timeout: 10000 }).catch(async () => {
-    // En móvil la navegación puede ser otra; basta con que cargue el libro.
-    await page.locator('.workspace, .shell').first().waitFor({ timeout: 10000 })
+  await page.locator('nav.side, nav.tabbar').filter({ visible: true }).first().waitFor({ timeout: 10000 }).catch(() => {
+    throw new Error('no apareció la navegación (barra lateral o barra inferior)')
   })
   const nombre = { inicio: null, mensual: 'Libro mensual', anual: 'Libro anual' }[vista]
   // En móvil la barra inferior usa nombres cortos.
@@ -189,7 +195,10 @@ try {
         // Gráficas del mes: en móvil están plegadas; hay que abrirlas y esperar a Recharts.
         if (vista === 'mensual') {
           const ver = page.getByRole('button', { name: 'Ver gráficas del mes' })
-          if (await ver.count()) await ver.click({ timeout: 5000 }).catch((e) => problemas.push('no se pudo abrir "Ver gráficas del mes": ' + String(e.message).split('\n')[0]))
+          // En escritorio las gráficas ya están desplegadas y el botón no existe; en móvil es obligatorio.
+          if (!(await ver.count())) {
+            if (tam === 'movil') problemas.push('no existe el botón "Ver gráficas del mes"')
+          } else await ver.click({ timeout: 5000 }).catch((e) => problemas.push('no se pudo abrir "Ver gráficas del mes": ' + String(e.message).split('\n')[0]))
           const seccion = page.locator('.charts').first()
           const dibujada = await seccion.locator('.recharts-surface').first().waitFor({ timeout: 5000 }).then(() => true, () => false)
           if (!dibujada) problemas.push('no se dibujaron las gráficas del mes')

@@ -366,7 +366,7 @@ export function Anual({
         <p role="status">Calculando el libro anual…</p>
       ) : (
         <>
-          <h2>Simulador del ISR anual (art. 113-F)</h2>
+          <h2 className="anual-sim">Simulador del ISR anual (art. 113-F)</h2>
           <Simulator summary={data.summary} />
           <Table
             months={data.months}

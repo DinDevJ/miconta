@@ -233,44 +233,44 @@ export function Cobros({ paid, open }: { paid: number; open: number }) {
   return (
     <div className="g-cobros">
       <div className="g-ring">
-      <ResponsiveContainer width="100%" height="100%">
-        <PieChart>
-          <Pie
-            data={total ? data : [{ name: 'Sin ventas', value: 1, color: 'var(--surface-2)' }]}
-            dataKey="value"
-            nameKey="name"
-            innerRadius="62%"
-            outerRadius="92%"
-            stroke="var(--surface)"
-            strokeWidth={2}
-            isAnimationActive={false}
-          >
-            {(total ? data : [{ color: 'var(--surface-2)' }]).map((d, i) => (
-              <Cell key={i} fill={d.color} />
-            ))}
-          </Pie>
-          {total > 0 && (
-            <Tooltip
-              content={({ active, payload }) => {
-                const d = payload?.[0]?.payload as (typeof data)[number] | undefined
-                if (!active || !d) return null
-                return (
-                  <Tip
-                    title={d.name}
-                    rows={[
-                      {
-                        name: 'Facturas',
-                        value: count.format(d.value) + ' de ' + count.format(total),
-                        color: d.color,
-                      },
-                    ]}
-                  />
-                )
-              }}
-            />
-          )}
-        </PieChart>
-      </ResponsiveContainer>
+        <ResponsiveContainer width="100%" height="100%">
+          <PieChart>
+            <Pie
+              data={total ? data : [{ name: 'Sin ventas', value: 1, color: 'var(--surface-2)' }]}
+              dataKey="value"
+              nameKey="name"
+              innerRadius="62%"
+              outerRadius="92%"
+              stroke="var(--surface)"
+              strokeWidth={2}
+              isAnimationActive={false}
+            >
+              {(total ? data : [{ color: 'var(--surface-2)' }]).map((d, i) => (
+                <Cell key={i} fill={d.color} />
+              ))}
+            </Pie>
+            {total > 0 && (
+              <Tooltip
+                content={({ active, payload }) => {
+                  const d = payload?.[0]?.payload as (typeof data)[number] | undefined
+                  if (!active || !d) return null
+                  return (
+                    <Tip
+                      title={d.name}
+                      rows={[
+                        {
+                          name: 'Facturas',
+                          value: count.format(d.value) + ' de ' + count.format(total),
+                          color: d.color,
+                        },
+                      ]}
+                    />
+                  )
+                }}
+              />
+            )}
+          </PieChart>
+        </ResponsiveContainer>
       </div>
       <Leyenda
         items={data.map((d) => ({ name: d.name + ' ' + count.format(d.value), color: d.color }))}

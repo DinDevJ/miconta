@@ -44,6 +44,25 @@ La vista **Libro anual**, junto a *Libro mensual*, muestra el año elegido con e
   - **Excel** `MiConta_Anual_<año>.xlsx`, con las hojas `Resumen_Anual` (tabla, Total y simulación), `Ingresos_Emitidos` y `Gastos_Recibidos` (facturas emitidas en el año; notas de crédito en negativo). En gastos, una compra no acreditable conserva su IVA y acredita $0.
   - **Respaldo ZIP** `MiConta_Respaldo_<año>.zip`, con una carpeta por mes de emisión (`05_Mayo`) y las subcarpetas `01_Emitidas_XML_PDF`, `02_Recibidas_XML_PDF` y `03_Acuses_y_Pagos_SAT` (acuses y `pagos.txt` con la fecha y el folio de pago). Un archivo que no se descarga no corta el respaldo: se anota en `errores.txt` y se avisa al terminar.
 
+## Apariencia
+
+La app sigue el diseño de una app de banco y tiene modo claro y oscuro. La preferencia de tema (`Sistema`, `Claro` u `Oscuro`) se guarda solo en el dispositivo (`localStorage['miconta-tema']`), se cambia con el botón de la barra superior o en **Configuración › Apariencia**, y se aplica antes de que cargue React para evitar parpadeos.
+
+La pantalla **Inicio** muestra el próximo pago al SAT del mes que vence, los pasos pendientes de configuración, ventas, compras y por cobrar, la gráfica de los últimos 6 meses, las ventas por plataforma y los movimientos recientes. Las facturas con impuestos pendientes o en moneda extranjera sin tipo de cambio no se suman en las gráficas y se avisa cuántas quedaron fuera.
+
+### Capturas de revisión visual
+
+Con la app compilada, el arnés `tests/visual/` sirve `dist/` con los mismos encabezados (CSP) de `vercel.json`, simula Appwrite con datos falsos y guarda capturas en claro y oscuro, en escritorio (1360 px) y celular (390 px). Falla si la consola registra una violación de CSP o un error, o si una vista no se puede abrir. Requiere Playwright (preinstalado en el entorno de desarrollo; no es dependencia del proyecto).
+
+```sh
+npm run build
+node tests/visual/capturas.mjs /ruta/de/salida                 # todas las vistas
+node tests/visual/capturas.mjs /ruta/de/salida inicio mensual  # solo algunas
+COMPLETA=1 node tests/visual/capturas.mjs /ruta/de/salida      # página completa
+```
+
+Vistas: `acceso`, `inicio`, `mensual` (incluye `mensual-graficas-*`), `anual` y `configuracion`. En las capturas de página completa en celular, la barra inferior fija aparece a media página: es un artefacto de la captura.
+
 ## Desarrollo
 
 Frontend en React, TypeScript y Vite. Appwrite Cloud gestiona cuentas, filas privadas, archivos y la función Go que lee los CFDI. Requiere Node.js 22.13 o posterior y npm.

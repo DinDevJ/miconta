@@ -27,7 +27,6 @@
   --muted: var(--ink-2);
   --paper: var(--surface);
   --base: var(--bg);
-  --cyan: var(--brand);
   --pink: var(--brand);
   font-family: 'Geist Variable', system-ui, sans-serif;
   font-size: 15px;
@@ -205,7 +204,7 @@ button:active:not(:disabled) {
     box-shadow: inset 0 0 0 2px var(--brand-soft);
   }
 }
-.brand {
+.brand:not(.chip) {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -229,9 +228,7 @@ button:active:not(:disabled) {
   display: flex;
   align-items: center;
 }
-.space-icon,
 .avatar,
-.doc-icon,
 .metric-icon,
 .empty-icon {
   display: inline-grid;
@@ -254,7 +251,6 @@ button:active:not(:disabled) {
 .page-title,
 .register-head,
 .modal-head,
-.crumb,
 .period,
 .month,
 .notice,
@@ -363,7 +359,7 @@ button:active:not(:disabled) {
 .summary-card small {
   color: inherit;
   opacity: 0.85;
-  font-size: 0.76rem;
+  font-size: 0.8rem;
 }
 .panel,
 .register {
@@ -409,7 +405,7 @@ button:active:not(:disabled) {
 .chart-foot {
   justify-content: space-between;
   gap: 8px;
-  font-size: 0.72rem;
+  font-size: 0.8rem;
   color: var(--muted);
   margin-top: 8px;
   border-top: 1px solid var(--line);
@@ -441,7 +437,7 @@ button:active:not(:disabled) {
   justify-content: space-between;
   gap: 10px;
   color: var(--ink-2);
-  font-size: 0.74rem;
+  font-size: 0.8rem;
 }
 .channels li span {
   overflow-wrap: anywhere;
@@ -505,8 +501,7 @@ button:active:not(:disabled) {
   color: var(--muted);
   line-height: 1.5;
 }
-.empty-icon,
-.doc-icon {
+.empty-icon {
   color: var(--brand);
   background: var(--brand-soft);
 }
@@ -514,11 +509,6 @@ button:active:not(:disabled) {
   width: 44px;
   height: 44px;
   border-radius: 12px;
-}
-.doc-icon {
-  width: 32px;
-  height: 35px;
-  border-radius: 7px;
 }
 .table-wrap {
   overflow: auto;
@@ -538,7 +528,7 @@ td:first-child {
   padding-left: 18px;
 }
 th {
-  font-size: 0.72rem;
+  font-size: 0.8rem;
   color: var(--muted);
   font-weight: 560;
   background: var(--surface-2);
@@ -574,7 +564,7 @@ td small {
   display: inline-block;
   border-radius: 20px;
   padding: 3px 8px;
-  font-size: 0.72rem;
+  font-size: 0.8rem;
   font-weight: 660;
 }
 .compra {
@@ -823,7 +813,7 @@ dd {
     font-size: clamp(14px, 3.7vw, 21px);
   }
   .summary-card small {
-    font-size: 0.63rem;
+    font-size: 0.8rem;
   }
   .charts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1129,7 +1119,7 @@ dd {
   border-radius: 99px;
   background: var(--warn-soft);
   color: var(--warn);
-  font-size: 0.72rem;
+  font-size: 0.8rem;
 }
 .labels-form {
   display: grid;
@@ -1246,7 +1236,7 @@ tr.cancelled td.amount {
   margin-left: 6px;
   padding: 1px 7px;
   border-radius: 99px;
-  font-size: 0.72rem;
+  font-size: 0.8rem;
   font-weight: 600;
   text-decoration: none;
 }
@@ -1308,7 +1298,7 @@ th {
   align-items: center;
   gap: 4px;
   white-space: nowrap;
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   padding: 3px 8px;
   border-radius: 99px;
@@ -1393,11 +1383,6 @@ th {
   width: auto;
   accent-color: var(--brand);
 }
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
 
 /* ---------- Rediseño: estructura (barra lateral, barra inferior, barra superior) ---------- */
 .shell {
@@ -1471,7 +1456,7 @@ th {
   font-size: 0.82rem;
 }
 .account small {
-  font-size: 0.72rem;
+  font-size: 0.8rem;
 }
 .workspace {
   min-width: 0;
@@ -1828,7 +1813,7 @@ dialog .modal-head h2 {
     align-content: center;
     gap: 3px;
     min-height: 52px;
-    font-size: 0.72rem;
+    font-size: 0.8rem;
     font-weight: 600;
     color: var(--ink-2);
     border-radius: 12px;
@@ -2062,6 +2047,11 @@ dialog .modal-head h2 {
     opacity: 1;
   }
 }
+@media (max-height: 700px) {
+  .fondo-pill.sat {
+    display: none;
+  }
+}
 @media (max-width: 899px) {
   .fondo-pill {
     font-size: 0.95rem;
@@ -2127,7 +2117,7 @@ dialog .modal-head h2 {
   opacity: 0.92;
 }
 .hero-tag {
-  font-size: 0.74rem;
+  font-size: 0.8rem;
   font-weight: 650;
   padding: 2px 8px;
   border-radius: 99px;
@@ -2497,11 +2487,11 @@ dialog .modal-head h2 {
 .annual-table .total-row td:first-child {
   background: var(--surface-2);
 }
-.g-ring {
+.g-cobros .g-ring {
   height: 140px;
 }
 @media (max-width: 899px) {
-  .g-ring {
+  .g-cobros .g-ring {
     height: 96px;
   }
 }
@@ -2533,4 +2523,9 @@ dialog .modal-head h2 {
 }
 .settings-page .panel h2 {
   margin-bottom: 4px;
+}
+
+/* Libro anual: separación bajo el título del simulador */
+.anual-sim {
+  margin-bottom: 12px;
 }

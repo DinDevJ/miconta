@@ -865,22 +865,22 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
             />
           ) : (
             <div className="body admin-page">
-            {cuenta}
-            <section className="panel">
-              {settingsState === 'cargando' ? (
-                <p role="status">Cargando configuración…</p>
-              ) : (
-                <>
-                  <p role="alert" className="error">
-                    No se pudo cargar la configuración.
-                  </p>
-                  <button onClick={() => setSettingsTry((n) => n + 1)}>
-                    Reintentar
-                  </button>
-                </>
-              )}
-              <button onClick={() => setSettingsOpen(false)}>Cerrar</button>
-            </section>
+              {cuenta}
+              <section className="panel">
+                {settingsState === 'cargando' ? (
+                  <p role="status">Cargando configuración…</p>
+                ) : (
+                  <>
+                    <p role="alert" className="error">
+                      No se pudo cargar la configuración.
+                    </p>
+                    <button onClick={() => setSettingsTry((n) => n + 1)}>
+                      Reintentar
+                    </button>
+                  </>
+                )}
+                <button onClick={() => setSettingsOpen(false)}>Cerrar</button>
+              </section>
             </div>
           )
         ) : adminOpen && user.labels?.includes('admin') ? (
@@ -991,320 +991,320 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                 />
               </div>
             ) : (
-            <div className="body">
-              {listViews.includes(view) && (
-                <Segmented view={view} select={selectView} />
-              )}
-              <div className="summary">
-                {cards.map(({ label, icon: Icon, list, color }) => (
+              <div className="body">
+                {listViews.includes(view) && (
+                  <Segmented view={view} select={selectView} />
+                )}
+                <div className="summary">
+                  {cards.map(({ label, icon: Icon, list, color }) => (
+                    <button
+                      key={label}
+                      className={'summary-card gradient-card ' + color}
+                      onClick={() => selectView(label as View)}
+                    >
+                      <div>
+                        <span className="metric-icon">
+                          <Icon size={18} />
+                        </span>
+                        <b>{label}</b>
+                      </div>
+                      <strong>
+                        {!ready
+                          ? '—'
+                          : orZero(totals(list)).map(
+                              (value) => (
+                                <span className="metric-amount" key={value}>
+                                  {value}
+                                </span>
+                              ),
+                            )}
+                      </strong>
+                      <small>
+                        {ready
+                          ? list.length +
+                            ' ' +
+                            (list.length === 1 ? 'comprobante' : 'comprobantes')
+                          : 'Cargando'}
+                      </small>
+                    </button>
+                  ))}
                   <button
-                    key={label}
-                    className={'summary-card gradient-card ' + color}
-                    onClick={() => selectView(label as View)}
+                    className="summary-card gradient-card neutral"
+                    onClick={() => setTaxOpen(true)}
+                    disabled={!ready}
+                    aria-label="IVA acumulado, ver desglose de impuestos"
                   >
                     <div>
                       <span className="metric-icon">
-                        <Icon size={18} />
+                        <Calculator size={18} />
                       </span>
-                      <b>{label}</b>
+                      <b>IVA acumulado</b>
                     </div>
                     <strong>
                       {!ready
                         ? '—'
-                        : orZero(totals(list)).map(
-                            (value) => (
-                              <span className="metric-amount" key={value}>
-                                {value}
+                        : monthlyTaxes(all).length
+                          ? monthlyTaxes(all).map(([currency, t]) => (
+                              <span className="metric-amount" key={currency}>
+                                {t.missingVAT === t.count
+                                  ? 'Pendiente'
+                                  : money(netVAT(t), currency)}
                               </span>
-                            ),
-                          )}
+                            ))
+                          : '$0.00 MXN'}
                     </strong>
                     <small>
-                      {ready
-                        ? list.length +
-                          ' ' +
-                          (list.length === 1 ? 'comprobante' : 'comprobantes')
-                        : 'Cargando'}
+                      {all.some(missingTaxes)
+                        ? 'Hay importes pendientes'
+                        : 'Neto de ventas, compras y retenciones'}
                     </small>
                   </button>
-                ))}
-                <button
-                  className="summary-card gradient-card neutral"
-                  onClick={() => setTaxOpen(true)}
-                  disabled={!ready}
-                  aria-label="IVA acumulado, ver desglose de impuestos"
-                >
-                  <div>
-                    <span className="metric-icon">
-                      <Calculator size={18} />
-                    </span>
-                    <b>IVA acumulado</b>
-                  </div>
-                  <strong>
-                    {!ready
-                      ? '—'
-                      : monthlyTaxes(all).length
-                        ? monthlyTaxes(all).map(([currency, t]) => (
-                            <span className="metric-amount" key={currency}>
-                              {t.missingVAT === t.count
-                                ? 'Pendiente'
-                                : money(netVAT(t), currency)}
-                            </span>
-                          ))
-                        : '$0.00 MXN'}
-                  </strong>
-                  <small>
-                    {all.some(missingTaxes)
-                      ? 'Hay importes pendientes'
-                      : 'Neto de ventas, compras y retenciones'}
-                  </small>
-                </button>
-                {settingsState === 'listo' ? (
-                  <SaldoCard
-                    month={month}
-                    settings={settings}
-                    open={() => setCierreOpen(true)}
-                  />
-                ) : (
-                  <button
-                    className="summary-card gradient-card neutral"
-                    disabled
-                  >
-                    <div>
-                      <b>A pagar al SAT</b>
-                    </div>
-                    <strong>—</strong>
-                    <small>
-                      {settingsState === 'cargando'
-                        ? 'Cargando'
-                        : 'No se pudo cargar la configuración'}
-                    </small>
-                  </button>
-                )}
-              </div>
-              {monthly && (
-                <Receipts
-                  key={month}
-                  userId={user.$id}
-                  month={month}
-                  selectMonth={selectMonth}
-                  changed={refreshCierre}
-                />
-              )}
-              {monthly && !error && (
-                <button
-                  className="graph-toggle secondary"
-                  aria-expanded={graphs}
-                  aria-controls="monthly-graphs"
-                  onClick={() => setGraphs((v) => !v)}
-                >
-                  <ChartNoAxesCombined size={17} />
-                  {graphs ? 'Ocultar gráficas' : 'Ver gráficas del mes'}
-                </button>
-              )}
-              {monthly && !error && (
-                <div
-                  id="monthly-graphs"
-                  className={graphs ? '' : 'mobile-folded'}
-                >
-                  {ready ? (
-                    <Analytics key={month} rows={all} month={month} />
+                  {settingsState === 'listo' ? (
+                    <SaldoCard
+                      month={month}
+                      settings={settings}
+                      open={() => setCierreOpen(true)}
+                    />
                   ) : (
-                    <div className="charts pending" aria-hidden="true">
-                      <div className="panel activity" />
-                      <div className="panel" />
-                      <div className="panel" />
-                    </div>
+                    <button
+                      className="summary-card gradient-card neutral"
+                      disabled
+                    >
+                      <div>
+                        <b>A pagar al SAT</b>
+                      </div>
+                      <strong>—</strong>
+                      <small>
+                        {settingsState === 'cargando'
+                          ? 'Cargando'
+                          : 'No se pudo cargar la configuración'}
+                      </small>
+                    </button>
                   )}
                 </div>
-              )}
-              {noticeBox}
-              <section className="register" id="registro">
-                <div className="register-head">
-                  <div>
-                    <h2>
-                      {monthly
-                        ? 'Facturas del mes'
-                        : view === 'Por cobrar'
-                          ? 'Cobros pendientes'
-                          : view === 'Compras'
-                            ? 'Facturas recibidas'
-                            : 'Facturas emitidas'}
-                    </h2>
-                  </div>
-                  <label className="search">
-                    <Search size={16} />
-                    <input
-                      aria-label="Buscar facturas"
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      placeholder="Buscar factura…"
-                    />
-                  </label>
-                </div>
-                {error ? (
-                  <div className="empty">
-                    <p role="alert">{error}</p>
-                    <button
-                      className="secondary"
-                      onClick={() => refresh((n) => n + 1)}
-                    >
-                      Volver a intentar
-                    </button>
-                  </div>
-                ) : !ready ? (
-                  <div className="empty" role="status">
-                    <LoaderCircle className="spin" />
-                    Cargando facturas…
-                  </div>
-                ) : filtered.length === 0 ? (
-                  <div className="empty">
-                    <span className="empty-icon">
-                      <FolderOpen size={30} />
-                    </span>
-                    <h3>
-                      {query
-                        ? 'Sin coincidencias'
-                        : view === 'Por cobrar'
-                          ? 'No hay cobros pendientes'
-                          : 'Sin facturas este mes'}
-                    </h3>
-                    <p>
-                      {query
-                        ? 'Prueba con un proveedor, un concepto o un folio.'
-                        : view === 'Por cobrar'
-                          ? 'Aquí aparecerán las ventas que marques por cobrar.'
-                          : 'Importa un XML o PDF para registrar tu primera factura del periodo.'}
-                    </p>
-                    {!query && view !== 'Por cobrar' && (
-                      <button
-                        className="text-btn"
-                        disabled={settingsState !== 'listo'}
-                        onClick={() => setImporting(true)}
-                      >
-                        Importar factura <ArrowRight size={14} />
-                      </button>
+                {monthly && (
+                  <Receipts
+                    key={month}
+                    userId={user.$id}
+                    month={month}
+                    selectMonth={selectMonth}
+                    changed={refreshCierre}
+                  />
+                )}
+                {monthly && !error && (
+                  <button
+                    className="graph-toggle secondary"
+                    aria-expanded={graphs}
+                    aria-controls="monthly-graphs"
+                    onClick={() => setGraphs((v) => !v)}
+                  >
+                    <ChartNoAxesCombined size={17} />
+                    {graphs ? 'Ocultar gráficas' : 'Ver gráficas del mes'}
+                  </button>
+                )}
+                {monthly && !error && (
+                  <div
+                    id="monthly-graphs"
+                    className={graphs ? '' : 'mobile-folded'}
+                  >
+                    {ready ? (
+                      <Analytics key={month} rows={all} month={month} />
+                    ) : (
+                      <div className="charts pending" aria-hidden="true">
+                        <div className="panel activity" />
+                        <div className="panel" />
+                        <div className="panel" />
+                      </div>
                     )}
                   </div>
-                ) : (
-                  <div className="table-wrap">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Factura / concepto</th>
-                          <th>Emisión</th>
-                          <th>Plataforma</th>
-                          <th>Movimiento</th>
-                          <th>Total</th>
-                          <th></th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {filtered.map((e) => (
-                          <tr
-                            key={e.id}
-                            className={isCancelled(e) ? 'cancelled' : undefined}
-                          >
-                            <td>
-                              <button
-                                className="row-link"
-                                onClick={() => setSelected(e.id)}
-                              >
-                                <span
-                                  className={
-                                    'av ' + (e.direction === 'venta' ? 'in' : '')
-                                  }
-                                  aria-hidden="true"
-                                >
-                                  {initials(partyName(e))}
-                                </span>
-                                <span>
-                                  <b>
-                                    <span className="party">
-                                      {partyName(e)}
-                                    </span>
-                                    
-                                    {cashWarning(e) && (
-                                      <small
-                                        className="chip warn cash-tag"
-                                        title="Pagada en efectivo por más de $2,000: puede no ser deducible ni acreditable"
-                                      >
-                                        Efectivo
-                                      </small>
-                                    )}
-                                  </b>
-                                  <small>
-                                    {e.details.lines[0]?.description}
-                                  </small>
-                                  <small className="row-meta">
-                                    {dateLabel(e.issued)} ·{' '}
-                                    {e.direction === 'venta'
-                                      ? 'Venta'
-                                      : 'Compra'}
-                                    {isCancelled(e)
-                                      ? ' · Cancelada'
-                                      : paidDate(e).date === null
-                                        ? ' · ' + paymentLabel(e)
-                                        : ''}
-                                  </small>
-                                </span>
-                              </button>
-                            </td>
-                            <td>{dateLabel(e.issued)}</td>
-                            <td>
-                              {e.details.platform}
-                              {e.details.platform === REVIEW && (
-                                <small className="chip brand review-badge">
-                                  Por revisar
-                                </small>
-                              )}
-                            </td>
-                            <td>
-                              <span className={'pill ' + e.direction}>
-                                {e.direction === 'compra' ? 'Compra' : 'Venta'}
-                              </span>
-                              <small
-                                className={'chip ' + paymentTone(e)}
-                              >
-                                {isCancelled(e) ? 'Cancelada' : paymentLabel(e)}
-                              </small>
-                            </td>
-                            <td
-                              className={
-                                'amount' +
-                                (e.direction === 'venta' &&
-                                e.details.cfdiType !== 'E'
-                                  ? ' in'
-                                  : '')
-                              }
-                            >
-                              {e.direction === 'venta' &&
-                              e.details.cfdiType !== 'E'
-                                ? '+'
-                                : ''}
-                              {money(
-                                units(e.details.total) *
-                                  (e.details.cfdiType === 'E' ? -1n : 1n),
-                                e.details.currency,
-                              )}
-                            </td>
-                            <td>
-                              <button
-                                className="icon"
-                                aria-label={'Ver factura de ' + partyName(e)}
-                                onClick={() => setSelected(e.id)}
-                              >
-                                <ChevronRight size={16} />
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
                 )}
-              </section>
-            </div>
+                {noticeBox}
+                <section className="register" id="registro">
+                  <div className="register-head">
+                    <div>
+                      <h2>
+                        {monthly
+                          ? 'Facturas del mes'
+                          : view === 'Por cobrar'
+                            ? 'Cobros pendientes'
+                            : view === 'Compras'
+                              ? 'Facturas recibidas'
+                              : 'Facturas emitidas'}
+                      </h2>
+                    </div>
+                    <label className="search">
+                      <Search size={16} />
+                      <input
+                        aria-label="Buscar facturas"
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder="Buscar factura…"
+                      />
+                    </label>
+                  </div>
+                  {error ? (
+                    <div className="empty">
+                      <p role="alert">{error}</p>
+                      <button
+                        className="secondary"
+                        onClick={() => refresh((n) => n + 1)}
+                      >
+                        Volver a intentar
+                      </button>
+                    </div>
+                  ) : !ready ? (
+                    <div className="empty" role="status">
+                      <LoaderCircle className="spin" />
+                      Cargando facturas…
+                    </div>
+                  ) : filtered.length === 0 ? (
+                    <div className="empty">
+                      <span className="empty-icon">
+                        <FolderOpen size={30} />
+                      </span>
+                      <h3>
+                        {query
+                          ? 'Sin coincidencias'
+                          : view === 'Por cobrar'
+                            ? 'No hay cobros pendientes'
+                            : 'Sin facturas este mes'}
+                      </h3>
+                      <p>
+                        {query
+                          ? 'Prueba con un proveedor, un concepto o un folio.'
+                          : view === 'Por cobrar'
+                            ? 'Aquí aparecerán las ventas que marques por cobrar.'
+                            : 'Importa un XML o PDF para registrar tu primera factura del periodo.'}
+                      </p>
+                      {!query && view !== 'Por cobrar' && (
+                        <button
+                          className="text-btn"
+                          disabled={settingsState !== 'listo'}
+                          onClick={() => setImporting(true)}
+                        >
+                          Importar factura <ArrowRight size={14} />
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Factura / concepto</th>
+                            <th>Emisión</th>
+                            <th>Plataforma</th>
+                            <th>Movimiento</th>
+                            <th>Total</th>
+                            <th></th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filtered.map((e) => (
+                            <tr
+                              key={e.id}
+                              className={isCancelled(e) ? 'cancelled' : undefined}
+                            >
+                              <td>
+                                <button
+                                  className="row-link"
+                                  onClick={() => setSelected(e.id)}
+                                >
+                                  <span
+                                    className={
+                                      'av ' + (e.direction === 'venta' ? 'in' : '')
+                                    }
+                                    aria-hidden="true"
+                                  >
+                                    {initials(partyName(e))}
+                                  </span>
+                                  <span>
+                                    <b>
+                                      <span className="party">
+                                        {partyName(e)}
+                                      </span>
+
+                                      {cashWarning(e) && (
+                                        <small
+                                          className="chip warn cash-tag"
+                                          title="Pagada en efectivo por más de $2,000: puede no ser deducible ni acreditable"
+                                        >
+                                          Efectivo
+                                        </small>
+                                      )}
+                                    </b>
+                                    <small>
+                                      {e.details.lines[0]?.description}
+                                    </small>
+                                    <small className="row-meta">
+                                      {dateLabel(e.issued)} ·{' '}
+                                      {e.direction === 'venta'
+                                        ? 'Venta'
+                                        : 'Compra'}
+                                      {isCancelled(e)
+                                        ? ' · Cancelada'
+                                        : paidDate(e).date === null
+                                          ? ' · ' + paymentLabel(e)
+                                          : ''}
+                                    </small>
+                                  </span>
+                                </button>
+                              </td>
+                              <td>{dateLabel(e.issued)}</td>
+                              <td>
+                                {e.details.platform}
+                                {e.details.platform === REVIEW && (
+                                  <small className="chip brand review-badge">
+                                    Por revisar
+                                  </small>
+                                )}
+                              </td>
+                              <td>
+                                <span className={'pill ' + e.direction}>
+                                  {e.direction === 'compra' ? 'Compra' : 'Venta'}
+                                </span>
+                                <small
+                                  className={'chip ' + paymentTone(e)}
+                                >
+                                  {isCancelled(e) ? 'Cancelada' : paymentLabel(e)}
+                                </small>
+                              </td>
+                              <td
+                                className={
+                                  'amount' +
+                                  (e.direction === 'venta' &&
+                                  e.details.cfdiType !== 'E'
+                                    ? ' in'
+                                    : '')
+                                }
+                              >
+                                {e.direction === 'venta' &&
+                                e.details.cfdiType !== 'E'
+                                  ? '+'
+                                  : ''}
+                                {money(
+                                  units(e.details.total) *
+                                    (e.details.cfdiType === 'E' ? -1n : 1n),
+                                  e.details.currency,
+                                )}
+                              </td>
+                              <td>
+                                <button
+                                  className="icon"
+                                  aria-label={'Ver factura de ' + partyName(e)}
+                                  onClick={() => setSelected(e.id)}
+                                >
+                                  <ChevronRight size={16} />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+              </div>
             )}
           </>
         )}

@@ -38,6 +38,15 @@ No custom backend server: a React 19 + Vite SPA talks directly to **Appwrite Clo
 - `src/model.ts` — shared types (`Fiscal`, `Details`, `Entry`, `Direction`, `Payment`) and formatting helpers.
 - `src/App.tsx` — app shell, auth flow, month navigation, views; delegates to `ImportDialog`, `Analytics`, `Taxes`, `Receipts` (SAT monthly acknowledgements), `AdminPanel`, `Access` (activation/recovery links).
 
+### Apariencia y rediseño
+
+- `src/style.css` se basa en tokens CSS con `light-dark()` (`--bg`, `--surface`, `--ink`, `--brand`, `--good`/`--warn`/`--bad` y sus `-soft`, `--s1` ventas azul, `--s2` compras naranja, `--s3`). Ventas siempre `--s1` y compras `--s2`; ningún estado se comunica solo con color (los chips llevan texto, mínimo 12 px). Cuidado con `.brand`: es el logo del menú y `.chip.brand` es un chip; la regla del logo es `.brand:not(.chip)`.
+- Tema: `src/theme.ts` (puro, probado) y `public/tema.js` (script clásico cargado primero en `index.html`, compatible con la CSP) están **duplicados a propósito**; cambia ambos juntos. Preferencia en `localStorage['miconta-tema']` (`sistema|claro|oscuro`), aplicada como `data-theme` en `<html>`. UI en `src/Tema.tsx`; `src/Logo.tsx` y `public/favicon.svg` son el logo.
+- `src/Shell.tsx`: `Sidebar`, `TabBar` (< 900 px), `Segmented`, `TopBar`, `CuentaCard`, `AuthFondo` (fondo animado solo con CSS, respeta `prefers-reduced-motion`; la pastilla "A pagar al SAT" se oculta en alturas < 700 px).
+- Inicio: `src/Inicio.tsx` (UI) con lógica pura probada en `src/inicio.ts` (`dueMonth`, `dueLabel`, `daysLeft`, `setupSteps`, `monthSeries`, `platformSplit`, `recent`) y `src/saldo.ts` (lógica de `SaldoCard`, extraída de `Cierre.tsx`). Las facturas con impuestos pendientes o sin tipo de cambio se excluyen y se cuentan.
+- Gráficas con Recharts solo en `src/Graficas.tsx`, cargado con `React.lazy` (chunk propio). Toda gráfica lleva leyenda y tooltip.
+- Arnés visual `tests/visual/capturas.mjs` + `datos.mjs` (ver README, "Capturas de revisión visual"): corre contra `dist/` con la CSP de `vercel.json`. Úsalo tras cambios de CSS o de UI. `@number-flow/react` se probó y se descartó: aplica estilos en línea que `style-src 'self'` bloquea.
+
 ### Data model (database `miconta`)
 
 - Table `facturas`: only `month`, `issued`, `direction` (`compra`/`venta`), `payment` (`abierta`/`cobrada`/`na`) are real columns (indexed/queryable). Everything else — parties, lines, taxes, platform, category, attachments — is a JSON blob in the `payload` mediumtext column (`Details` type). Adding a field to an invoice usually means changing `Details`/`Fiscal` in `model.ts`, not the schema.

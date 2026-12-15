@@ -352,7 +352,7 @@ function IngresosAdicionales({
             <input
               inputMode="decimal"
               maxLength={25}
-              placeholder="Vacío si no lo sabes"
+              placeholder="Opcional"
               value={draft.isrRetenido}
               onChange={(e) => change('isrRetenido', e.target.value)}
             />
@@ -419,7 +419,7 @@ export function SettingsPanel({
     const problem = rfcError(clean)
     if (problem) return setFiscalError(problem)
     if (fechaAlta && !readDate(fechaAlta))
-      return setFiscalError('Revisa la fecha de alta en RESICO.')
+      return setFiscalError('Revisa la fecha de inicio de actividades.')
     setFiscalBusy(true)
     setFiscalError('')
     setFiscalNotice('')
