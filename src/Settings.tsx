@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Copy, KeyRound, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { saveSettings } from './api'
 import { TemaSelector } from './Tema'
@@ -392,13 +392,7 @@ export function SettingsPanel({
   rows: Entry[]
   saved: (s: Settings) => void
   close: () => void
-  // Account actions; on small screens the sidebar is not there.
-  cuenta?: {
-    email: string
-    admin: boolean
-    openUsers: () => void
-    logout: () => void
-  }
+  cuenta?: ReactNode
 }) {
   const [rfc, setRfc] = useState(settings.rfc),
     [regimen, setRegimen] = useState<Regimen>(settings.regimen),
@@ -526,22 +520,7 @@ export function SettingsPanel({
         </button>
       </div>
 
-      {cuenta && (
-        <section className="panel account-section">
-          <h2>Cuenta</h2>
-          <p className="hint">{cuenta.email}</p>
-          <div className="actions-row">
-            {cuenta.admin && (
-              <button className="secondary" onClick={cuenta.openUsers}>
-                Usuarios
-              </button>
-            )}
-            <button className="secondary" onClick={cuenta.logout}>
-              Cerrar sesión
-            </button>
-          </div>
-        </section>
-      )}
+      {cuenta}
 
       <section className="panel">
         <h2>Apariencia</h2>

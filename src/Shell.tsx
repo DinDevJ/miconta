@@ -165,12 +165,11 @@ export function Segmented({
   select: (v: View) => void
 }) {
   return (
-    <div className="seg" role="tablist" aria-label="Tipo de factura">
+    <div className="seg" role="group" aria-label="Filtrar facturas">
       {segments.map(({ label, view: v }) => (
         <button
           key={label}
-          role="tab"
-          aria-selected={view === v}
+          aria-pressed={view === v}
           onClick={() => select(v)}
         >
           {label}
@@ -193,5 +192,35 @@ export function TopBar({
       <div className="top-grow" />
       {children}
     </header>
+  )
+}
+
+// Cuenta en Ajustes: en celular no hay barra lateral con estas acciones.
+export function CuentaCard({
+  email,
+  admin,
+  openUsers,
+  logout,
+}: {
+  email: string
+  admin: boolean
+  openUsers: () => void
+  logout: () => void
+}) {
+  return (
+    <section className="panel account-section">
+      <h2>Cuenta</h2>
+      <p className="hint">{email}</p>
+      <div className="actions-row">
+        {admin && (
+          <button className="secondary" onClick={openUsers}>
+            Usuarios
+          </button>
+        )}
+        <button className="secondary" onClick={logout}>
+          Cerrar sesión
+        </button>
+      </div>
+    </section>
   )
 }

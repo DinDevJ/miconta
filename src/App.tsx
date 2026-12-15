@@ -77,6 +77,7 @@ import { TaxEditor, TaxReport } from './Taxes'
 import { Access, readRecovery, type Recovery } from './Access'
 import {
   Brand,
+  CuentaCard,
   Segmented,
   Sidebar,
   TabBar,
@@ -819,6 +820,14 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
     },
     logout: signOut,
   }
+  const cuenta = (
+    <CuentaCard
+      email={user.email}
+      admin={isAdmin}
+      openUsers={nav.openUsers}
+      logout={signOut}
+    />
+  )
   return (
     <div className="shell">
       <Sidebar {...nav} />
@@ -836,14 +845,11 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
               rows={rows}
               saved={setSettings}
               close={() => setSettingsOpen(false)}
-              cuenta={{
-                email: user.email,
-                admin: isAdmin,
-                openUsers: nav.openUsers,
-                logout: signOut,
-              }}
+              cuenta={cuenta}
             />
           ) : (
+            <div className="body admin-page">
+            {cuenta}
             <section className="panel">
               {settingsState === 'cargando' ? (
                 <p role="status">Cargando configuración…</p>
@@ -859,6 +865,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
               )}
               <button onClick={() => setSettingsOpen(false)}>Cerrar</button>
             </section>
+            </div>
           )
         ) : adminOpen && user.labels?.includes('admin') ? (
           <AdminPanel close={() => setAdminOpen(false)} />
@@ -1185,11 +1192,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                                     <span className="party">
                                       {partyName(e)}
                                     </span>
-                                    {isCancelled(e) && (
-                                      <small className="chip bad cancelled-tag">
-                                        Cancelada
-                                      </small>
-                                    )}
+                                    
                                     {cashWarning(e) && (
                                       <small
                                         className="chip warn cash-tag"
@@ -1207,9 +1210,11 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                                     {e.direction === 'venta'
                                       ? 'Venta'
                                       : 'Compra'}
-                                    {paidDate(e).date === null
-                                      ? ' · ' + paymentLabel(e)
-                                      : ''}
+                                    {isCancelled(e)
+                                      ? ' · Cancelada'
+                                      : paidDate(e).date === null
+                                        ? ' · ' + paymentLabel(e)
+                                        : ''}
                                   </small>
                                 </span>
                               </button>
