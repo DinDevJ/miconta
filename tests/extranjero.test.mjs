@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { foreignDetails, foreignError } from '../src/extranjero.ts'
+import { foreignDetails, foreignError, foreignNote } from '../src/extranjero.ts'
 
 const input = (o = {}) => ({
   proveedor: '  DigitalOcean ',
@@ -82,4 +82,36 @@ test('foreignError rechaza proveedor, concepto, fecha, total y moneda inválidos
     assert.ok(error.length > 0)
   }
   assert.equal(foreignError(input({ proveedor: 'x'.repeat(120) })), null)
+})
+
+const row = (direction, details, o = {}) => ({
+  id: details.total + details.currency + direction,
+  month: details.issued.slice(0, 7),
+  issued: details.issued,
+  direction,
+  payment: 'cobrada',
+  details,
+  ...o,
+})
+
+test('foreignNote resume los gastos del extranjero de la tarjeta Compras', () => {
+  const nacional = row('compra', { ...foreignDetails(input({ total: '580' })), extranjero: undefined })
+  assert.equal(foreignNote([]), null)
+  assert.equal(foreignNote([nacional]), null)
+  assert.equal(
+    foreignNote([nacional, row('compra', foreignDetails(input()))]),
+    'Gastos del extranjero: $412.50 MXN (fuera de impuestos)',
+  )
+  assert.equal(
+    foreignNote([
+      row('compra', foreignDetails(input())),
+      row('compra', foreignDetails(input({ currency: 'USD', total: '24', exchangeRate: '17.5' }))),
+    ]),
+    'Gastos del extranjero: $412.50 MXN, $24.00 USD (fuera de impuestos)',
+  )
+})
+
+test('foreignNote no cuenta un gasto extranjero cancelado', () => {
+  const cancelado = row('compra', { ...foreignDetails(input()), cancelada: { fecha: '2026-11-04' } })
+  assert.equal(foreignNote([cancelado]), null)
 })

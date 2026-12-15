@@ -41,6 +41,7 @@ import {
 } from './settings'
 import { paidDate } from './cierre'
 import { orZero, paymentLabel, paymentTone } from './inicio'
+import { foreignNote } from './extranjero'
 import { Inicio } from './Inicio'
 import {
   CierrePanel,
@@ -244,6 +245,8 @@ function Detail({
   const d = entry.details
   const paid = paidDate(entry)
   const sale = entry.direction === 'venta'
+  // No CFDI behind it: nothing to cancel, re-read or credit.
+  const foreign = isForeign(entry)
   return (
     <Modal title="Detalle de factura" close={close} locked={busy}>
       <div className="detail-title">
@@ -251,6 +254,7 @@ function Detail({
           {entry.direction === 'compra' ? 'Compra' : 'Venta'}
         </span>
         {isCancelled(entry) && <span className="pill cancelled-tag">Cancelada</span>}
+        {foreign && <span className="chip plain">Extranjero</span>}
         <h3>{partyName(entry)}</h3>
         <strong>
           {money(units(d.total) * (d.cfdiType === 'E' ? -1n : 1n), d.currency)}
@@ -311,9 +315,11 @@ function Detail({
           ],
           [
             'IVA para el cierre',
-            entry.direction === 'compra' && d.noAcreditable
-              ? 'No acreditable'
-              : '',
+            foreign
+              ? 'Fuera de impuestos (gasto del extranjero)'
+              : entry.direction === 'compra' && d.noAcreditable
+                ? 'No acreditable'
+                : '',
           ],
         ]
           .filter(([, v]) => v)
@@ -425,7 +431,7 @@ function Detail({
           Editar clasificación
         </button>
       )}
-      {entry.direction === 'compra' && (
+      {entry.direction === 'compra' && !foreign && (
         <label className="check">
           <input
             type="checkbox"
@@ -440,34 +446,40 @@ function Detail({
           No acreditable
         </label>
       )}
-      <div className="cancel-row">
-        <label className="check">
+      {!foreign && (
+        <div className="cancel-row">
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={isCancelled(entry)}
+              disabled={busy || (!isCancelled(entry) && !cancelledOn)}
+              onChange={(e) =>
+                void act(async () => {
+                  changed(
+                    await setCancelled(
+                      entry,
+                      e.target.checked ? cancelledOn : null,
+                    ),
+                  )
+                })
+              }
+            />
+            Cancelada en el SAT
+          </label>
           <input
-            type="checkbox"
-            checked={isCancelled(entry)}
-            disabled={busy || (!isCancelled(entry) && !cancelledOn)}
-            onChange={(e) =>
-              void act(async () => {
-                changed(
-                  await setCancelled(entry, e.target.checked ? cancelledOn : null),
-                )
-              })
-            }
+            type="date"
+            aria-label="Fecha de cancelación"
+            value={cancelledOn}
+            disabled={busy || isCancelled(entry)}
+            onChange={(e) => setCancelledOn(e.target.value)}
           />
-          Cancelada en el SAT
-        </label>
-        <input
-          type="date"
-          aria-label="Fecha de cancelación"
-          value={cancelledOn}
-          disabled={busy || isCancelled(entry)}
-          onChange={(e) => setCancelledOn(e.target.value)}
-        />
-        <small className="help">
-          La fecha que muestra el SAT al consultar la factura cancelada.
-        </small>
-      </div>
-      {(d.paymentMethod == null || d.formaPago == null) &&
+          <small className="help">
+            La fecha que muestra el SAT al consultar la factura cancelada.
+          </small>
+        </div>
+      )}
+      {!foreign &&
+        (d.paymentMethod == null || d.formaPago == null) &&
         invoiceXml(d.attachments) && (
           <button
             type="button"
@@ -527,7 +539,9 @@ function Detail({
           </div>
         </form>
       )}
-      {missingTaxes(entry) && <TaxEditor entry={entry} changed={changed} />}
+      {!foreign && missingTaxes(entry) && (
+        <TaxEditor entry={entry} changed={changed} />
+      )}
       <h4>Archivos originales</h4>
       <div className="downloads">
         {d.attachments.map((f: Attachment) => (
@@ -792,8 +806,14 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
     }
   }
   const cards = [
-    { label: 'Compras', icon: ArrowDownLeft, list: purchases, color: 'purple' },
-    { label: 'Ventas', icon: ArrowUpRight, list: sales, color: 'blue' },
+    {
+      label: 'Compras',
+      icon: ArrowDownLeft,
+      list: purchases,
+      color: 'purple',
+      note: foreignNote(purchases),
+    },
+    { label: 'Ventas', icon: ArrowUpRight, list: sales, color: 'blue', note: null },
   ]
   const isAdmin = !!user.labels?.includes('admin')
   async function signOut() {
@@ -998,7 +1018,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                   <Segmented view={view} select={selectView} />
                 )}
                 <div className="summary">
-                  {cards.map(({ label, icon: Icon, list, color }) => (
+                  {cards.map(({ label, icon: Icon, list, color, note }) => (
                     <button
                       key={label}
                       className={'summary-card gradient-card ' + color}
@@ -1028,6 +1048,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                             (list.length === 1 ? 'comprobante' : 'comprobantes')
                           : 'Cargando'}
                       </small>
+                      {note && <small className="foreign-note">{note}</small>}
                     </button>
                   ))}
                   <button
@@ -1233,6 +1254,11 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                                           Efectivo
                                         </small>
                                       )}
+                                      {isForeign(e) && (
+                                        <small className="chip plain">
+                                          Extranjero
+                                        </small>
+                                      )}
                                     </b>
                                     <small>
                                       {e.details.lines[0]?.description}
@@ -1247,6 +1273,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                                         : paidDate(e).date === null
                                           ? ' · ' + paymentLabel(e)
                                           : ''}
+                                      {isForeign(e) ? ' · Extranjero' : ''}
                                     </small>
                                   </span>
                                 </button>

@@ -23,6 +23,7 @@ import {
 import type { ComplementPlan } from './complemento'
 import type { ZipSummary } from './masivo'
 import { paymentDefaults } from './cierre'
+import { foreignDetails, foreignError, type ForeignInput } from './extranjero'
 import {
   categories,
   exchangeRateValid,
@@ -112,6 +113,9 @@ export default function ImportDialog({
     [description, setDescription] = useState('')
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('')
+  // A foreign expense: manual purchase capture only, outside every tax.
+  const [extranjero, setExtranjero] = useState(false)
+  const abroad = extranjero && !xml && direction === 'compra'
   // An XML rate is final; without one the user may type it.
   const [xmlRate, setXMLRate] = useState(false)
   // A payment complement (CFDI type P) is applied, never saved as a row.
@@ -145,6 +149,7 @@ export default function ImportDialog({
         setFiscal(data)
         setXMLRate(!!data.exchangeRate)
         setXML(file)
+        setExtranjero(false)
         setGeneral(data.receiver.rfc === 'XAXX010101000')
       } else {
         await validatePDF(file)
@@ -159,6 +164,43 @@ export default function ImportDialog({
   async function submit(e: FormEvent) {
     e.preventDefault()
     setError('')
+    if (abroad) {
+      if (!pdf) {
+        setError('Sube el comprobante en PDF.')
+        return
+      }
+      const input: ForeignInput = {
+        proveedor: fiscal.issuer.name,
+        concepto: description,
+        fecha: fiscal.issued,
+        total: fiscal.total,
+        currency: fiscal.currency,
+        exchangeRate: fiscal.exchangeRate,
+        platform: (platform === 'Otra' && custom.trim()) || platform,
+        category,
+      }
+      const problem = foreignError(input)
+      if (problem) {
+        setError(problem)
+        return
+      }
+      setBusy(true)
+      try {
+        await saveInvoice(
+          userId,
+          'compra',
+          'cobrada',
+          foreignDetails(input),
+          null,
+          pdf,
+        )
+        saved(input.fecha.slice(0, 7))
+      } catch (e) {
+        setError(message(e))
+        setBusy(false)
+      }
+      return
+    }
     if (!xml && !pdf) {
       setError('Selecciona un XML o un PDF.')
       return
@@ -405,6 +447,7 @@ export default function ImportDialog({
                   setDirection(v)
                   setPlatform(platforms[v][0])
                   setCustom('')
+                  setExtranjero(false)
                 }}
               >
                 {v === 'compra' ? 'Compra recibida' : 'Venta emitida'}
@@ -476,6 +519,23 @@ export default function ImportDialog({
               />
             </label>
           </div>
+          {!xml && direction === 'compra' && (
+            <label className="check foreign-check">
+              <input
+                type="checkbox"
+                checked={extranjero}
+                onChange={(e) => setExtranjero(e.target.checked)}
+              />
+              <span>
+                Gasto del extranjero (sin factura mexicana)
+                <small className="help">
+                  Servicios como servidores, dominios o APIs que te cobran desde
+                  otro país. Cuentan para tu flujo de dinero, pero no para tus
+                  impuestos.
+                </small>
+              </span>
+            </label>
+          )}
           {xml && (
             <div className="extracted">
               <Paperclip size={16} />
@@ -508,7 +568,7 @@ export default function ImportDialog({
               <input
                 required
                 readOnly={!!xml}
-                maxLength={250}
+                maxLength={abroad ? 120 : 250}
                 value={
                   xml
                     ? fiscal[partyKey].name || fiscal[partyKey].rfc
@@ -548,7 +608,7 @@ export default function ImportDialog({
           )}
           <div className="two">
             <label>
-              Fecha de emisión
+              {abroad ? 'Fecha de cobro' : 'Fecha de emisión'}
               <input
                 type="date"
                 required
@@ -561,21 +621,28 @@ export default function ImportDialog({
                   change('issued', e.target.value)
                 }}
               />
+              {abroad && (
+                <small className="help">
+                  El día en que el cargo salió de tu cuenta.
+                </small>
+              )}
             </label>
-            <label>
-              Tipo de documento
-              <select
-                aria-label="Tipo de documento"
-                disabled={!!xml}
-                value={fiscal.cfdiType}
-                onChange={(e) =>
-                  change('cfdiType', e.target.value as 'I' | 'E')
-                }
-              >
-                <option value="I">Factura</option>
-                <option value="E">Nota de crédito</option>
-              </select>
-            </label>
+            {!abroad && (
+              <label>
+                Tipo de documento
+                <select
+                  aria-label="Tipo de documento"
+                  disabled={!!xml}
+                  value={fiscal.cfdiType}
+                  onChange={(e) =>
+                    change('cfdiType', e.target.value as 'I' | 'E')
+                  }
+                >
+                  <option value="I">Factura</option>
+                  <option value="E">Nota de crédito</option>
+                </select>
+              </label>
+            )}
           </div>
           <div className="two">
             <label>
@@ -591,7 +658,9 @@ export default function ImportDialog({
               />
               {!xml && (
                 <small className="help">
-                  El total con IVA tal como aparece en la factura.
+                  {abroad
+                    ? 'El total del cargo, tal como aparece en el comprobante.'
+                    : 'El total con IVA tal como aparece en la factura.'}
                 </small>
               )}
             </label>
@@ -607,64 +676,74 @@ export default function ImportDialog({
                   change('currency', e.target.value.toUpperCase())
                 }
               />
-            </label>
-          </div>
-          <div className="two">
-            <label>
-              IVA trasladado
-              <input
-                inputMode="decimal"
-                maxLength={25}
-                readOnly={!!xml}
-                placeholder="Importe o 0"
-                value={fiscal.vat ?? ''}
-                onChange={(e) => change('vat', e.target.value)}
-              />
-              {!xml && (
+              {abroad && (
                 <small className="help">
-                  Déjalo vacío si aún no lo sabes; escribe 0 si la factura no
-                  lleva IVA.
-                </small>
-              )}
-            </label>
-            <label>
-              IVA retenido
-              <input
-                inputMode="decimal"
-                maxLength={25}
-                readOnly={!!xml}
-                placeholder="Importe o 0"
-                value={fiscal.vatWithheld ?? ''}
-                onChange={(e) => change('vatWithheld', e.target.value)}
-              />
-            </label>
-          </div>
-          <div className="two">
-            <label>
-              ISR retenido
-              <input
-                inputMode="decimal"
-                maxLength={25}
-                readOnly={!!xml}
-                placeholder="Importe o 0"
-                value={fiscal.isr ?? ''}
-                onChange={(e) => change('isr', e.target.value)}
-              />
-              {!xml && (
-                <small className="help">
-                  {direction === 'compra'
-                    ? 'Solo si tú le retuviste ISR al proveedor; si no, 0.'
-                    : 'Solo si tu cliente te retuvo ISR; si no, 0.'}
+                  Captura lo que te cobró tu banco en pesos
                 </small>
               )}
             </label>
           </div>
+          {!abroad && (
+            <>
+              <div className="two">
+                <label>
+                  IVA trasladado
+                  <input
+                    inputMode="decimal"
+                    maxLength={25}
+                    readOnly={!!xml}
+                    placeholder="Importe o 0"
+                    value={fiscal.vat ?? ''}
+                    onChange={(e) => change('vat', e.target.value)}
+                  />
+                  {!xml && (
+                    <small className="help">
+                      Déjalo vacío si aún no lo sabes; escribe 0 si la factura
+                      no lleva IVA.
+                    </small>
+                  )}
+                </label>
+                <label>
+                  IVA retenido
+                  <input
+                    inputMode="decimal"
+                    maxLength={25}
+                    readOnly={!!xml}
+                    placeholder="Importe o 0"
+                    value={fiscal.vatWithheld ?? ''}
+                    onChange={(e) => change('vatWithheld', e.target.value)}
+                  />
+                </label>
+              </div>
+              <div className="two">
+                <label>
+                  ISR retenido
+                  <input
+                    inputMode="decimal"
+                    maxLength={25}
+                    readOnly={!!xml}
+                    placeholder="Importe o 0"
+                    value={fiscal.isr ?? ''}
+                    onChange={(e) => change('isr', e.target.value)}
+                  />
+                  {!xml && (
+                    <small className="help">
+                      {direction === 'compra'
+                        ? 'Solo si tú le retuviste ISR al proveedor; si no, 0.'
+                        : 'Solo si tu cliente te retuvo ISR; si no, 0.'}
+                    </small>
+                  )}
+                </label>
+              </div>
+            </>
+          )}
           {fiscal.currency !== 'MXN' && (
             <label>
               Tipo de cambio a pesos
               <input
                 inputMode="decimal"
                 maxLength={25}
+                required={abroad}
                 readOnly={xmlRate}
                 placeholder="Ej. 17.25"
                 value={fiscal.exchangeRate ?? ''}
@@ -672,7 +751,7 @@ export default function ImportDialog({
               />
             </label>
           )}
-          {!xml && (
+          {!xml && !abroad && (
             <p className="hint">
               Puedes completar los impuestos después. Escribe 0 si el
               comprobante no los incluye.
@@ -714,7 +793,12 @@ export default function ImportDialog({
               />
             </label>
           )}
-          {xml ? (
+          {abroad ? (
+            <p className="hint">
+              Se registra pagado en la fecha de cobro, sin IVA acreditable y
+              fuera de tus impuestos. Sube el comprobante en PDF.
+            </p>
+          ) : xml ? (
             <p className="hint">
               Método de pago del CFDI:{' '}
               {fiscal.paymentMethod || 'no indicado (se toma como PUE)'}.

@@ -1,8 +1,8 @@
 // A foreign expense (servers, domains, APIs charged from abroad) has no
 // Mexican CFDI: it is stored as a purchase marked `extranjero`, with no taxes
 // and not creditable, so every tax calculation skips it (`isForeign`).
-import type { Details } from './model.ts'
-import { exchangeRateValid, taxAmount } from './model.ts'
+import type { Details, Entry } from './model.ts'
+import { exchangeRateValid, foreignTotals, taxAmount } from './model.ts'
 import { readDate } from './settings.ts'
 
 export type ForeignInput = {
@@ -61,4 +61,12 @@ export function foreignDetails(input: ForeignInput): Details {
       : {}),
     ...(linea ? { linea } : {}),
   }
+}
+
+// The line under the Compras total; null when the month has none.
+export function foreignNote(rows: Entry[]): string | null {
+  const amounts = foreignTotals(rows)
+  return amounts.length
+    ? 'Gastos del extranjero: ' + amounts.join(', ') + ' (fuera de impuestos)'
+    : null
 }

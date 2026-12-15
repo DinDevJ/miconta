@@ -1291,6 +1291,23 @@ tr.cancelled td.amount {
 .cancel-row input[type='date'] {
   width: auto;
 }
+/* Gastos del extranjero: casilla de captura y nota de la tarjeta Compras. */
+.foreign-check {
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: 10px;
+}
+.foreign-check input {
+  width: auto;
+  margin-top: 2px;
+}
+.foreign-check .help {
+  margin-top: 2px;
+}
+.summary-card .foreign-note {
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
 .complement-result {
   margin: 0 0 14px;
   padding-left: 18px;
@@ -1663,6 +1680,9 @@ textarea {
 }
 .register b small.chip.brand {
   color: var(--brand-text);
+}
+.register b small.chip.plain {
+  color: var(--ink-2);
 }
 td.amount {
   font-weight: 650;
