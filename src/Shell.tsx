@@ -142,8 +142,11 @@ export function TabBar(p: NavProps) {
   return (
     <nav className="tabbar" aria-label="Secciones">
       {items.map(({ label, icon: Icon, view }) => {
+        // Ventas, Compras and Por cobrar are filters of the monthly ledger.
         const active = view
-          ? !p.panel && p.view === view
+          ? !p.panel &&
+            (p.view === view ||
+              (view === 'Libro mensual' && listViews.includes(p.view)))
           : p.panel === 'ajustes' || p.panel === 'usuarios'
         return (
           <button
