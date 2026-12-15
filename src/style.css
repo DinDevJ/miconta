@@ -2713,6 +2713,7 @@ dialog .modal-head h2 {
   font-weight: 560;
   border-top: 1px solid var(--line);
   min-width: 8em;
+  overflow-wrap: anywhere;
 }
 .lineas-table td b {
   font-weight: 650;
@@ -2846,6 +2847,14 @@ dialog .modal-head h2 {
 .fin-name small {
   color: var(--ink-2);
   font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+/* Nombres largos sin espacios (hasta 60 letras) no desbordan en el celular. */
+.fin-name b,
+.fin-form label > span,
+.fin-line {
+  min-width: 0;
+  max-width: 100%;
   overflow-wrap: anywhere;
 }
 .fin-form .field-error {
