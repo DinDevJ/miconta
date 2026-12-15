@@ -507,6 +507,20 @@ button:active:not(:disabled) {
   max-width: 220px;
   color: var(--muted);
 }
+.register-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.line-filter {
+  width: auto;
+  max-width: 200px;
+  padding: 8px 10px;
+  background: var(--base);
+  border-radius: 7px;
+  font-weight: 420;
+}
 .search input {
   background: transparent;
   border: 0;
@@ -1017,6 +1031,14 @@ dd {
     align-items: stretch;
     flex-direction: column;
     gap: 9px;
+  }
+  .register-tools {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .line-filter {
+    max-width: none;
+    width: 100%;
   }
   .search {
     max-width: none;

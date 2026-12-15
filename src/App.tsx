@@ -50,7 +50,7 @@ import {
   refreshCierre,
   resetCierre,
 } from './Cierre'
-import ImportDialog, { Modal } from './ImportDialog'
+import ImportDialog, { LineaSelect, Modal } from './ImportDialog'
 import {
   cashWarning,
   dateLabel,
@@ -58,6 +58,7 @@ import {
   invoiceXml,
   isCancelled,
   isForeign,
+  lineaLabel,
   message,
   money,
   monthLabel,
@@ -230,6 +231,7 @@ function Detail({
       platform: entry.details.platform,
       category: entry.details.category,
       general: entry.details.general,
+      linea: entry.details.linea ?? '',
     })
   async function act(fn: () => Promise<void>) {
     setBusy(true)
@@ -273,6 +275,7 @@ function Detail({
           ],
           ['Plataforma', d.platform],
           ['Clasificación', d.category],
+          ['Línea de negocio', lineaLabel(entry)],
           ['Emisor', [d.issuer.name, d.issuer.rfc].filter(Boolean).join(' · ')],
           [
             'Receptor',
@@ -388,6 +391,11 @@ function Detail({
               ))}
             </select>
           </label>
+          <LineaSelect
+            lineas={settings.lineas}
+            value={labels.linea}
+            onChange={(linea) => setLabels({ ...labels, linea })}
+          />
           {entry.direction === 'venta' && (
             <label className="check">
               <input
@@ -424,6 +432,7 @@ function Detail({
               platform: d.platform,
               category: d.category,
               general: d.general,
+              linea: d.linea ?? '',
             })
             setEditing(true)
           }}
@@ -660,6 +669,8 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
     [error, setError] = useState('')
   const [reload, refresh] = useState(0),
     [search, setSearch] = useState(''),
+    // 'todas', 'sin' (no line) or 'l:' + the line's name.
+    [lineaFilter, setLineaFilter] = useState('todas'),
     [importing, setImporting] = useState(false),
     [selectedId, setSelected] = useState<string | null>(null)
   const [adminOpen, setAdminOpen] = useState(false),
@@ -782,21 +793,37 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
           ? outstanding
           : all
   const query = search.trim().toLocaleLowerCase('es')
+  // Only narrows the list; the month's tax figures never change with it.
+  // Lines from Configuración, then any other line saved on this month's rows.
+  const lineaOptions = [
+    ...new Set([
+      ...settings.lineas,
+      ...all.flatMap((e) => (e.details.linea ? [e.details.linea] : [])),
+      ...(lineaFilter.startsWith('l:') ? [lineaFilter.slice(2)] : []),
+    ]),
+  ]
   const filtered = group.filter(
     (e) =>
-      !query ||
-      [
-        partyName(e),
-        e.details.platform,
-        e.details.uuid,
-        ...e.details.lines.map((l) => l.description),
-      ].some((s) => s.toLocaleLowerCase('es').includes(query)),
+      (lineaFilter === 'todas' ||
+        (lineaFilter === 'sin'
+          ? !e.details.linea
+          : e.details.linea === lineaFilter.slice(2))) &&
+      (!query ||
+        [
+          partyName(e),
+          e.details.platform,
+          e.details.uuid,
+          e.details.linea ?? '',
+          ...e.details.lines.map((l) => l.description),
+        ].some((s) => s.toLocaleLowerCase('es').includes(query))),
   )
+  const narrowed = !!query || lineaFilter !== 'todas'
   function selectView(v: View) {
     setAdminOpen(false)
     setSettingsOpen(false)
     setView(v)
     setSearch('')
+    setLineaFilter('todas')
     setNotice('')
   }
   function selectMonth(m: string) {
@@ -1155,15 +1182,31 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                               : 'Facturas emitidas'}
                       </h2>
                     </div>
-                    <label className="search">
-                      <Search size={16} />
-                      <input
-                        aria-label="Buscar facturas"
-                        value={search}
-                        onChange={(e) => setSearch(e.target.value)}
-                        placeholder="Buscar factura…"
-                      />
-                    </label>
+                    <div className="register-tools">
+                      <select
+                        className="line-filter"
+                        aria-label="Filtrar por línea"
+                        value={lineaFilter}
+                        onChange={(e) => setLineaFilter(e.target.value)}
+                      >
+                        <option value="todas">Todas las líneas</option>
+                        <option value="sin">Sin línea</option>
+                        {lineaOptions.map((l) => (
+                          <option key={l} value={'l:' + l}>
+                            {l}
+                          </option>
+                        ))}
+                      </select>
+                      <label className="search">
+                        <Search size={16} />
+                        <input
+                          aria-label="Buscar facturas"
+                          value={search}
+                          onChange={(e) => setSearch(e.target.value)}
+                          placeholder="Buscar factura…"
+                        />
+                      </label>
+                    </div>
                   </div>
                   {error ? (
                     <div className="empty">
@@ -1186,20 +1229,20 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                         <FolderOpen size={30} />
                       </span>
                       <h3>
-                        {query
+                        {narrowed
                           ? 'Sin coincidencias'
                           : view === 'Por cobrar'
                             ? 'No hay cobros pendientes'
                             : 'Sin facturas este mes'}
                       </h3>
                       <p>
-                        {query
-                          ? 'Prueba con un proveedor, un concepto o un folio.'
+                        {narrowed
+                          ? 'Prueba con un proveedor, un concepto, un folio u otra línea.'
                           : view === 'Por cobrar'
                             ? 'Aquí aparecerán las ventas que marques por cobrar.'
                             : 'Importa un XML o PDF para registrar tu primera factura del periodo.'}
                       </p>
-                      {!query && view !== 'Por cobrar' && (
+                      {!narrowed && view !== 'Por cobrar' && (
                         <button
                           className="text-btn"
                           disabled={settingsState !== 'listo'}
@@ -1374,6 +1417,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
           userId={user.$id}
           rfc={settings.rfc}
           platforms={settings.plataformas}
+          lineas={settings.lineas}
           initial={
             view === 'Ventas' || view === 'Por cobrar' ? 'venta' : 'compra'
           }
@@ -1386,6 +1430,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
             setImporting(false)
             setView('Libro mensual')
             setSearch('')
+            setLineaFilter('todas')
             setMonth(m)
             refresh((n) => n + 1)
             refreshCierre()

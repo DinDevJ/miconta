@@ -35,7 +35,38 @@ import {
   type Fiscal,
   type Payment,
 } from './model'
-import { type Platforms } from './settings'
+import { platformOptions, type Platforms } from './settings'
+
+// Optional business line; a line removed from Configuración stays selectable
+// on the invoices that already have it.
+export function LineaSelect({
+  lineas,
+  value,
+  onChange,
+}: {
+  lineas: string[]
+  value: string
+  onChange: (linea: string) => void
+}) {
+  return (
+    <label>
+      Línea de negocio
+      <select
+        aria-label="Línea de negocio"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        <option value="">Sin línea</option>
+        {platformOptions(lineas, value).map((l) => (
+          <option key={l}>{l}</option>
+        ))}
+      </select>
+      {lineas.length === 0 && (
+        <small className="hint">Agrega tus líneas en Configuración</small>
+      )}
+    </label>
+  )
+}
 
 export function Modal({
   title,
@@ -85,6 +116,7 @@ type Props = {
   rfc: string
   initial: Direction
   platforms: Platforms
+  lineas: string[]
   close: () => void
   saved: (month: string) => void
   // A payment complement or the SAT ZIP changed invoices that may be in any
@@ -96,6 +128,7 @@ export default function ImportDialog({
   rfc,
   initial,
   platforms,
+  lineas,
   close,
   saved,
   complemented,
@@ -107,7 +140,8 @@ export default function ImportDialog({
   const [platform, setPlatform] = useState(platforms[initial][0]),
     [custom, setCustom] = useState('')
   const [category, setCategory] = useState(categories[0]),
-    [general, setGeneral] = useState(false)
+    [general, setGeneral] = useState(false),
+    [linea, setLinea] = useState('')
   const [method, setMethod] = useState<'PUE' | 'PPD'>('PUE'),
     [paidOn, setPaidOn] = useState(freshFiscal().issued),
     [description, setDescription] = useState('')
@@ -178,6 +212,7 @@ export default function ImportDialog({
         exchangeRate: fiscal.exchangeRate,
         platform: (platform === 'Otra' && custom.trim()) || platform,
         category,
+        linea,
       }
       const problem = foreignError(input)
       if (problem) {
@@ -253,6 +288,7 @@ export default function ImportDialog({
       category,
       general: direction === 'venta' && general,
       attachments: [],
+      ...(linea ? { linea } : {}),
     }
     setBusy(true)
     try {
@@ -793,6 +829,7 @@ export default function ImportDialog({
               />
             </label>
           )}
+          <LineaSelect lineas={lineas} value={linea} onChange={setLinea} />
           {abroad ? (
             <p className="hint">
               Se registra pagado en la fecha de cobro, sin IVA acreditable y

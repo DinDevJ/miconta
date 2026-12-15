@@ -2,10 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   readSettings, defaultPlatforms, platformError, rfcError, createToken, sha256Hex, platformOptions,
+  lineasError,
 } from '../src/settings.ts'
+import { lineaLabel } from '../src/model.ts'
 
 const initial = { rfc: '', regimen: '', plataformas: defaultPlatforms, apiToken: null, saldoInicial: null,
-  fechaAlta: '', ingresosAdicionales: [] }
+  fechaAlta: '', ingresosAdicionales: [], lineas: [] }
 
 test('readSettings usa valores iniciales con entradas inválidas', () => {
   assert.deepEqual(readSettings({}), initial)
@@ -81,4 +83,31 @@ test('readSettings descarta ingresos adicionales mal formados', () => {
   assert.deepEqual(readSettings({ ingresosAdicionales: [{ ...ok, anio: '26' }] }).ingresosAdicionales, [])
   assert.deepEqual(readSettings({ ingresosAdicionales: [{ ...ok, isrRetenido: '-1' }] }).ingresosAdicionales, [])
   assert.deepEqual(readSettings({ ingresosAdicionales: 'x' }).ingresosAdicionales, [])
+})
+
+test('readSettings lee las líneas de negocio sin valores por defecto', () => {
+  assert.deepEqual(readSettings({}).lineas, [])
+  assert.deepEqual(readSettings({ lineas: ['A', 'B'] }).lineas, ['A', 'B'])
+  assert.deepEqual(readSettings({ lineas: [' A ', 'B'] }).lineas, ['A', 'B'])
+  assert.deepEqual(readSettings({ lineas: ['A', 'a'] }).lineas, [])
+  assert.deepEqual(readSettings({ lineas: 'x' }).lineas, [])
+  assert.deepEqual(readSettings({ lineas: ['A', 5] }).lineas, [])
+})
+
+test('lineasError', () => {
+  assert.equal(lineasError([]), null)
+  assert.equal(lineasError(['TornoFit SaaS', 'Infraestructura Cloud']), null)
+  assert.notEqual(lineasError(['x'.repeat(61)]), null)
+  assert.notEqual(lineasError([' ']), null)
+  assert.notEqual(lineasError(['A', ' a ']), null)
+})
+
+test('lineaLabel', () => {
+  const entry = (linea) => ({
+    id: '1', issued: '2026-12-01', direction: 'venta', payment: 'cobrada',
+    details: linea === undefined ? {} : { linea },
+  })
+  assert.equal(lineaLabel(entry('TornoFit SaaS')), 'TornoFit SaaS')
+  assert.equal(lineaLabel(entry(undefined)), 'Sin línea')
+  assert.equal(lineaLabel(entry('')), 'Sin línea')
 })

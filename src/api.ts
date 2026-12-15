@@ -78,6 +78,7 @@ function cleanDetails(d: Details): Details {
     noAcreditable,
     cancelada: _cancelada,
     formaPago,
+    linea,
     ...rest
   } = d
   void paymentMethod, void exchangeRate, void _paidOn, void noAcreditable
@@ -92,6 +93,7 @@ function cleanDetails(d: Details): Details {
     ...(d.noAcreditable === true ? { noAcreditable: true } : {}),
     ...(isDate(fecha) ? { cancelada: { fecha } } : {}),
     ...formaPagoOf({ formaPago }),
+    ...(typeof linea === 'string' && linea.trim() ? { linea: linea.trim() } : {}),
     total: valid(d.total) ?? '0',
     vat: valid(d.vat),
     vatWithheld: valid(d.vatWithheld),
@@ -475,10 +477,14 @@ export async function saveSettings(patch: Partial<Settings>): Promise<Settings> 
   await account.updatePrefs({ prefs: merged })
   return readSettings(merged)
 }
-export type Labels = { platform: string; category: string; general: boolean }
+export type Labels = { platform: string; category: string; general: boolean; linea: string }
 export async function updateLabels(entry: Entry, labels: Labels): Promise<Entry> {
   const stored = await db.getRow({ ...table, rowId: entry.id })
-  const details: Details = { ...JSON.parse(stored.payload), ...labels }
+  const { linea, ...rest } = labels
+  const details: Details = { ...JSON.parse(stored.payload), ...rest }
+  // An empty line means "Sin línea": the key is removed, never stored blank.
+  if (linea.trim()) details.linea = linea.trim()
+  else delete details.linea
   await db.updateRow({
     ...table,
     rowId: entry.id,

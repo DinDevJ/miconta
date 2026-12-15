@@ -15,6 +15,7 @@ import {
   createToken,
   defaultPlatforms,
   ingresoError,
+  lineasError,
   normalizeRFC,
   platformError,
   readDate,
@@ -27,18 +28,29 @@ import {
 
 const API_URL = 'https://miconta.danaus.dev/api/v1/facturas'
 
-function PlatformList({
+// An ordered list of names edited in place and saved as a whole (platforms,
+// business lines).
+function NameList({
   title,
-  direction,
-  settings,
-  saved,
+  heading = true,
+  placeholder,
+  initial,
+  check,
+  store,
+  done,
+  defaults,
 }: {
   title: string
-  direction: Direction
-  settings: Settings
-  saved: (s: Settings) => void
+  // Platforms show their column title; a list alone under its section does not.
+  heading?: boolean
+  placeholder: string
+  initial: string[]
+  check: (list: string[]) => string | null
+  store: (list: string[]) => Promise<string[]>
+  done: string
+  defaults?: string[]
 }) {
-  const [list, setList] = useState<string[]>(settings.plataformas[direction]),
+  const [list, setList] = useState<string[]>(initial),
     [draft, setDraft] = useState(''),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
@@ -60,17 +72,13 @@ function PlatformList({
   }
   async function save() {
     const clean = list.map((p) => p.trim())
-    const problem = platformError(clean)
+    const problem = check(clean)
     if (problem) return setError(problem)
     setBusy(true)
     setError('')
     try {
-      const next = await saveSettings({
-        plataformas: { ...settings.plataformas, [direction]: clean },
-      })
-      setList(next.plataformas[direction])
-      saved(next)
-      setNotice('Plataformas guardadas.')
+      setList(await store(clean))
+      setNotice(done)
     } catch (e) {
       setError(message(e))
     } finally {
@@ -79,7 +87,7 @@ function PlatformList({
   }
   return (
     <div className="platform-list">
-      <h3>{title}</h3>
+      {heading && <h3>{title}</h3>}
       <ul>
         {list.map((p, i) => (
           <li key={i}>
@@ -121,7 +129,7 @@ function PlatformList({
       <div className="platform-add">
         <input
           aria-label={`Agregar a ${title}`}
-          placeholder="Nueva plataforma"
+          placeholder={placeholder}
           value={draft}
           maxLength={60}
           onChange={(e) => setDraft(e.target.value)}
@@ -141,13 +149,15 @@ function PlatformList({
         <button className="primary" disabled={busy} onClick={save}>
           Guardar
         </button>
-        <button
-          className="secondary"
-          disabled={busy}
-          onClick={() => edit([...defaultPlatforms[direction]])}
-        >
-          Restablecer
-        </button>
+        {defaults && (
+          <button
+            className="secondary"
+            disabled={busy}
+            onClick={() => edit([...defaults])}
+          >
+            Restablecer
+          </button>
+        )}
       </div>
       {error && (
         <p role="alert" className="error">
@@ -160,6 +170,36 @@ function PlatformList({
         </p>
       )}
     </div>
+  )
+}
+
+function PlatformList({
+  title,
+  direction,
+  settings,
+  saved,
+}: {
+  title: string
+  direction: Direction
+  settings: Settings
+  saved: (s: Settings) => void
+}) {
+  return (
+    <NameList
+      title={title}
+      placeholder="Nueva plataforma"
+      initial={settings.plataformas[direction]}
+      check={platformError}
+      store={async (clean) => {
+        const next = await saveSettings({
+          plataformas: { ...settings.plataformas, [direction]: clean },
+        })
+        saved(next)
+        return next.plataformas[direction]
+      }}
+      done="Plataformas guardadas."
+      defaults={defaultPlatforms[direction]}
+    />
   )
 }
 
@@ -675,6 +715,27 @@ export function SettingsPanel({
           <PlatformList title="Ventas" direction="venta" settings={settings} saved={saved} />
           <PlatformList title="Compras" direction="compra" settings={settings} saved={saved} />
         </div>
+      </section>
+
+      <section className="panel">
+        <h2>Líneas de negocio</h2>
+        <p className="hint">
+          Los proyectos o áreas de tu negocio, por ejemplo TornoFit SaaS o
+          Infraestructura Cloud. Te sirven para ver cuánto deja cada uno.
+        </p>
+        <NameList
+          title="Líneas"
+          heading={false}
+          placeholder="Nueva línea"
+          initial={settings.lineas}
+          check={lineasError}
+          store={async (clean) => {
+            const next = await saveSettings({ lineas: clean })
+            saved(next)
+            return next.lineas
+          }}
+          done="Líneas guardadas."
+        />
       </section>
 
       <IngresosAdicionales settings={settings} saved={saved} />

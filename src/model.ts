@@ -51,6 +51,7 @@ export const isCancelled = (e: Entry) => !!e.details.cancelada
 // Foreign expenses are skipped by every tax calculation, like cancelled rows.
 export const isForeign = (e: Entry) =>
   e.direction === 'compra' && e.details.extranjero === true
+export const lineaLabel = (e: Entry) => e.details.linea || 'Sin línea'
 // The invoice's own XML; a payment complement attached later
 // (`complemento-<uuid8>.xml`) is never read as the invoice.
 export const invoiceXml = (attachments: Attachment[]) =>

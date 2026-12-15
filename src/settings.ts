@@ -10,6 +10,7 @@ export type Settings = {
   saldoInicial: { mes: string; monto: string } | null
   fechaAlta: string
   ingresosAdicionales: IngresoAdicional[]
+  lineas: string[]
 }
 
 export const tiposIngreso = ['Intereses', 'Sueldos y salarios'] as const
@@ -51,6 +52,25 @@ export function platformError(list: string[]): string | null {
     seen.add(key)
   }
   return null
+}
+
+// Business lines may be an empty list; same rules as platforms otherwise.
+export function lineasError(list: string[]): string | null {
+  const seen = new Set<string>()
+  for (const raw of list) {
+    const name = raw.trim()
+    if (name.length < 1 || name.length > 60) return 'Cada línea debe tener de 1 a 60 caracteres.'
+    const key = name.toLowerCase()
+    if (seen.has(key)) return 'Hay líneas repetidas.'
+    seen.add(key)
+  }
+  return null
+}
+
+function readLineas(value: unknown): string[] {
+  if (!Array.isArray(value) || !value.every((v) => typeof v === 'string')) return []
+  const list = value as string[]
+  return lineasError(list) === null ? list.map((v) => v.trim()) : []
 }
 
 // A real calendar date as YYYY-MM-DD, or ''.
@@ -127,6 +147,7 @@ export function readSettings(prefs: unknown): Settings {
         : null,
     fechaAlta: readDate(p.fechaAlta),
     ingresosAdicionales: readIngresos(p.ingresosAdicionales),
+    lineas: readLineas(p.lineas),
   }
 }
 
