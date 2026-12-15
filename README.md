@@ -44,6 +44,27 @@ La vista **Libro anual**, junto a *Libro mensual*, muestra el año elegido con e
   - **Excel** `MiConta_Anual_<año>.xlsx`, con las hojas `Resumen_Anual` (tabla, Total y simulación), `Ingresos_Emitidos` y `Gastos_Recibidos` (facturas emitidas en el año; notas de crédito en negativo). En gastos, una compra no acreditable conserva su IVA y acredita $0.
   - **Respaldo ZIP** `MiConta_Respaldo_<año>.zip`, con una carpeta por mes de emisión (`05_Mayo`) y las subcarpetas `01_Emitidas_XML_PDF`, `02_Recibidas_XML_PDF` y `03_Acuses_y_Pagos_SAT` (acuses y `pagos.txt` con la fecha y el folio de pago). Un archivo que no se descarga no corta el respaldo: se anota en `errores.txt` y se avisa al terminar.
 
+## Finanzas del negocio
+
+Estas herramientas responden si el negocio va bien, no cuánto pagas al SAT. Ninguna cambia una cifra fiscal.
+
+- **Gastos del extranjero:** en **Subir factura**, elige compra, carga el PDF del cobro y marca **Gasto del extranjero (sin factura mexicana)**. Sirve para servidores, dominios o APIs que te cobran desde otro país. Captura el proveedor, el concepto, la fecha del cobro y el total. La moneda es MXN por omisión (captura lo que te cobró tu banco en pesos); si eliges otra, el tipo de cambio es obligatorio. Se guarda como compra pagada en esa fecha, sin IVA ni ISR, no acreditable y con el chip **Extranjero**.
+  - Cuenta para tu flujo de dinero, pero queda fuera de todo cálculo fiscal: total de Compras, IVA acumulado, pago mensual al SAT (IVA e ISR), libro anual, simulador y gráficas del mes y de Inicio. Bajo el total de Compras se muestra aparte: "Gastos del extranjero: … (fuera de impuestos)".
+  - En el Excel aparece con estatus `Extranjero` e importes en 0. En el respaldo ZIP sus archivos van en la carpeta `03_Gastos_extranjero` del mes.
+  - La marca no se puede quitar ni poner después de capturar. Para corregir, borra el gasto y captúralo de nuevo.
+- **Líneas de negocio:** son los proyectos o áreas de tu negocio. Se definen en **Configuración › Líneas de negocio** (de 1 a 60 caracteres, sin repetidas; la lista puede quedar vacía). Cada venta y compra, extranjeras incluidas, tiene un selector **Línea de negocio** opcional en la captura y en el detalle; sin valor queda en **Sin línea**. En el Libro mensual, el filtro junto al buscador solo reduce la lista: los totales del mes no cambian. Si borras una línea de Configuración, las facturas que ya la tienen la conservan.
+- **Por línea de negocio** (Libro mensual, con las gráficas del mes): por cada línea, los ingresos cobrados y los gastos pagados en el mes, sin IVA y en MXN (un gasto extranjero cuenta por su total), y la utilidad. Usa la fecha de pago, como el cierre de IVA. Las facturas sin tipo de cambio o con impuestos pendientes no se suman y se avisa cuántas son. El pago al SAT no se reparte entre líneas.
+- **Flujo libre real** (Inicio): lo que te quedó en el mes después de pagar: Cobrado − Proveedores − Extranjero − SAT, en MXN, con el chip **Positivo** o **Negativo**, el acumulado de enero al mes elegido y una gráfica de los últimos 6 meses.
+  - Usa el total con IVA, porque es el dinero que entró o salió, en el mes de la fecha de pago. Las facturas por cobrar o por pagar no cuentan, las notas de crédito restan y las canceladas quedan fuera.
+  - Las facturas en otra moneda sin tipo de cambio no se suman y se avisa cuántas son.
+  - **SAT** suma cada acuse marcado como pagado con fecha de pago y folio, incluidas las complementarias, en el mes de su pago en banco.
+- **Finanzas** (menú lateral; en celular reemplaza a *Cobros* en la barra inferior, y *Por cobrar* sigue en el selector del Libro mensual y en Inicio): tus cuentas y apartados (cajitas) con el saldo que ves en la app de tu banco. miconta no se conecta a tus bancos ni te pide tus claves. Solo pesos mexicanos.
+  - Cada cuenta tiene nombre, institución y tipo (cuenta o apartado). Un apartado puede tener cuenta madre, que solo lo agrupa en pantalla. La marca **Apartado para impuestos** señala el dinero guardado para el SAT.
+  - **Actualizar saldos** pide el mes (el actual por omisión; no acepta meses futuros) y un monto por cuenta. Se guarda un saldo por cuenta por mes. En una cuenta con apartados escribe el saldo disponible, sin contar sus apartados: cada uno se suma aparte.
+  - El resumen muestra el total, lo que está en apartados y el apartado para impuestos frente al próximo pago al SAT de Inicio: "Te alcanza" o "Te faltan $X", marcado "provisional" si el mes del pago sigue en curso.
+  - La evolución del total cubre hasta 12 meses. Un mes sin saldo usa el último de cada cuenta, y una cuenta empieza a contar desde su primer saldo.
+  - Borrar una cuenta borra su historial; sus apartados se quedan, sin cuenta madre. Todo se guarda en las preferencias de tu cuenta de Appwrite (`prefs.finanzas`).
+
 ## Apariencia
 
 La app sigue el diseño de una app de banco y tiene modo claro y oscuro. La preferencia de tema (`Sistema`, `Claro` u `Oscuro`) se guarda solo en el dispositivo (`localStorage['miconta-tema']`), se cambia con el botón de la barra superior o en **Configuración › Apariencia**, y se aplica antes de que cargue React para evitar parpadeos.
@@ -59,9 +80,14 @@ npm run build
 node tests/visual/capturas.mjs /ruta/de/salida                 # todas las vistas
 node tests/visual/capturas.mjs /ruta/de/salida inicio mensual  # solo algunas
 COMPLETA=1 node tests/visual/capturas.mjs /ruta/de/salida      # página completa
+SIN_EXTRANJERO=1 node tests/visual/capturas.mjs /ruta/de/salida # datos sin gastos del extranjero
+node tests/visual/capturas.mjs --cifras                         # cifras fiscales visibles, en JSON
+node tests/visual/capturas.mjs --comprobar                      # cifras idénticas con y sin extranjeros
 ```
 
-Vistas: `acceso`, `inicio`, `mensual` (incluye `mensual-graficas-*`), `anual` y `configuracion`. En las capturas de página completa en celular, la barra inferior fija aparece a media página: es un artefacto de la captura.
+Vistas: `acceso`, `inicio`, `mensual` (incluye `mensual-graficas-*`), `anual`, `finanzas` y `configuracion`. `finanzas` siempre se captura en página completa; también abre **Actualizar saldos** (`finanzas-saldos-*`) y guarda un saldo, que la simulación de las preferencias conserva en memoria. En las capturas de página completa en celular, la barra inferior fija aparece a media página: es un artefacto de la captura.
+
+Los datos falsos traen dos líneas de negocio, un gasto extranjero en USD con tipo de cambio y otro en MXN, un acuse pagado con folio, y una cuenta con un apartado hijo y un apartado para impuestos, con saldos en 3 meses. `--cifras` lee las cifras fiscales que se ven en pantalla: Inicio (próximo pago al SAT, Ventas, Compras, Por cobrar), Compras, Ventas, IVA acumulado y A pagar al SAT de los 6 meses del Libro mensual, y la tabla, el simulador y los avisos del Libro anual. No lee los conteos de comprobantes, porque un gasto extranjero se lista entre las compras. `--comprobar` corre `--cifras` con y sin `SIN_EXTRANJERO=1` y falla si alguna cifra cambia o si los datos no traen gastos extranjeros.
 
 ## Desarrollo
 

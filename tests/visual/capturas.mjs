@@ -1,7 +1,11 @@
 // Arnés visual: sirve dist/ con los encabezados de vercel.json, simula Appwrite
 // con datos falsos y guarda capturas claro/oscuro × escritorio/móvil.
 //   node tests/visual/capturas.mjs <dirSalida> [vista...]
+//   node tests/visual/capturas.mjs --cifras      imprime en JSON las cifras fiscales visibles
+//   node tests/visual/capturas.mjs --comprobar   corre --cifras con y sin SIN_EXTRANJERO=1
+//                                                y falla si las cifras fiscales no son idénticas
 // Con COMPLETA=1 captura la página completa en vez de solo la ventana.
+// Con SIN_EXTRANJERO=1 los datos no traen gastos del extranjero.
 // Falla (código ≠ 0) si la consola registra una violación de CSP o un error.
 import { createServer } from 'node:http'
 import { spawnSync } from 'node:child_process'
@@ -9,19 +13,61 @@ import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
-import { acuses, filas, prefs, usuario } from './datos.mjs'
+import { acuses, filas, preferencias, usuario } from './datos.mjs'
 
 // Playwright viene preinstalado (NODE_PATH); ESM no lo resuelve, CommonJS sí.
 const { chromium } = createRequire(import.meta.url)('playwright')
 
-const raiz = resolve(fileURLToPath(import.meta.url), '../../..')
+const script = fileURLToPath(import.meta.url)
+const raiz = resolve(script, '../../..')
 const dist = join(raiz, 'dist')
 const [salida, ...pedidas] = process.argv.slice(2)
 if (!salida) {
-  console.error('Uso: node tests/visual/capturas.mjs <dirSalida> [vista...]')
+  console.error('Uso: node tests/visual/capturas.mjs <dirSalida> [vista...] | --cifras | --comprobar')
   process.exit(2)
 }
-mkdirSync(salida, { recursive: true })
+
+// Las cifras fiscales deben ser idénticas con y sin gastos del extranjero:
+// un gasto extranjero es dinero real, pero nunca entra en la base fiscal.
+if (salida === '--comprobar') {
+  const correr = (sin) => {
+    const r = spawnSync(process.execPath, [script, '--cifras'], {
+      cwd: raiz,
+      env: { ...process.env, SIN_EXTRANJERO: sin ? '1' : '' },
+      stdio: ['ignore', 'pipe', 'inherit'],
+      encoding: 'utf8',
+    })
+    if (r.status !== 0) {
+      console.error(`FALLO: --cifras ${sin ? 'sin' : 'con'} gastos del extranjero terminó con código ${r.status}`)
+      process.exit(1)
+    }
+    return JSON.parse(r.stdout)
+  }
+  const con = correr(false)
+  const sin = correr(true)
+  const diferencias = []
+  const comparar = (a, b, ruta) => {
+    if (a && b && typeof a === 'object' && typeof b === 'object') {
+      for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) comparar(a[k], b[k], `${ruta}.${k}`)
+    } else if (JSON.stringify(a) !== JSON.stringify(b))
+      diferencias.push(`${ruta}: con ${JSON.stringify(a)} / sin ${JSON.stringify(b)}`)
+  }
+  comparar(con.cifras, sin.cifras, 'cifras')
+  // Si los datos no trajeran extranjeros, la comparación no probaría nada.
+  if (!con.extranjero.length) diferencias.push('los datos con extranjeros no muestran "Gastos del extranjero" en ningún mes')
+  if (sin.extranjero.length) diferencias.push('con SIN_EXTRANJERO=1 todavía aparecen gastos del extranjero: ' + sin.extranjero.join(' | '))
+  if (diferencias.length) {
+    console.error('FALLO: las cifras fiscales cambian con los gastos del extranjero:\n  ' + diferencias.join('\n  '))
+    process.exit(1)
+  }
+  const cuenta = (v) => (v && typeof v === 'object' ? Object.values(v).reduce((n, x) => n + cuenta(x), 0) : 1)
+  console.log(`ok: ${cuenta(con.cifras)} cifras fiscales idénticas con y sin gastos del extranjero (${con.extranjero.join(' | ')})`)
+  process.exit(0)
+}
+const modoCifras = salida === '--cifras'
+// En --cifras la salida estándar es solo el JSON; los avisos van a stderr.
+const informar = modoCifras ? console.error : console.log
+if (!modoCifras) mkdirSync(salida, { recursive: true })
 
 if (!existsSync(join(dist, 'index.html'))) {
   const r = spawnSync('npx', ['vite', 'build'], { cwd: raiz, stdio: 'inherit' })
@@ -57,8 +103,8 @@ const servidor = createServer((req, res) => {
 await new Promise((ok) => servidor.listen(0, '127.0.0.1', ok))
 const origen = `http://127.0.0.1:${servidor.address().port}`
 
-const vistas = ['acceso', 'inicio', 'mensual', 'anual', 'configuracion']
-const elegidas = pedidas.length ? pedidas : vistas
+const vistas = ['acceso', 'inicio', 'mensual', 'anual', 'finanzas', 'configuracion']
+const elegidas = modoCifras ? [] : pedidas.length ? pedidas : vistas
 for (const v of elegidas) if (!vistas.includes(v)) throw new Error(`Vista desconocida: ${v}`)
 const temas = ['claro', 'oscuro']
 const tamanos = { escritorio: { width: 1360, height: 900 }, movil: { width: 390, height: 844 } }
@@ -66,6 +112,9 @@ const tamanos = { escritorio: { width: 1360, height: 900 }, movil: { width: 390,
 const hoy = new Date()
 const todas = filas(hoy)
 const lista = acuses(hoy)
+// Veces que la app guardó preferencias (PATCH /account/prefs); cada página
+// guarda su propia copia en `simular`, así que guardar funciona y no se cuela a otra captura.
+let guardados = 0
 
 function consulta(url, tabla) {
   // El SDK manda queries[0], queries[1]…
@@ -83,6 +132,7 @@ function consulta(url, tabla) {
 }
 
 async function simular(page, sesion) {
+  let prefs = structuredClone(preferencias(hoy))
   const json = (route, status, body) =>
     route.fulfill({
       status,
@@ -106,14 +156,19 @@ async function simular(page, sesion) {
       })
     if (ruta === '/account' && req.method() === 'GET')
       return sesion ? json(route, 200, { ...usuario, prefs }) : json(route, 401, { message: 'No hay sesión', code: 401, type: 'general_unauthorized_scope' })
-    if (ruta === '/account/prefs') return json(route, 200, prefs)
+    if (ruta === '/account/prefs' && req.method() === 'GET') return json(route, 200, prefs)
+    if (ruta === '/account/prefs' && req.method() === 'PATCH') {
+      prefs = structuredClone(req.postDataJSON().prefs)
+      guardados++
+      return json(route, 200, { ...usuario, prefs })
+    }
     let m = ruta.match(/^\/tablesdb\/miconta\/tables\/(facturas|acuses)\/rows$/)
     if (m && req.method() === 'GET') {
       const rows = consulta(req.url(), m[1] === 'facturas' ? todas : lista)
       return json(route, 200, { total: rows.length, rows })
     }
     if (/\/(functions|storage)\//.test(ruta)) return json(route, 404, { message: 'No simulado', code: 404 })
-    console.info(`[arnés] ruta sin simular: ${req.method()} ${url.pathname}`)
+    informar(`[arnés] ruta sin simular: ${req.method()} ${url.pathname}`)
     return json(route, 404, { message: 'No simulado', code: 404 })
   })
 }
@@ -129,9 +184,9 @@ async function abrir(page, vista) {
   await page.locator('nav.side, nav.tabbar').filter({ visible: true }).first().waitFor({ timeout: 10000 }).catch(() => {
     throw new Error('no apareció la navegación (barra lateral o barra inferior)')
   })
-  const nombre = { inicio: null, mensual: 'Libro mensual', anual: 'Libro anual' }[vista]
+  const nombre = { inicio: null, mensual: 'Libro mensual', anual: 'Libro anual', finanzas: 'Finanzas' }[vista]
   // En móvil la barra inferior usa nombres cortos.
-  const boton = { mensual: /^(Libro mensual|Mensual)$/, anual: /^(Libro anual|Anual)$/ }[vista]
+  const boton = { mensual: /^(Libro mensual|Mensual)$/, anual: /^(Libro anual|Anual)$/, finanzas: /^Finanzas$/ }[vista]
   if (vista === 'configuracion') {
     await page.getByRole('button', { name: /configuraci|ajustes/i }).first().click()
     await page.locator('.settings-page').waitFor()
@@ -144,9 +199,132 @@ async function abrir(page, vista) {
   }
 }
 
+// Abre «Actualizar saldos», lo captura y guarda un saldo nuevo de la primera
+// cuenta: el mock de PATCH /account/prefs debe conservarlo y la vista mostrarlo.
+async function revisarSaldos(page, archivo, problemas) {
+  const antes = guardados
+  try {
+    await page.getByRole('button', { name: 'Actualizar saldos' }).click({ timeout: 5000 })
+    const dialogo = page.getByRole('dialog', { name: 'Actualizar saldos' })
+    await dialogo.waitFor({ timeout: 5000 })
+    await page.waitForTimeout(300)
+    await page.screenshot({ path: archivo, fullPage: true })
+    await dialogo.getByLabel(/^Cuenta Demo/).fill('30000')
+    await dialogo.getByRole('button', { name: 'Guardar saldos' }).click()
+    await dialogo.waitFor({ state: 'hidden', timeout: 5000 })
+    await page.locator('.fin-list').getByText('$30,000.00').first().waitFor({ timeout: 5000 })
+  } catch (e) {
+    problemas.push('no se pudo guardar en «Actualizar saldos»: ' + String(e.message).split('\n')[0])
+    return
+  }
+  if (guardados === antes) problemas.push('«Actualizar saldos» no llamó a PATCH /account/prefs')
+  else console.log(`ok ${archivo} (saldo guardado)`)
+}
+
+// Lee hasta que dos lecturas seguidas coincidan; `leer` devuelve null mientras carga.
+async function estable(page, leer, que) {
+  let previo = null
+  for (let i = 0; i < 60; i++) {
+    const actual = JSON.stringify(await leer())
+    if (actual !== 'null' && actual === previo) return JSON.parse(actual)
+    previo = actual
+    await page.waitForTimeout(300)
+  }
+  throw new Error(`las cifras de ${que} no terminaron de cargar`)
+}
+const cargando = /Cargando|Calculando/
+
+// Cifras fiscales visibles. Los conteos de comprobantes no entran: un gasto
+// extranjero se lista entre las compras, pero no es un CFDI ni suma impuestos.
+async function cifras(page) {
+  const resultado = { inicio: null, mensual: {}, anual: null }
+  const extranjero = []
+
+  await abrir(page, 'inicio')
+  resultado.inicio = await estable(page, () => page.evaluate((patron) => {
+    const raiz = document.querySelector('.inicio')
+    const hero = raiz?.querySelector('.hero-pago')
+    if (!raiz || !hero || new RegExp(patron).test(hero.innerText) || [...raiz.querySelectorAll('.card.stat')].some((c) => new RegExp(patron).test(c.innerText))) return null
+    return {
+      proximoPago: hero.innerText.trim().split('\n').map((t) => t.trim()).filter(Boolean),
+      tarjetas: [...raiz.querySelectorAll('.card.stat')].map((c) => ({
+        nombre: c.querySelector('.stat-head')?.textContent.trim(),
+        montos: [...c.querySelectorAll('.stat-val > span')].map((x) => x.textContent.trim()),
+      })),
+    }
+  }, cargando.source), 'Inicio')
+
+  // Los meses de datos.mjs, del actual hacia atrás.
+  const meses = 6
+  await abrir(page, 'mensual')
+  for (let i = 0; i < meses; i++) {
+    const leido = await estable(page, () => page.evaluate((patron) => {
+      const resumen = document.querySelector('.body > .summary')
+      const mes = document.querySelector('.period .month')?.textContent.trim()
+      if (!resumen || !mes || new RegExp(patron).test(resumen.innerText)) return null
+      return {
+        mes,
+        tarjetas: [...resumen.querySelectorAll(':scope > .summary-card')].map((c) => ({
+          nombre: c.querySelector('b')?.textContent.trim(),
+          montos: [...c.querySelectorAll('.metric-amount')].map((x) => x.textContent.trim()),
+          nota: [...c.querySelectorAll('small:not(.foreign-note)')]
+            .map((x) => x.textContent.trim())
+            .filter((t) => !/^\d+ comprobantes?$/.test(t)),
+        })),
+        extranjero: [...resumen.querySelectorAll('.foreign-note')].map((x) => `${mes}: ${x.textContent.trim()}`),
+      }
+    }, cargando.source), 'Libro mensual')
+    resultado.mensual[leido.mes] = leido.tarjetas
+    extranjero.push(...leido.extranjero)
+    if (i < meses - 1) {
+      await page.getByRole('button', { name: 'Mes anterior' }).first().click()
+      await page.waitForFunction((m) => document.querySelector('.period .month')?.textContent.trim() !== m, leido.mes)
+    }
+  }
+
+  await abrir(page, 'anual')
+  resultado.anual = await estable(page, () => page.evaluate((patron) => {
+    const tabla = document.querySelector('.annual-table')
+    const main = document.querySelector('main') ?? document.body
+    if (!tabla || new RegExp(patron).test(main.innerText)) return null
+    return {
+      anio: document.querySelector('.annual-title .month')?.textContent.trim(),
+      simulador: [...document.querySelectorAll('.annual-sim .summary-card')].map((c) => [
+        c.querySelector('b')?.textContent.trim(),
+        c.querySelector('.metric-amount')?.textContent.trim(),
+      ]),
+      // Sin la última columna (el botón de cada mes).
+      filas: [...tabla.querySelectorAll('tbody tr')].map((tr) => [...tr.cells].slice(0, -1).map((td) => td.innerText.trim())),
+      avisos: [...main.querySelectorAll('.error')].map((x) => x.textContent.trim()),
+    }
+  }, cargando.source), 'Libro anual')
+
+  return { cifras: resultado, extranjero }
+}
+
 const navegador = await chromium.launch()
 let fallos = 0
 try {
+  if (modoCifras) {
+    const ctx = await navegador.newContext({ viewport: tamanos.escritorio, deviceScaleFactor: 1, colorScheme: 'light', locale: 'es-MX' })
+    const page = await ctx.newPage()
+    const problemas = []
+    page.on('console', (m) => {
+      if (m.type() === 'error') problemas.push(`console.error: ${m.text()}`)
+      else if (/content security policy/i.test(m.text())) problemas.push(`CSP: ${m.text()}`)
+    })
+    page.on('pageerror', (e) => problemas.push(`pageerror: ${e.message}`))
+    await simular(page, true)
+    try {
+      const leido = await cifras(page)
+      if (problemas.length) throw new Error(problemas.join('\n  '))
+      process.stdout.write(JSON.stringify(leido, null, 2) + '\n')
+    } catch (e) {
+      fallos++
+      console.error(`FALLO cifras: ${e.message}`)
+    }
+    await ctx.close()
+  }
   for (const vista of elegidas) {
     for (const tema of temas) {
       for (const [tam, viewport] of Object.entries(tamanos)) {
@@ -176,22 +354,29 @@ try {
         await page.waitForLoadState('networkidle').catch(() => {})
         await page.waitForTimeout(400)
         // Pasa el puntero por la gráfica para revisar el tooltip con la CSP.
-        if (vista === 'inicio') {
-          const grafica = page.locator('.g-plot .recharts-surface').first()
+        const graficas = {
+          inicio: ['.g-plot .recharts-surface', 'la gráfica de ventas y compras'],
+          finanzas: ['.fin-wide .g-plot .recharts-surface', 'la gráfica de evolución del total'],
+        }
+        if (graficas[vista]) {
+          const [selector, nombre] = graficas[vista]
+          const grafica = page.locator(selector).first()
           await grafica.waitFor({ timeout: 5000 }).catch(() => {})
           const caja = await grafica.boundingBox().catch(() => null)
-          if (!caja) problemas.push('no apareció la gráfica de ventas y compras')
+          if (!caja) problemas.push(`no apareció ${nombre}`)
           else {
             await grafica.hover({ position: { x: caja.width * 0.92, y: caja.height * 0.6 } })
             const tip = await page.locator('.g-tip').first().waitFor({ timeout: 3000 }).then(() => true, () => false)
-            if (!tip) problemas.push('la gráfica no mostró el tooltip')
+            if (!tip) problemas.push(`${nombre} no mostró el tooltip`)
             await page.mouse.move(0, 0)
             await page.evaluate(() => window.scrollTo(0, 0))
             await page.waitForTimeout(300)
           }
         }
         const archivo = join(salida, `${vista}-${tema}-${tam}.png`)
-        await page.screenshot({ path: archivo, fullPage: process.env.COMPLETA === '1' })
+        // Finanzas y su diálogo van siempre en página completa.
+        await page.screenshot({ path: archivo, fullPage: process.env.COMPLETA === '1' || vista === 'finanzas' })
+        if (vista === 'finanzas') await revisarSaldos(page, join(salida, `finanzas-saldos-${tema}-${tam}.png`), problemas)
         // Gráficas del mes: en móvil están plegadas; hay que abrirlas y esperar a Recharts.
         if (vista === 'mensual') {
           const ver = page.getByRole('button', { name: 'Ver gráficas del mes' })
