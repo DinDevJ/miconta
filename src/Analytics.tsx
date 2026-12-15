@@ -74,12 +74,12 @@ function ActivityPlot({
             {(['compra', 'venta'] as const).map((k) => (
               <linearGradient key={k} id={id + k} x1="0" y1="0" x2="0" y2="1">
                 <stop
-                  stopColor={k === 'venta' ? '#39deed' : '#b176ff'}
+                  style={{ stopColor: k === 'venta' ? 'var(--s1)' : 'var(--s2)' }}
                   stopOpacity=".3"
                 />
                 <stop
                   offset="1"
-                  stopColor={k === 'venta' ? '#39deed' : '#b176ff'}
+                  style={{ stopColor: k === 'venta' ? 'var(--s1)' : 'var(--s2)' }}
                   stopOpacity=".015"
                 />
               </linearGradient>
@@ -98,7 +98,7 @@ function ActivityPlot({
                 />
                 <path
                   fill="none"
-                  stroke={k === 'venta' ? '#47deee' : '#c296ff'}
+                  style={{ stroke: k === 'venta' ? 'var(--s1)' : 'var(--s2)' }}
                   strokeWidth="2"
                   strokeDasharray={k === 'compra' ? '3 4' : undefined}
                   strokeLinecap="round"

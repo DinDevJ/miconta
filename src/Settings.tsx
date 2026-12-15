@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ArrowDown, ArrowUp, Copy, KeyRound, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { saveSettings } from './api'
+import { TemaSelector } from './Tema'
 import {
   message,
   money,
@@ -516,6 +517,14 @@ export function SettingsPanel({
           Volver al libro
         </button>
       </div>
+
+      <section className="panel">
+        <h2>Apariencia</h2>
+        <p className="hint">
+          Se guarda solo en este dispositivo. «Sistema» sigue el modo claro u oscuro del equipo.
+        </p>
+        <TemaSelector />
+      </section>
 
       <section className="panel">
         <h2>Plataformas de venta y de compra</h2>

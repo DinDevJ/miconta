@@ -1,0 +1,171 @@
+// Arnés visual: sirve dist/ con los encabezados de vercel.json, simula Appwrite
+// con datos falsos y guarda capturas claro/oscuro × escritorio/móvil.
+//   node tests/visual/capturas.mjs <dirSalida> [vista...]
+// Falla (código ≠ 0) si la consola registra una violación de CSP o un error.
+import { createServer } from 'node:http'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { extname, join, normalize, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
+import { acuses, filas, prefs, usuario } from './datos.mjs'
+
+// Playwright viene preinstalado (NODE_PATH); ESM no lo resuelve, CommonJS sí.
+const { chromium } = createRequire(import.meta.url)('playwright')
+
+const raiz = resolve(fileURLToPath(import.meta.url), '../../..')
+const dist = join(raiz, 'dist')
+const [salida, ...pedidas] = process.argv.slice(2)
+if (!salida) {
+  console.error('Uso: node tests/visual/capturas.mjs <dirSalida> [vista...]')
+  process.exit(2)
+}
+mkdirSync(salida, { recursive: true })
+
+if (!existsSync(join(dist, 'index.html'))) {
+  const r = spawnSync('npx', ['vite', 'build'], { cwd: raiz, stdio: 'inherit' })
+  if (r.status !== 0) process.exit(r.status ?? 1)
+}
+
+const vercel = JSON.parse(readFileSync(join(raiz, 'vercel.json'), 'utf8'))
+const cabeceras = Object.fromEntries(vercel.headers[0].headers.map((h) => [h.key, h.value]))
+const tipos = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.json': 'application/json',
+  '.wasm': 'application/wasm',
+}
+const servidor = createServer((req, res) => {
+  const ruta = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname))
+  let archivo = join(dist, ruta)
+  if (!archivo.startsWith(dist) || !existsSync(archivo) || statSync(archivo).isDirectory())
+    archivo = join(dist, 'index.html')
+  res.writeHead(200, { ...cabeceras, 'Content-Type': tipos[extname(archivo)] ?? 'application/octet-stream' })
+  res.end(readFileSync(archivo))
+})
+await new Promise((ok) => servidor.listen(0, '127.0.0.1', ok))
+const origen = `http://127.0.0.1:${servidor.address().port}`
+
+const vistas = ['acceso', 'inicio', 'mensual', 'anual', 'configuracion']
+const elegidas = pedidas.length ? pedidas : vistas
+for (const v of elegidas) if (!vistas.includes(v)) throw new Error(`Vista desconocida: ${v}`)
+const temas = ['claro', 'oscuro']
+const tamanos = { escritorio: { width: 1360, height: 900 }, movil: { width: 390, height: 844 } }
+
+const hoy = new Date()
+const todas = filas(hoy)
+const lista = acuses(hoy)
+
+function consulta(url, tabla) {
+  const qs = new URL(url).searchParams.getAll('queries[]').map((q) => JSON.parse(q))
+  let rows = tabla
+  for (const q of qs) {
+    if (q.attribute !== 'month') continue
+    if (q.method === 'equal') rows = rows.filter((r) => q.values.includes(r.month))
+    if (q.method === 'between') rows = rows.filter((r) => r.month >= q.values[0] && r.month <= q.values[1])
+  }
+  if (qs.some((q) => q.method === 'cursorAfter')) rows = []
+  return rows
+}
+
+async function simular(page, sesion) {
+  const json = (route, status, body) =>
+    route.fulfill({
+      status,
+      contentType: 'application/json',
+      headers: { 'access-control-allow-origin': origen, 'access-control-allow-credentials': 'true' },
+      body: JSON.stringify(body),
+    })
+  await page.route('https://*.cloud.appwrite.io/**', (route) => {
+    const req = route.request()
+    const url = new URL(req.url())
+    const ruta = url.pathname.replace(/^\/v1/, '')
+    if (req.method() === 'OPTIONS')
+      return route.fulfill({
+        status: 204,
+        headers: {
+          'access-control-allow-origin': origen,
+          'access-control-allow-credentials': 'true',
+          'access-control-allow-headers': req.headers()['access-control-request-headers'] ?? '*',
+          'access-control-allow-methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+        },
+      })
+    if (ruta === '/account' && req.method() === 'GET')
+      return sesion ? json(route, 200, { ...usuario, prefs }) : json(route, 401, { message: 'No hay sesión', code: 401, type: 'general_unauthorized_scope' })
+    if (ruta === '/account/prefs') return json(route, 200, prefs)
+    let m = ruta.match(/^\/tablesdb\/miconta\/tables\/(facturas|acuses)\/rows$/)
+    if (m && req.method() === 'GET') {
+      const rows = consulta(req.url(), m[1] === 'facturas' ? todas : lista)
+      return json(route, 200, { total: rows.length, rows })
+    }
+    if (/\/(functions|storage)\//.test(ruta)) return json(route, 404, { message: 'No simulado', code: 404 })
+    console.info(`[arnés] ruta sin simular: ${req.method()} ${url.pathname}`)
+    return json(route, 404, { message: 'No simulado', code: 404 })
+  })
+}
+
+async function abrir(page, vista) {
+  await page.goto(origen + '/')
+  if (vista === 'acceso') {
+    await page.getByRole('button', { name: /iniciar sesi/i }).first().waitFor({ timeout: 10000 }).catch(() => {})
+    return
+  }
+  await page.locator('aside nav').waitFor({ timeout: 10000 }).catch(async () => {
+    // En móvil la navegación puede ser otra; basta con que cargue el libro.
+    await page.locator('.workspace, .shell').first().waitFor({ timeout: 10000 })
+  })
+  const nombre = { inicio: null, mensual: 'Libro mensual', anual: 'Libro anual' }[vista]
+  if (vista === 'configuracion') {
+    await page.getByRole('button', { name: /configuraci/i }).first().click()
+    await page.locator('.settings-page').waitFor()
+  } else if (nombre) {
+    await page.locator('aside nav, nav').getByRole('button', { name: nombre }).first().click().catch(() => {})
+  }
+}
+
+const navegador = await chromium.launch()
+let fallos = 0
+try {
+  for (const vista of elegidas) {
+    for (const tema of temas) {
+      for (const [tam, viewport] of Object.entries(tamanos)) {
+        const ctx = await navegador.newContext({
+          viewport,
+          deviceScaleFactor: 1,
+          colorScheme: tema === 'claro' ? 'light' : 'dark',
+          locale: 'es-MX',
+        })
+        const page = await ctx.newPage()
+        const problemas = []
+        page.on('console', (m) => {
+          if (m.type() === 'error') problemas.push(`console.error: ${m.text()}`)
+          else if (/content security policy/i.test(m.text())) problemas.push(`CSP: ${m.text()}`)
+          else if (m.type() === 'info' && m.text().startsWith('[arnés]')) console.log(m.text())
+        })
+        page.on('pageerror', (e) => problemas.push(`pageerror: ${e.message}`))
+        await simular(page, vista !== 'acceso')
+        await abrir(page, vista)
+        await page.waitForLoadState('networkidle').catch(() => {})
+        await page.waitForTimeout(400)
+        const archivo = join(salida, `${vista}-${tema}-${tam}.png`)
+        await page.screenshot({ path: archivo })
+        // 401 esperado en acceso: el navegador lo registra como error de red.
+        const reales = problemas.filter((p) => !(vista === 'acceso' && /401/.test(p)))
+        if (reales.length) {
+          fallos++
+          console.error(`FALLO ${vista}-${tema}-${tam}:\n  ${reales.join('\n  ')}`)
+        } else console.log(`ok ${archivo}`)
+        await ctx.close()
+      }
+    }
+  }
+} finally {
+  await navegador.close()
+  servidor.close()
+}
+process.exit(fallos ? 1 : 0)

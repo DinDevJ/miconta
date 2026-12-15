@@ -85,6 +85,8 @@ import { Anual } from './Anual'
 import { Receipts } from './Receipts'
 import { TaxEditor, TaxReport } from './Taxes'
 import { Access, readRecovery, type Recovery } from './Access'
+import { Logo } from './Logo'
+import { TemaToggle } from './Tema'
 import './style.css'
 
 type User = Awaited<ReturnType<typeof account.get>>
@@ -99,10 +101,8 @@ type View = (typeof views)[number]['name']
 function Brand() {
   return (
     <div className="brand">
-      <span className="brandmark">
-        <BookOpen size={22} />
-      </span>
-      miconta<span className="branddot">.</span>
+      <Logo size={32} />
+      miconta
     </div>
   )
 }
@@ -988,6 +988,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                     <ChevronRight size={15} />
                   </button>
                 </div>
+                <TemaToggle />
               </div>
             </header>
             <div className="body">
