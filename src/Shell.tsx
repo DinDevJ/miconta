@@ -12,6 +12,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { Logo } from './Logo'
+import { DEMO } from './demo/modo'
 
 export const views = [
   { name: 'Inicio', icon: House },
@@ -38,6 +39,19 @@ export function Brand() {
       <Logo size={32} decorativo />
       miconta
     </div>
+  )
+}
+
+// Aviso discreto del modo demo (VITE_DEMO=1); en producción no se muestra.
+export function DemoAviso({ className = '' }: { className?: string }) {
+  if (!DEMO) return null
+  return (
+    <span
+      className={'chip plain demo-aviso ' + className}
+      title="Todos los datos son ficticios y se restablecen al recargar."
+    >
+      Demo con datos ficticios
+    </span>
   )
 }
 
@@ -73,6 +87,7 @@ export function Sidebar(p: NavProps) {
   return (
     <nav className="side" aria-label="Secciones">
       <Brand />
+      <DemoAviso />
       <div className="side-items">
         {views.map(({ name, icon: Icon }) => (
           <button
@@ -189,6 +204,7 @@ export function TopBar({
   return (
     <header className="top">
       {title ? <h1>{title}</h1> : null}
+      <DemoAviso className="demo-movil" />
       <div className="top-grow" />
       {children}
     </header>

@@ -2566,3 +2566,50 @@ dialog .modal-head h2 {
 .anual-sim {
   margin-bottom: 12px;
 }
+
+/* Modo demo (VITE_DEMO=1): aviso discreto y credenciales en el acceso. */
+.side .demo-aviso {
+  align-self: flex-start;
+  margin: -10px 10px 14px;
+  font-size: 0.75rem;
+}
+.demo-aviso.demo-movil {
+  display: none;
+  font-size: 0.75rem;
+}
+@media (max-width: 899px) {
+  .demo-aviso.demo-movil {
+    display: inline-flex;
+  }
+}
+.demo-access {
+  display: grid;
+  gap: 12px;
+  margin: 0 0 18px;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--brand-soft);
+  color: var(--ink);
+}
+.demo-access p {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.demo-access code {
+  font-family: inherit;
+  font-weight: 650;
+  color: var(--brand-text);
+}
+
+/* Inicio sin la tarjeta de configuración (todos los pasos listos): el pago
+   y la primera tarjeta llenan la fila, y las otras dos se reparten la
+   siguiente, sin dejar un hueco a la derecha. */
+@media (min-width: 1101px) {
+  .inicio-grid > .hero-pago:has(+ .stat) {
+    grid-column: span 8;
+  }
+  .inicio-grid > .hero-pago + .stat ~ .stat {
+    grid-column: span 6;
+  }
+}

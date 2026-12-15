@@ -35,6 +35,7 @@ import {
   type Payment,
 } from './model'
 import { type Platforms } from './settings'
+import { DEMO } from './demo/modo'
 
 export function Modal({
   title,
@@ -456,6 +457,29 @@ export default function ImportDialog({
               )
             })}
           </div>
+          {DEMO && !xml && (
+            <p className="hint demo-sample">
+              Demo: no necesitas archivos propios.{' '}
+              <button
+                type="button"
+                className="text-btn"
+                onClick={() => {
+                  setDirection('compra')
+                  setPlatform(
+                    platforms.compra.includes('Syscom')
+                      ? 'Syscom'
+                      : platforms.compra[0],
+                  )
+                  setCustom('')
+                  void import('./demo/ejemplo').then(({ xmlEjemplo }) =>
+                    select('XML', xmlEjemplo()),
+                  )
+                }}
+              >
+                Usar una factura de ejemplo
+              </button>
+            </p>
+          )}
           <div className="filebox">
             <label>
               <FileArchive />

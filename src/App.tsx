@@ -90,6 +90,7 @@ import {
   type View,
 } from './Shell'
 import { TemaToggle } from './Tema'
+import { DEMO, DEMO_EMAIL, DEMO_PASSWORD } from './demo/modo'
 import './style.css'
 
 type User = Awaited<ReturnType<typeof account.get>>
@@ -105,23 +106,24 @@ function Login({
   const [recover, setRecover] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault()
-    const fields = new FormData(e.currentTarget)
+  async function enter(email: string, password: string) {
     setError('')
     setBusy(true)
     try {
-      done(
-        await signIn(
-          String(fields.get('email')).trim(),
-          String(fields.get('password')),
-        ),
-      )
+      done(await signIn(email, password))
     } catch (e) {
       setError(message(e))
     } finally {
       setBusy(false)
     }
+  }
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    const fields = new FormData(e.currentTarget)
+    await enter(
+      String(fields.get('email')).trim(),
+      String(fields.get('password')),
+    )
   }
   return (
     <main className="auth">
@@ -144,6 +146,26 @@ function Login({
             <div>
               <h2>Entra a tu cuenta</h2>
               <p>Usa el correo que registró tu administrador.</p>
+              {DEMO && (
+                <div className="demo-access">
+                  <p>
+                    <b>Demo con datos ficticios.</b> Entra con{' '}
+                    <code>{DEMO_EMAIL}</code> y la contraseña{' '}
+                    <code>{DEMO_PASSWORD}</code>. Los cambios se borran al
+                    recargar la página.
+                  </p>
+                  <button
+                    type="button"
+                    className="primary wide"
+                    disabled={busy}
+                    onClick={() => void enter(DEMO_EMAIL, DEMO_PASSWORD)}
+                  >
+                    {busy ? <LoaderCircle className="spin" size={16} /> : null}
+                    Entrar al demo
+                    <ArrowRight size={16} />
+                  </button>
+                </div>
+              )}
               <form onSubmit={submit}>
                 <label>
                   Correo electrónico
@@ -153,6 +175,7 @@ function Login({
                     required
                     autoComplete="email"
                     placeholder="tu@correo.com"
+                    defaultValue={DEMO ? DEMO_EMAIL : undefined}
                   />
                   <small className="help">
                     El mismo con el que tu administrador creó tu cuenta.
@@ -168,6 +191,7 @@ function Login({
                     required
                     autoComplete="current-password"
                     placeholder="Tu contraseña"
+                    defaultValue={DEMO ? DEMO_PASSWORD : undefined}
                   />
                   <small className="help">
                     Si no la recuerdas, usa «Activar o recuperar mi acceso».
@@ -178,7 +202,10 @@ function Login({
                     {error}
                   </p>
                 )}
-                <button className="primary wide" disabled={busy}>
+                <button
+                  className={DEMO ? 'secondary wide' : 'primary wide'}
+                  disabled={busy}
+                >
                   {busy ? <LoaderCircle className="spin" size={16} /> : null}
                   Iniciar sesión
                   <ArrowRight size={16} />

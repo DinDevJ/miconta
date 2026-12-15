@@ -130,3 +130,16 @@ Una regla del firewall de Appwrite limita la API a 60 peticiones por hora por IP
 Importa el repositorio como proyecto Vite. El directorio raíz es la raíz del repositorio, el comando de compilación es `npm run build` y la salida está en `dist`. Si usas tu propio backend, configura las dos variables públicas de `.env.example`. Registra el hostname definitivo de Vercel como plataforma web en Appwrite.
 
 En **Libro mensual → Declaración mensual del SAT** se guarda el PDF privado del acuse por periodo. Miconta propone el IVA a pagar, el importe total de la línea de captura, su referencia y la vigencia cuando identifica esos datos en el texto. Se pueden revisar o completar antes de guardar, incluso para un PDF escaneado. El mes concluido y el pago confirmado son estados independientes. La casilla de pago corresponde al último acuse cargado para ese periodo. Los acuses anteriores siguen disponibles.
+
+## Modo demo (datos ficticios)
+
+Con `VITE_DEMO=1` en la compilación, `vite.config.ts` reemplaza el SDK `appwrite` por un backend falso en memoria (`src/demo/appwrite.ts`). `src/api.ts` no cambia y la app no hace ninguna llamada a Appwrite: cuenta, tablas, archivos y las funciones `leer-cfdi` y `gestionar-usuarios` se simulan en el navegador. Sin la variable, la compilación es la de producción y no incluye nada de `src/demo`.
+
+- **Acceso:** `demo@miconta.mx` / `demo1234`, o el botón **Entrar al demo** de la pantalla de acceso. La cuenta es administradora, así que **Usuarios** muestra cuentas ficticias.
+- **Datos:** `src/demo/semilla.ts` genera unos 14 meses de una persona ficticia en RESICO (626) que terminan en el mes actual: ventas a empresas con retenciones, a personas y al público en general, facturas en USD con tipo de cambio, notas de crédito, PPD cobradas y por cobrar, una factura cancelada y acuses calculados con las mismas funciones del cierre (uno presentado sin pago y el último mes pendiente). Los RFC, UUID, folios y líneas de captura son inventados.
+- **Archivos:** los XML y PDF de las facturas y acuses se generan al descargarlos (`src/demo/cfdi.ts`, `src/demo/pdf.ts`). Importar un XML se lee en el navegador con las reglas de `leer-cfdi`; el diálogo ofrece **Usar una factura de ejemplo**.
+- Los cambios viven en la memoria de la pestaña y se pierden al recargar; la sesión se conserva en `sessionStorage`.
+
+```sh
+VITE_DEMO=1 npm run build    # en Vercel: variable de entorno VITE_DEMO=1
+```
