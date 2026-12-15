@@ -6,6 +6,7 @@ import {
   flujoAcumulado,
   flujoLibre,
   flujoSerie,
+  flujoTono,
   porLinea,
   satPagado,
 } from '../src/flujo.ts'
@@ -409,6 +410,18 @@ test('aCentavos redondea millonésimas al centavo, mitades lejos de cero', () =>
   assert.equal(aCentavos(-1005000n), -1010000n)
   assert.equal(aCentavos(-1004999n), -1000000n)
   assert.equal(aCentavos(0n), 0n)
+})
+
+test('flujoTono: «Sin movimientos» si no hubo cobros, pagos, extranjeros ni SAT', () => {
+  assert.equal(flujoTono(zero), 'sin')
+  assert.equal(flujoTono({ ...zero, cobrado: 100n * M, libre: 100n * M }), 'positivo')
+  // Con movimientos que se compensan, el cero sigue siendo positivo.
+  assert.equal(flujoTono({ ...zero, cobrado: 100n * M, proveedores: 100n * M }), 'positivo')
+  assert.equal(flujoTono({ ...zero, sat: 5n * M, libre: -5n * M }), 'negativo')
+  // Menos de medio centavo negativo se muestra como $0.00: no es negativo.
+  assert.equal(flujoTono({ ...zero, cobrado: 1n, proveedores: 2n, libre: -1n }), 'positivo')
+  // Un mes con facturas sin tipo de cambio pero nada contado: sin movimientos contados.
+  assert.equal(flujoTono({ ...zero, excluded: 1 }), 'sin')
 })
 
 test('anticipo: una venta emitida en diciembre y cobrada en noviembre cuenta en noviembre', () => {

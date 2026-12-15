@@ -1,6 +1,6 @@
 // Recharts charts, loaded with React.lazy so recharts stays in its own chunk.
 // Colors come from the tokens: ventas --s1, compras --s2, third series --s3.
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import {
   Area,
   AreaChart,
@@ -290,29 +290,48 @@ export function Cobros({ paid, open }: { paid: number; open: number }) {
 type Libre = { mes: string; libre: number }
 const signed = (v: number) => (v > 0 ? '+' : v < 0 ? '−' : '') + pesos.format(Math.abs(v))
 const compact = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 1 })
-// No spaces: Recharts would wrap the label to the bar's width.
-const signedShort = (v: number) => {
+const compactInt = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 0 })
+// No spaces: Recharts would wrap the label to the bar's width. In a narrow
+// chart, thousands without decimals (+$13k) so labels do not overlap.
+const signedShort = (v: number, narrow = false) => {
   const abs = Math.abs(v)
+  const f = narrow ? compactInt : compact
   return (
     (v > 0 ? '+' : v < 0 ? '−' : '') +
     '$' +
-    (abs >= 1000 ? compact.format(abs / 1000) + 'k' : compact.format(abs))
+    (abs >= 1000 ? f.format(abs / 1000) + 'k' : f.format(abs))
   )
 }
-const libreColor = (v: number) => (v < 0 ? 'var(--bad)' : 'var(--good)')
+const libreColor = (v: number) =>
+  v < 0 ? 'var(--bad)' : v > 0 ? 'var(--good)' : 'var(--ink-2)'
+// Below this chart width the six labels need a smaller, shorter format.
+const NARROW = 420
 
 // Free cash flow per month: the sign is in the label too, not only the color.
+// A month in zero shows a thin neutral bar labeled "$0".
 export function FlujoMeses({ data }: { data: Libre[] }) {
+  const [narrow, setNarrow] = useState(false)
+  const zeros = data.some((d) => d.libre === 0)
+  const allZero = data.every((d) => d.libre === 0)
   return (
     <div className="g-plot">
       <Leyenda
         items={[
           { name: 'Flujo libre positivo', color: 'var(--good)' },
           { name: 'Flujo libre negativo', color: 'var(--bad)' },
+          ...(zeros ? [{ name: 'En cero', color: 'var(--ink-2)' }] : []),
         ]}
       />
-      <ResponsiveContainer width="100%" height={200}>
-        <BarChart data={data} margin={{ top: 22, right: 4, bottom: 18, left: 0 }}>
+      <ResponsiveContainer
+        width="100%"
+        height={200}
+        onResize={(width) => setNarrow(width > 0 && width < NARROW)}
+      >
+        <BarChart
+          data={data}
+          margin={{ top: 22, right: 4, bottom: 18, left: 0 }}
+          barCategoryGap={narrow ? '14%' : '10%'}
+        >
           <CartesianGrid vertical={false} stroke="var(--line)" />
           <XAxis
             dataKey="mes"
@@ -322,8 +341,12 @@ export function FlujoMeses({ data }: { data: Libre[] }) {
           <YAxis
             {...axis}
             axisLine={false}
-            width={60}
-            tickFormatter={(v: number) => (v < 0 ? '−' : '') + axisPesos(Math.abs(v))}
+            width={narrow ? 44 : 60}
+            // All in zero: a sensible scale instead of $0–$4.
+            domain={allZero ? [0, 1000] : undefined}
+            tickFormatter={(v: number) =>
+              narrow ? signedShort(v, true).replace(/^\+/, '') : (v < 0 ? '−' : '') + axisPesos(Math.abs(v))
+            }
           />
           <Tooltip
             cursor={{ fill: 'var(--surface-2)' }}
@@ -340,16 +363,22 @@ export function FlujoMeses({ data }: { data: Libre[] }) {
               )
             }}
           />
-          <Bar dataKey="libre" name="Flujo libre" radius={[4, 4, 4, 4]} maxBarSize={28}>
+          <Bar
+            dataKey="libre"
+            name="Flujo libre"
+            radius={[4, 4, 4, 4]}
+            maxBarSize={28}
+            minPointSize={(v) => (v === 0 ? 2 : 0)}
+          >
             {data.map((d) => (
               <Cell key={d.mes} fill={libreColor(d.libre)} />
             ))}
             <LabelList
               dataKey="libre"
               position="top"
-              formatter={(v: unknown) => signedShort(Number(v))}
+              formatter={(v: unknown) => signedShort(Number(v), narrow)}
               fill="var(--ink-2)"
-              fontSize={12}
+              fontSize={narrow ? 10 : 12}
             />
           </Bar>
         </BarChart>

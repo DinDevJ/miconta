@@ -19,6 +19,7 @@ import {
   flujoAcumulado,
   flujoLibre,
   flujoSerie,
+  flujoTono,
 } from './flujo'
 import {
   dueLabel,
@@ -253,7 +254,7 @@ function FlujoCard({
         })()
       : null
   const failed = flujo.state === 'error' ? flujo.error : error
-  const negative = !!data && aCentavos(data.mes.libre) < 0n
+  const tono = data ? flujoTono(data.mes) : null
   const desde = month.slice(5) === '01' ? 'enero' : 'enero a ' + monthName(month)
   return (
     <section className="card flujo-card" aria-labelledby="flujo-titulo">
@@ -262,9 +263,13 @@ function FlujoCard({
           <Banknote size={18} />
           Flujo libre real
         </h2>
-        {data && (
-          <span className={'chip ' + (negative ? 'bad' : 'good')}>
-            {negative ? 'Negativo' : 'Positivo'}
+        {tono && (
+          <span
+            className={
+              'chip ' + (tono === 'negativo' ? 'bad' : tono === 'positivo' ? 'good' : 'plain')
+            }
+          >
+            {tono === 'negativo' ? 'Negativo' : tono === 'positivo' ? 'Positivo' : 'Sin movimientos'}
           </span>
         )}
       </div>
