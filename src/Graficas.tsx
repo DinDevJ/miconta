@@ -28,6 +28,11 @@ const longMonth = new Intl.DateTimeFormat('es-MX', {
   year: 'numeric',
 })
 const monthDate = (m: string) => new Date(m + '-15T12:00:00')
+// Tooltip titles: "Noviembre de 2026", only the first letter in uppercase.
+const mesLargo = (m: string) => {
+  const t = longMonth.format(monthDate(m))
+  return t.charAt(0).toLocaleUpperCase('es-MX') + t.slice(1)
+}
 const axisPesos = (v: number) =>
   Math.abs(v) >= 1000 ? '$' + count.format(v / 1000) + ' k' : '$' + count.format(v)
 
@@ -92,7 +97,7 @@ export function VentasCompras({ data }: { data: Mes[] }) {
               if (!active || !d) return null
               return (
                 <Tip
-                  title={longMonth.format(monthDate(d.month))}
+                  title={mesLargo(d.month)}
                   rows={[
                     { name: 'Ventas', value: pesos.format(d.ventas), color: 'var(--s1)' },
                     { name: 'Compras', value: pesos.format(d.compras), color: 'var(--s2)' },
@@ -327,7 +332,7 @@ export function FlujoMeses({ data }: { data: Libre[] }) {
               if (!active || !d) return null
               return (
                 <Tip
-                  title={longMonth.format(monthDate(d.mes))}
+                  title={mesLargo(d.mes)}
                   rows={[
                     { name: 'Flujo libre', value: signed(d.libre), color: libreColor(d.libre) },
                   ]}
@@ -390,7 +395,7 @@ export function Lineas({ data }: { data: LineaData[] }) {
               if (!active || !d) return null
               return (
                 <Tip
-                  title={<span className="g-tip-name">{d.linea}</span>}
+                  title={d.linea}
                   rows={[
                     { name: 'Ingresos', value: pesos.format(d.ingresos), color: 'var(--s1)' },
                     { name: 'Gastos', value: pesos.format(d.gastos), color: 'var(--s2)' },
@@ -430,7 +435,7 @@ export function Evolucion({ data }: { data: Total[] }) {
               if (!active || !d) return null
               return (
                 <Tip
-                  title={longMonth.format(monthDate(d.mes))}
+                  title={mesLargo(d.mes)}
                   rows={[{ name: 'Total', value: pesos.format(d.total), color: 'var(--brand)' }]}
                 />
               )

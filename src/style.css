@@ -2463,9 +2463,6 @@ dialog .modal-head h2 {
   line-height: 1.5;
   white-space: nowrap;
 }
-.g-tip b {
-  text-transform: capitalize;
-}
 .g-platforms {
   margin-top: 16px;
 }
@@ -2690,9 +2687,6 @@ dialog .modal-head h2 {
 }
 .flujo-text .hint {
   margin: 0;
-}
-.g-tip-name {
-  text-transform: none;
 }
 .lineas-card {
   margin-bottom: 16px;
