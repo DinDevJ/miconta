@@ -1728,6 +1728,28 @@ tr.cancelled td.amount {
 .row-link {
   gap: 12px;
 }
+/* La elipsis va solo en el nombre: los chips (Efectivo, Extranjero) nunca se
+   recortan; si no caben junto al nombre, bajan a su propia línea. */
+.row-link b {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 6px;
+  row-gap: 2px;
+}
+.row-link b .party {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row-link b > .chip {
+  flex-shrink: 0;
+  max-width: none;
+  overflow: visible;
+  margin-left: 0;
+}
 .register td {
   vertical-align: middle;
 }

@@ -1325,12 +1325,6 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                                         : paidDate(e).date === null
                                           ? ' · ' + paymentLabel(e)
                                           : ''}
-                                      {/* The chip above already says it. */}
-                                      {isForeign(e) && (
-                                        <span aria-hidden="true">
-                                          {' · Extranjero'}
-                                        </span>
-                                      )}
                                     </small>
                                   </span>
                                 </button>
