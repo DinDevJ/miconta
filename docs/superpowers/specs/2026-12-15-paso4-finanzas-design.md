@@ -101,6 +101,18 @@ Función pura `flujoLibre(rows, receipts, month)` en un módulo nuevo `src/flujo
 
 Subir factura (captura manual), detalle de factura, Libro mensual (filtro, tarjeta por línea), Inicio (tarjeta de flujo libre), Configuración (líneas de negocio), vista nueva Finanzas, menú y barra inferior, arnés visual (`datos.mjs` con un gasto extranjero, líneas y cuentas; vista `finanzas`).
 
+## Respuestas a la revisión del constructor (decisiones mías)
+
+1. **Apartados y cuenta madre.** Cada cuenta y apartado se suma por separado. En la cuenta madre se captura el **saldo disponible sin sus apartados**; la ayuda lo dice junto al campo: "Escribe el saldo disponible, sin contar tus cajitas o apartados; esos van aparte." La cuenta madre solo agrupa en pantalla. Un apartado sin madre es dinero independiente.
+2. **Próximo pago al SAT en Finanzas.** Se usa el mismo monto que la tarjeta de Inicio: `saldoSummary(...).total` (IVA + ISR) del mes `dueMonth(hoy)`. "Apartado para impuestos" = suma de las cuentas marcadas así. Si el total es `null` (configuración incompleta o sin datos), se muestra el motivo de Inicio y no se compara. Si es provisional (mes en curso), la comparación lleva la etiqueta "provisional".
+3. **Evolución mensual con huecos.** Se arrastra el último saldo conocido de cada cuenta. Una cuenta empieza a contar desde su primer saldo. Al borrar una cuenta se borra su historial (con confirmación). "Actualizar saldos" permite elegir el mes (por defecto el actual); no se aceptan meses futuros.
+4. **Flujo libre y utilidad por línea.** El flujo libre usa `total` (con IVA): es dinero que entra y sale. La **utilidad por línea** usa montos **sin IVA**: ventas `total − vat + vatWithheld + isr` (base de `saleBase`), compras nacionales igual, extranjeros su total. En ambos casos el criterio es de caja (mes de `paidDate`). Las facturas con impuestos pendientes quedan fuera de la utilidad y se cuentan con nota. El pago al SAT no se reparte entre líneas. La fila "Sin línea" aparece en la tarjeta y en la gráfica.
+5. **Moneda de gastos extranjeros.** La moneda por defecto es MXN, con la ayuda "Captura lo que te cobró tu banco en pesos". Si se elige otra moneda, el tipo de cambio es **obligatorio** al capturar.
+6. **Quitar la marca de extranjero.** No se puede quitar ni poner la marca después de capturar. Para corregir, se borra la factura (acción existente) y se captura de nuevo. Así ninguna compra entra o sale de la base fiscal por un clic.
+7. **Forma de la fila extranjera.** `cfdiType 'I'`, `paymentMethod 'PUE'`, `uuid ''` (la identidad sale del hash del PDF, como hoy), `issuer.rfc ''`, `vat/vatWithheld/isr '0'`, `noAcreditable true`, `payment 'cobrada'`, `paidOn = issued`. Los cargadores que releen XML (`recoverTaxes`, `recoverPayment`, el relector del cierre) y el aviso de efectivo saltan las filas extranjeras. Muse y el ZIP del SAT no las tocan: no tienen UUID.
+8. **Pagado al SAT en el flujo.** Se suman **todos** los acuses con `paid` + `paidOn` + `folio` cuyo `paidOn` cae en el mes, incluidas las complementarias, porque cada uno fue dinero que salió. El acumulado del año va de enero al mes seleccionado.
+9. **Filtro por línea.** Solo filtra la lista; los totales fiscales del mes no cambian. Una línea borrada de Configuración se conserva en las facturas que ya la tienen y aparece en la tarjeta, igual que las plataformas (`platformOptions`).
+
 ## Lo que queda al constructor
 
 - Nombres exactos de componentes y módulos, siempre que la lógica pura quede en módulos probados.
