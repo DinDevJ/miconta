@@ -186,6 +186,19 @@ try {
         }
         const archivo = join(salida, `${vista}-${tema}-${tam}.png`)
         await page.screenshot({ path: archivo, fullPage: process.env.COMPLETA === '1' })
+        // Gráficas del mes: en móvil están plegadas; hay que abrirlas y esperar a Recharts.
+        if (vista === 'mensual') {
+          const ver = page.getByRole('button', { name: 'Ver gráficas del mes' })
+          if (await ver.count()) await ver.click({ timeout: 5000 }).catch((e) => problemas.push('no se pudo abrir "Ver gráficas del mes": ' + String(e.message).split('\n')[0]))
+          const seccion = page.locator('.charts').first()
+          const dibujada = await seccion.locator('.recharts-surface').first().waitFor({ timeout: 5000 }).then(() => true, () => false)
+          if (!dibujada) problemas.push('no se dibujaron las gráficas del mes')
+          else {
+            await page.waitForTimeout(500)
+            await seccion.scrollIntoViewIfNeeded()
+            await seccion.screenshot({ path: join(salida, `mensual-graficas-${tema}-${tam}.png`) })
+          }
+        }
         // 401 esperado en acceso: el navegador lo registra como error de red.
         const reales = problemas.filter((p) => !(vista === 'acceso' && /401/.test(p)))
         if (reales.length) {

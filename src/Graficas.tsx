@@ -232,7 +232,8 @@ export function Cobros({ paid, open }: { paid: number; open: number }) {
   ]
   return (
     <div className="g-cobros">
-      <ResponsiveContainer width="100%" height={140}>
+      <div className="g-ring">
+      <ResponsiveContainer width="100%" height="100%">
         <PieChart>
           <Pie
             data={total ? data : [{ name: 'Sin ventas', value: 1, color: 'var(--surface-2)' }]}
@@ -270,6 +271,7 @@ export function Cobros({ paid, open }: { paid: number; open: number }) {
           )}
         </PieChart>
       </ResponsiveContainer>
+      </div>
       <Leyenda
         items={data.map((d) => ({ name: d.name + ' ' + count.format(d.value), color: d.color }))}
       />

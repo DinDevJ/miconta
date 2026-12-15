@@ -2497,11 +2497,11 @@ dialog .modal-head h2 {
 .annual-table .total-row td:first-child {
   background: var(--surface-2);
 }
-.g-cobros .recharts-responsive-container {
-  height: 140px !important;
+.g-ring {
+  height: 140px;
 }
 @media (max-width: 899px) {
-  .g-cobros .recharts-responsive-container {
-    height: 96px !important;
+  .g-ring {
+    height: 96px;
   }
 }
