@@ -162,9 +162,16 @@ export function aCentavos(v: bigint): bigint {
 }
 
 // The chip of the month: "Sin movimientos" when nothing was collected nor
-// paid (to suppliers, abroad or to the SAT); otherwise by the sign in cents.
+// paid (to suppliers, abroad or to the SAT) and no invoice was left out for
+// lacking an exchange rate; otherwise by the sign in cents.
 export function flujoTono(f: Flujo): 'positivo' | 'negativo' | 'sin' {
-  if (f.cobrado === 0n && f.proveedores === 0n && f.extranjeros === 0n && f.sat === 0n)
+  if (
+    f.cobrado === 0n &&
+    f.proveedores === 0n &&
+    f.extranjeros === 0n &&
+    f.sat === 0n &&
+    f.excluded === 0
+  )
     return 'sin'
   return aCentavos(f.libre) < 0n ? 'negativo' : 'positivo'
 }

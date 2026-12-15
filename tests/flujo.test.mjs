@@ -420,8 +420,9 @@ test('flujoTono: «Sin movimientos» si no hubo cobros, pagos, extranjeros ni SA
   assert.equal(flujoTono({ ...zero, sat: 5n * M, libre: -5n * M }), 'negativo')
   // Menos de medio centavo negativo se muestra como $0.00: no es negativo.
   assert.equal(flujoTono({ ...zero, cobrado: 1n, proveedores: 2n, libre: -1n }), 'positivo')
-  // Un mes con facturas sin tipo de cambio pero nada contado: sin movimientos contados.
-  assert.equal(flujoTono({ ...zero, excluded: 1 }), 'sin')
+  // Un mes cuyo único movimiento quedó fuera por no tener tipo de cambio sí
+  // tuvo movimientos: no se dice «Sin movimientos» junto a la nota de excluidos.
+  assert.equal(flujoTono({ ...zero, excluded: 1 }), 'positivo')
 })
 
 test('anticipo: una venta emitida en diciembre y cobrada en noviembre cuenta en noviembre', () => {
