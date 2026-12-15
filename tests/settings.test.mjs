@@ -7,7 +7,7 @@ import {
 import { lineaLabel } from '../src/model.ts'
 
 const initial = { rfc: '', regimen: '', plataformas: defaultPlatforms, apiToken: null, saldoInicial: null,
-  fechaAlta: '', ingresosAdicionales: [], lineas: [] }
+  fechaAlta: '', ingresosAdicionales: [], lineas: [], finanzas: { cuentas: [] } }
 
 test('readSettings usa valores iniciales con entradas inválidas', () => {
   assert.deepEqual(readSettings({}), initial)

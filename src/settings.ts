@@ -1,4 +1,5 @@
 import { taxAmount } from './model.ts'
+import { readFinanzas, type Finanzas } from './finanzas.ts'
 
 export type Regimen = '626' | ''
 export type Platforms = { venta: string[]; compra: string[] }
@@ -11,6 +12,7 @@ export type Settings = {
   fechaAlta: string
   ingresosAdicionales: IngresoAdicional[]
   lineas: string[]
+  finanzas: Finanzas
 }
 
 export const tiposIngreso = ['Intereses', 'Sueldos y salarios'] as const
@@ -146,6 +148,7 @@ export function readSettings(prefs: unknown): Settings {
     fechaAlta: readDate(p.fechaAlta),
     ingresosAdicionales: readIngresos(p.ingresosAdicionales),
     lineas: readLineas(p.lineas),
+    finanzas: readFinanzas(p.finanzas),
   }
 }
 
