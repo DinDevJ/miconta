@@ -54,6 +54,7 @@ import ImportDialog, { LineaSelect, Modal } from './ImportDialog'
 import {
   cashWarning,
   dateLabel,
+  documentLabel,
   exchangeRateValid,
   invoiceXml,
   isCancelled,
@@ -66,6 +67,7 @@ import {
   netVAT,
   missingTaxes,
   partyName,
+  paymentMethodLabel,
   today,
   totals,
   units,
@@ -266,14 +268,7 @@ function Detail({
       <dl>
         {[
           ['Emisión', entry.issued],
-          [
-            'Documento',
-            d.cfdiType === 'E'
-              ? 'Nota de crédito'
-              : d.cfdiType === 'P'
-                ? 'Complemento de pago'
-                : 'Factura',
-          ],
+          ['Documento', documentLabel(entry)],
           ['Plataforma', d.platform],
           ['Clasificación', d.category],
           ['Línea de negocio', lineaLabel(entry)],
@@ -299,14 +294,7 @@ function Detail({
             d.isr ? money(units(d.isr), d.currency) : 'Por completar',
           ],
           [sale ? 'Cobro' : 'Pago', paymentLabel(entry)],
-          [
-            'Método de pago',
-            d.paymentMethod === 'PUE'
-              ? 'PUE · Pago en una sola exhibición'
-              : d.paymentMethod === 'PPD'
-                ? 'PPD · Pago en parcialidades o diferido'
-                : '',
-          ],
+          ['Método de pago', paymentMethodLabel(entry)],
           [
             sale ? 'Fecha de cobro' : 'Fecha de pago',
             paid.date
@@ -618,17 +606,20 @@ function Detail({
             >
               Guardar fecha
             </button>
-            <button
-              disabled={busy}
-              className="primary"
-              onClick={() =>
-                act(async () => {
-                  changed(await setPaid(entry, null))
-                })
-              }
-            >
-              {sale ? 'Volver a marcar por cobrar' : 'Volver a marcar por pagar'}
-            </button>
+            {/* A foreign expense is always paid (spec, decision 7). */}
+            {!foreign && (
+              <button
+                disabled={busy}
+                className="primary"
+                onClick={() =>
+                  act(async () => {
+                    changed(await setPaid(entry, null))
+                  })
+                }
+              >
+                {sale ? 'Volver a marcar por cobrar' : 'Volver a marcar por pagar'}
+              </button>
+            )}
           </>
         ) : (
           <>
@@ -1332,7 +1323,12 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                                         : paidDate(e).date === null
                                           ? ' · ' + paymentLabel(e)
                                           : ''}
-                                      {isForeign(e) ? ' · Extranjero' : ''}
+                                      {/* The chip above already says it. */}
+                                      {isForeign(e) && (
+                                        <span aria-hidden="true">
+                                          {' · Extranjero'}
+                                        </span>
+                                      )}
                                     </small>
                                   </span>
                                 </button>

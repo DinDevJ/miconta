@@ -52,6 +52,24 @@ export const isCancelled = (e: Entry) => !!e.details.cancelada
 export const isForeign = (e: Entry) =>
   e.direction === 'compra' && e.details.extranjero === true
 export const lineaLabel = (e: Entry) => e.details.linea || 'Sin línea'
+// "Documento" in the detail. A foreign expense is not a CFDI, so it is never
+// called "Factura" nor shown with a CFDI payment method (its PUE is internal).
+export const documentLabel = (e: Entry) =>
+  isForeign(e)
+    ? 'Gasto del extranjero'
+    : e.details.cfdiType === 'E'
+      ? 'Nota de crédito'
+      : e.details.cfdiType === 'P'
+        ? 'Complemento de pago'
+        : 'Factura'
+export const paymentMethodLabel = (e: Entry) =>
+  isForeign(e)
+    ? ''
+    : e.details.paymentMethod === 'PUE'
+      ? 'PUE · Pago en una sola exhibición'
+      : e.details.paymentMethod === 'PPD'
+        ? 'PPD · Pago en parcialidades o diferido'
+        : ''
 // The invoice's own XML; a payment complement attached later
 // (`complemento-<uuid8>.xml`) is never read as the invoice.
 export const invoiceXml = (attachments: Attachment[]) =>
@@ -158,8 +176,10 @@ export const taxAmount = /^\d{1,18}(\.\d{1,6})?$/
 export const exchangeRateValid = (rate: string) =>
   taxAmount.test(rate) && /[1-9]/.test(rate)
 // An empty amount is pending; "0" means the invoice has no such tax.
+// A foreign expense has no CFDI: its taxes are never pending.
 export const missingTaxes = (e: Entry) =>
-  !e.details.vat || !e.details.vatWithheld || !e.details.isr
+  !isForeign(e) &&
+  (!e.details.vat || !e.details.vatWithheld || !e.details.isr)
 type TaxSums = {
   salesVAT: bigint
   purchaseVAT: bigint

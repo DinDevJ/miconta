@@ -836,6 +836,15 @@ const extranjero = (total, opts = {}) => {
   })
   return { ...e, details: { ...e.details, extranjero: true } }
 }
+test('paymentPatch no reabre un gasto extranjero, pero sí le cambia la fecha', () => {
+  const ext = extranjero('48')
+  assert.throws(() => paymentPatch(ext, null), /gasto del extranjero siempre está pagado/)
+  const moved = paymentPatch(ext, '2026-11-12')
+  assert.equal(moved.payment, 'cobrada')
+  assert.equal(moved.details.paidOn, '2026-11-12')
+  assert.equal(moved.details.extranjero, true)
+})
+
 const fiscalRows = () => [
   entry({ total: '1160', vat: '160', issued: '2026-11-05' }),
   entry({ direction: 'compra', total: '580', vat: '80', issued: '2026-11-06' }),

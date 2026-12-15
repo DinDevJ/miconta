@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   cashWarning,
+  documentLabel,
   exchangeRateValid,
   foreignTotals,
   formaPagoOf,
@@ -11,6 +12,7 @@ import {
   missingTaxes,
   monthlyTaxes,
   netVAT,
+  paymentMethodLabel,
   totals,
 } from '../src/model.ts'
 
@@ -117,6 +119,30 @@ const fiscalRows = () => [
   entry('compra', { total: '580', vat: '80', vatWithheld: '0', isr: '0' }),
   entry('compra', { total: '200', vat: '0', vatWithheld: '0', isr: '0', currency: 'USD', exchangeRate: '17' }),
 ]
+
+test('missingTaxes nunca pide impuestos de un gasto extranjero', () => {
+  assert.equal(missingTaxes(extranjero('48')), false)
+  // Aun si una fila vieja quedó con importes vacíos: no tiene CFDI que completar.
+  assert.equal(missingTaxes(extranjero('49', { vat: '', vatWithheld: '', isr: '' })), false)
+  assert.equal(missingTaxes(entry('compra', { total: '49', vat: '', vatWithheld: '0', isr: '0' })), true)
+})
+
+test('documentLabel y paymentMethodLabel no presentan un gasto extranjero como CFDI', () => {
+  assert.equal(documentLabel(extranjero('48')), 'Gasto del extranjero')
+  assert.equal(paymentMethodLabel(extranjero('48')), '')
+  assert.equal(documentLabel(entry('compra', { total: '1' })), 'Factura')
+  assert.equal(documentLabel(entry('compra', { total: '1', cfdiType: 'E' })), 'Nota de crédito')
+  assert.equal(documentLabel(entry('venta', { total: '1', cfdiType: 'P' })), 'Complemento de pago')
+  assert.equal(
+    paymentMethodLabel(entry('compra', { total: '1', paymentMethod: 'PUE' })),
+    'PUE · Pago en una sola exhibición',
+  )
+  assert.equal(
+    paymentMethodLabel(entry('venta', { total: '1', paymentMethod: 'PPD' })),
+    'PPD · Pago en parcialidades o diferido',
+  )
+  assert.equal(paymentMethodLabel(entry('venta', { total: '1' })), '')
+})
 
 test('isForeign solo marca compras con extranjero: true', () => {
   assert.equal(isForeign(extranjero('100')), true)

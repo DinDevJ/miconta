@@ -13,10 +13,14 @@ export function paymentDefaults(f: Fiscal): {
   return { payment: 'cobrada', paidOn: f.issued }
 }
 
+// A foreign expense is always paid (`payment 'cobrada'`): it can never be
+// reopened, or it would silently drop out of the cash flow. Its date may move.
 export function paymentPatch(
   e: Entry,
   paidOn: string | null,
 ): { payment: Payment; details: Details } {
+  if (paidOn === null && isForeign(e))
+    throw new Error('Un gasto del extranjero siempre está pagado.')
   const { paidOn: _old, ...rest } = e.details
   return paidOn === null
     ? { payment: 'abierta', details: rest }
