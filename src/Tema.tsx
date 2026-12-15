@@ -10,10 +10,23 @@ function leer(): TemaPref {
   }
 }
 
+// Color de la barra del navegador: fijo con tema explícito, por sistema si no.
+function colorBarra(pref: TemaPref) {
+  const fijo = pref === 'claro' ? '#f4f5f9' : pref === 'oscuro' ? '#0b0e17' : null
+  document.querySelectorAll('meta[name="theme-color"]').forEach((m) => {
+    const media = m.getAttribute('media') ?? ''
+    m.setAttribute(
+      'content',
+      fijo ?? (media.includes('dark') ? '#0b0e17' : '#f4f5f9'),
+    )
+  })
+}
+
 function aplicar(pref: TemaPref) {
   const attr = temaAttr(pref)
   if (attr) document.documentElement.setAttribute('data-theme', attr)
   else document.documentElement.removeAttribute('data-theme')
+  colorBarra(pref)
   try {
     localStorage.setItem(TEMA_KEY, pref)
   } catch {

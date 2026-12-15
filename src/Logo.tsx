@@ -1,12 +1,19 @@
-export function Logo({ size = 32 }: { size?: number }) {
+export function Logo({
+  size = 32,
+  decorativo = false,
+}: {
+  size?: number
+  decorativo?: boolean
+}) {
   return (
     <svg
       className="logo"
       width={size}
       height={size}
       viewBox="0 0 64 64"
-      role="img"
-      aria-label="miconta"
+      {...(decorativo
+        ? { 'aria-hidden': true }
+        : { role: 'img', 'aria-label': 'miconta' })}
     >
       <rect width="64" height="64" rx="16" fill="var(--brand)" />
       <path

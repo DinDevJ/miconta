@@ -35,7 +35,7 @@ const segments: { label: string; view: View }[] = [
 export function Brand() {
   return (
     <div className="brand">
-      <Logo size={32} />
+      <Logo size={32} decorativo />
       miconta
     </div>
   )

@@ -1182,7 +1182,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                           disabled={settingsState !== 'listo'}
                           onClick={() => setImporting(true)}
                         >
-                          Importar factura <ArrowRight size={14} />
+                          Subir factura <ArrowRight size={14} />
                         </button>
                       )}
                     </div>
@@ -1223,7 +1223,6 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                                       <span className="party">
                                         {partyName(e)}
                                       </span>
-
                                       {cashWarning(e) && (
                                         <small
                                           className="chip warn cash-tag"

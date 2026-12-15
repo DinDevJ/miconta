@@ -590,9 +590,9 @@ export default function ImportDialog({
                 onChange={(e) => change('total', e.target.value)}
               />
               {!xml && (
-                  <small className="help">
-                    El total con IVA tal como aparece en la factura.
-                  </small>
+                <small className="help">
+                  El total con IVA tal como aparece en la factura.
+                </small>
               )}
             </label>
             <label>
@@ -621,9 +621,10 @@ export default function ImportDialog({
                 onChange={(e) => change('vat', e.target.value)}
               />
               {!xml && (
-                  <small className="help">
-                    Déjalo vacío si aún no lo sabes; escribe 0 si la factura no lleva IVA.
-                  </small>
+                <small className="help">
+                  Déjalo vacío si aún no lo sabes; escribe 0 si la factura no
+                  lleva IVA.
+                </small>
               )}
             </label>
             <label>
@@ -650,9 +651,11 @@ export default function ImportDialog({
                 onChange={(e) => change('isr', e.target.value)}
               />
               {!xml && (
-                  <small className="help">
-                    Solo si tu cliente te retuvo ISR; si no, 0.
-                  </small>
+                <small className="help">
+                  {direction === 'compra'
+                    ? 'Solo si tú le retuviste ISR al proveedor; si no, 0.'
+                    : 'Solo si tu cliente te retuvo ISR; si no, 0.'}
+                </small>
               )}
             </label>
           </div>

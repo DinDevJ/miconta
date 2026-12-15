@@ -133,3 +133,23 @@ test('sin cierre ni acuse: el mismo motivo que SaldoCard', () => {
   assert.deepEqual(sinSaldo.parts, [])
   assert.equal(saldoSummary(none).empty, 'No hay datos para este mes.')
 })
+
+test('pagado sin fecha de pago no cuenta como pagado', () => {
+  const s = saldoSummary({ ...base, receipt: { ...receipt, paidOn: '' } })
+  assert.equal(s.paid, false)
+  assert.equal(s.paidOn, '')
+  assert.equal(s.paidIncomplete, true)
+})
+
+test('pagado con fecha pero sin folio no cuenta como pagado', () => {
+  const s = saldoSummary({ ...base, receipt: { ...receipt, folio: '' } })
+  assert.equal(s.paid, false)
+  assert.equal(s.paidIncomplete, true)
+})
+
+test('pagado con fecha y folio cuenta como pagado', () => {
+  const s = saldoSummary({ ...base, receipt })
+  assert.equal(s.paid, true)
+  assert.equal(s.paidOn, '2026-12-16')
+  assert.equal(s.paidIncomplete, false)
+})

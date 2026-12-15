@@ -9,9 +9,10 @@
   --ink: light-dark(#111827, #eef1f8);
   --ink-2: light-dark(#5b6478, #9aa3b8);
   --brand: light-dark(#2952e3, #6b8aff);
+  --brand-text: light-dark(#2952e3, #7d98ff);
   --brand-ink: light-dark(#ffffff, #0b0e17);
   --brand-soft: light-dark(#e8edff, #1d2a55);
-  --good: light-dark(#0f8a4a, #34c77b);
+  --good: light-dark(#0a7a3f, #34c77b);
   --good-soft: light-dark(#e3f6ec, #12301f);
   --warn: light-dark(#a15c00, #f5b544);
   --warn-soft: light-dark(#fff3dc, #33270f);
@@ -22,7 +23,8 @@
   --s2: light-dark(#f47230, #e76624);
   --s3: light-dark(#00b894, #00a888);
   --radius: 16px;
-  --shadow: light-dark(0 1px 2px rgb(16 24 40 / 0.05), 0 1px 2px rgb(0 0 0 / 0.4));
+  --shadow-color: light-dark(rgb(16 24 40 / 0.08), rgb(0 0 0 / 0.4));
+  --shadow: 0 1px 2px var(--shadow-color), 0 4px 16px var(--shadow-color);
   /* Alias de las variables anteriores */
   --muted: var(--ink-2);
   --paper: var(--surface);
@@ -34,6 +36,31 @@
   color: var(--ink);
   background: var(--bg);
   font-synthesis: none;
+}
+/* Navegadores sin light-dark() (iOS < 17.5): paleta clara */
+@supports not (color: light-dark(#000, #fff)) {
+  :root {
+    --bg: #f4f5f9;
+    --surface: #ffffff;
+    --surface-2: #eef0f6;
+    --line: #e3e6ee;
+    --ink: #111827;
+    --ink-2: #5b6478;
+    --brand: #2952e3;
+    --brand-text: #2952e3;
+    --brand-ink: #ffffff;
+    --brand-soft: #e8edff;
+    --good: #0a7a3f;
+    --good-soft: #e3f6ec;
+    --warn: #a15c00;
+    --warn-soft: #fff3dc;
+    --bad: #c8323b;
+    --bad-soft: #fde8ea;
+    --s1: #257de0;
+    --s2: #f47230;
+    --s3: #00b894;
+    --shadow-color: rgb(16 24 40 / 0.08);
+  }
 }
 :root[data-theme='light'] {
   color-scheme: light;
@@ -713,7 +740,7 @@ dl {
 }
 dt,
 .detail-lines small {
-  font-size: 0.76rem;
+  font-size: 0.8rem;
   color: var(--muted);
 }
 dd {
@@ -799,7 +826,7 @@ dd {
     gap: 8px;
   }
   .summary-card > div {
-    font-size: 0.73rem;
+    font-size: 0.8rem;
     gap: 4px;
   }
   .metric-icon {
@@ -1317,7 +1344,7 @@ th {
 }
 .chip.brand {
   background: var(--brand-soft);
-  color: var(--brand);
+  color: var(--brand-text);
 }
 .chip.plain {
   background: var(--surface-2);
@@ -1626,7 +1653,7 @@ textarea {
   color: var(--bad);
 }
 .register td small.chip.brand {
-  color: var(--brand);
+  color: var(--brand-text);
 }
 .register b small.chip.warn {
   color: var(--warn);
@@ -1635,7 +1662,7 @@ textarea {
   color: var(--bad);
 }
 .register b small.chip.brand {
-  color: var(--brand);
+  color: var(--brand-text);
 }
 td.amount {
   font-weight: 650;
@@ -1818,8 +1845,18 @@ dialog .modal-head h2 {
     color: var(--ink-2);
     border-radius: 12px;
   }
+  .tabbar button svg {
+    width: 44px;
+    height: 26px;
+    padding: 3px 12px;
+    border-radius: 99px;
+    box-sizing: border-box;
+  }
   .tabbar button[aria-current] {
     color: var(--brand);
+  }
+  .tabbar button[aria-current] svg {
+    background: var(--brand-soft);
   }
   .top {
     padding: 14px 16px 0;

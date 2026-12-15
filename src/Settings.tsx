@@ -242,12 +242,9 @@ function IngresosAdicionales({
       <h2>Ingresos adicionales del año</h2>
       <p className="hint">
         Constancias de intereses (bancos, Nu, CETES) o de sueldos y salarios.
-        Se muestran en la anual como información aparte; no entran en la base
-        de RESICO.
-      </p>
-      <p className="help">
-        Intereses o sueldos que también van en tu declaración anual. Copia los
-        datos de la constancia que te da el banco o el patrón.
+        Copia los datos de la constancia que te da el banco o el patrón. Se
+        muestran en la anual como información aparte; no entran en la base de
+        RESICO.
       </p>
       {list.length > 0 && (
         <ul className="member-list">
@@ -573,8 +570,9 @@ export function SettingsPanel({
               }}
             />
             <small className="help">
-              Es la fecha en que te diste de alta en RESICO. La encuentras en tu
-              Constancia de Situación Fiscal, en “Fecha inicio de operaciones”.
+              Es la fecha en que te diste de alta en RESICO. En tu Constancia de
+              Situación Fiscal está en la tabla «Regímenes», columna «Fecha
+              Inicio» del régimen 626.
             </small>
             <span className="tipbox">
               <Info size={16} aria-hidden="true" />
@@ -669,11 +667,9 @@ export function SettingsPanel({
       <section className="panel">
         <h2>Plataformas de venta y de compra</h2>
         <p className="hint">
-          Aparecen como opciones al importar o editar una factura.
-        </p>
-        <p className="help">
           Los nombres con los que agrupas tus ventas y compras (por ejemplo,
-          Mercado Libre). Puedes cambiarlos cuando quieras.
+          Mercado Libre). Aparecen como opciones al importar o editar una
+          factura.
         </p>
         <div className="platform-grid">
           <PlatformList title="Ventas" direction="venta" settings={settings} saved={saved} />

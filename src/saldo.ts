@@ -95,6 +95,8 @@ export type SaldoSummary = {
   declared: boolean
   paid: boolean
   paidOn: string
+  /** Acuse marcado como pagado pero sin fecha o folio del pago. */
+  paidIncomplete: boolean
   parts: string[]
   // The text shown when there is neither a close nor a receipt.
   empty: string | null
@@ -158,7 +160,10 @@ export function saldoSummary(input: {
   }
   if (step && asksOpening(noOpening, step, receipts, month))
     parts.push('Captura tu saldo a favor inicial')
-  const paid = receipt?.paid === true
+  // Regla del proyecto: pagada solo con paid + paidOn + folio.
+  const paid =
+    receipt?.paid === true && !!receipt.paidOn && !!receipt.folio
+  const paidIncomplete = receipt?.paid === true && !paid
   return {
     total: pay ? pay.total : null,
     vat: pay ? pay.vat : null,
@@ -166,6 +171,7 @@ export function saldoSummary(input: {
     declared: !!pay?.declared,
     paid,
     paidOn: paid ? receipt.paidOn : '',
+    paidIncomplete,
     parts,
     empty:
       !step && !pay

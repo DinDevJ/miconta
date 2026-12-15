@@ -113,9 +113,7 @@ function PagoCard({
           {summary.paid ? (
             <>
               <Check size={14} />
-              {summary.paidOn
-                ? 'Pagado el ' + fullDate(summary.paidOn)
-                : 'Pagado'}
+              Pagado el {fullDate(summary.paidOn)}
             </>
           ) : (
             <>
@@ -129,6 +127,12 @@ function PagoCard({
                   : left === 0
                     ? 'vence hoy'
                     : 'venció hace ' + -left + (left === -1 ? ' día' : ' días')}
+              {summary.paidIncomplete && (
+                <>
+                  {' · '}
+                  Falta la fecha o el folio del pago
+                </>
+              )}
             </>
           )}
         </span>
