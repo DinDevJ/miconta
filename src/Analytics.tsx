@@ -4,7 +4,7 @@ import {
   ChartNoAxesColumn,
   CircleDollarSign,
 } from 'lucide-react'
-import { isCancelled, type Entry } from './model'
+import { isCancelled, isForeign, type Entry } from './model'
 import { paidDate } from './cierre'
 
 const Actividad = lazy(() =>
@@ -24,6 +24,8 @@ export function Analytics({ rows, month }: { rows: Entry[]; month: string }) {
   let paid = 0,
     open = 0
   for (const e of rows) {
+    // A foreign expense is not an invoice: out of activity, platforms and collections.
+    if (isForeign(e)) continue
     const index = Number(e.issued.slice(8, 10)) - 1
     if (days[index]) days[index][e.direction === 'venta' ? 'ventas' : 'compras']++
     platforms.set(

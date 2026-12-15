@@ -3,9 +3,11 @@ import test from 'node:test'
 import {
   cashWarning,
   exchangeRateValid,
+  foreignTotals,
   formaPagoOf,
   invoiceXml,
   isCancelled,
+  isForeign,
   missingTaxes,
   monthlyTaxes,
   netVAT,
@@ -92,4 +94,74 @@ test('formaPagoOf copia solo una clave de dos dígitos', () => {
   assert.deepEqual(formaPagoOf({ formaPago: '' }), {})
   assert.deepEqual(formaPagoOf({ formaPago: '1' }), {})
   assert.deepEqual(formaPagoOf({}), {})
+})
+
+// A foreign expense: a purchase without a Mexican CFDI, outside every tax figure.
+const extranjero = (total, opts = {}) => ({
+  ...entry('compra', {
+    total,
+    vat: '0',
+    vatWithheld: '0',
+    isr: '0',
+    noAcreditable: true,
+    extranjero: true,
+    paymentMethod: 'PUE',
+    paidOn: '2026-11-01',
+    ...opts,
+  }),
+  id: 'ext' + total + (opts.currency ?? ''),
+  payment: 'cobrada',
+})
+const fiscalRows = () => [
+  entry('venta', { total: '1160', vat: '160', vatWithheld: '0', isr: '0' }),
+  entry('compra', { total: '580', vat: '80', vatWithheld: '0', isr: '0' }),
+  entry('compra', { total: '200', vat: '0', vatWithheld: '0', isr: '0', currency: 'USD', exchangeRate: '17' }),
+]
+
+test('isForeign solo marca compras con extranjero: true', () => {
+  assert.equal(isForeign(extranjero('100')), true)
+  assert.equal(isForeign(entry('venta', { total: '100', extranjero: true })), false)
+  assert.equal(isForeign(entry('compra', { total: '100' })), false)
+  assert.equal(isForeign(entry('compra', { total: '100', extranjero: 'true' })), false)
+})
+
+test('totals ignora los gastos extranjeros, también en USD sin tipo de cambio', () => {
+  const rows = fiscalRows()
+  assert.deepEqual(totals([...rows, extranjero('999')]), totals(rows))
+  assert.deepEqual(totals([...rows, extranjero('50', { currency: 'USD' })]), totals(rows))
+  assert.deepEqual(totals([extranjero('50', { currency: 'EUR' })]), [])
+})
+
+test('monthlyTaxes y netVAT ignoran los gastos extranjeros', () => {
+  const rows = fiscalRows()
+  const withForeign = monthlyTaxes([
+    ...rows,
+    extranjero('999'),
+    extranjero('50', { currency: 'USD', vat: '', vatWithheld: '', isr: '' }),
+  ])
+  assert.deepEqual(withForeign, monthlyTaxes(rows))
+  assert.deepEqual(
+    withForeign.map(([c, t]) => [c, netVAT(t)]),
+    monthlyTaxes(rows).map(([c, t]) => [c, netVAT(t)]),
+  )
+})
+
+test('cashWarning no avisa un gasto extranjero pagado en efectivo', () => {
+  assert.equal(cashWarning(extranjero('5000', { formaPago: '01' })), false)
+})
+
+test('foreignTotals suma solo los extranjeros no cancelados, por moneda', () => {
+  assert.deepEqual(
+    foreignTotals([
+      extranjero('100'),
+      extranjero('50', { cancelada: { fecha: '2026-11-20' } }),
+      entry('compra', { total: '580', vat: '80', vatWithheld: '0', isr: '0' }),
+    ]),
+    ['$100.00 MXN'],
+  )
+  assert.deepEqual(
+    foreignTotals([extranjero('20', { currency: 'USD' }), extranjero('100'), extranjero('5', { currency: 'USD', exchangeRate: '17' })]),
+    ['$100.00 MXN', '$25.00 USD'],
+  )
+  assert.deepEqual(foreignTotals([]), [])
 })

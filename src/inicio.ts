@@ -2,7 +2,7 @@
 // checklist and the chart data. Amounts for charts are MXN pesos (number).
 import { paidDate, rate, saleBase } from './cierre.ts'
 import type { Entry } from './model.ts'
-import { isCancelled } from './model.ts'
+import { isCancelled, isForeign } from './model.ts'
 import type { Settings } from './settings.ts'
 import { rfcError } from './settings.ts'
 
@@ -125,8 +125,9 @@ function pesos(v: bigint): number {
 }
 
 // Sales and purchases by issue month, in MXN without VAT. Cancelled
-// invoices are skipped; invoices without an exchange rate are counted in
-// `excluded` and those with a pending tax in `pending`; neither is added.
+// invoices and foreign expenses are skipped; invoices without an exchange
+// rate are counted in `excluded` and those with a pending tax in `pending`;
+// neither is added.
 export function monthSeries(
   rows: Entry[],
   months: string[],
@@ -139,7 +140,7 @@ export function monthSeries(
   let excluded = 0
   let pending = 0
   for (const e of rows) {
-    if (isCancelled(e)) continue
+    if (isCancelled(e) || isForeign(e)) continue
     const sum = sums.get(e.issued.slice(0, 7))
     if (!sum) continue
     const amount = chartBase(e)
@@ -169,7 +170,7 @@ export function platformSplit(rows: Entry[]): {
   let excluded = 0
   let pending = 0
   for (const e of rows) {
-    if (isCancelled(e) || e.direction !== 'venta') continue
+    if (isCancelled(e) || isForeign(e) || e.direction !== 'venta') continue
     const amount = chartBase(e)
     if (amount === 'excluded') excluded++
     else if (amount === 'pending') pending++

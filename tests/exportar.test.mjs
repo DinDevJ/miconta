@@ -328,3 +328,79 @@ test('resumenRows: un saldo de cero dice sin saldo', () => {
   const saldo = rows.find((r) => r[0] === 'Saldo')
   assert.deepEqual(saldo, ['Saldo', 0, 'sin saldo'])
 })
+
+// A foreign expense: a purchase without a Mexican CFDI, outside every tax figure.
+const extranjero = (total, opts = {}) => {
+  const e = entry({
+    direction: 'compra',
+    total,
+    vat: '0',
+    uuid: '',
+    issuer: { name: 'DigitalOcean', rfc: '' },
+    noAcreditable: true,
+    ...opts,
+  })
+  return { ...e, id: 'ext' + next++, details: { ...e.details, paidOn: e.issued, extranjero: true } }
+}
+
+test('resumenRows da lo mismo con un gasto extranjero', () => {
+  const rows = [
+    entry({ total: '11600.00', vat: '1600.00' }),
+    entry({ direction: 'compra', total: '580.00', vat: '80.00' }),
+  ]
+  const resumen = (entries) => {
+    const months = annualMonths(entries, [], '2026', '', new Map())
+    return resumenRows(months, annualSummary(months, '2027-01'))
+  }
+  assert.deepEqual(resumen([...rows, extranjero('999.00')]), resumen(rows))
+})
+
+test('gastosRows: el gasto extranjero lleva estatus Extranjero e importes fiscales en 0', () => {
+  const rows = gastosRows(
+    [
+      extranjero('999.00'),
+      extranjero('50.00', { cancelada: { fecha: '2026-05-20' } }),
+      entry({ direction: 'compra', total: '116.00', vat: '16.00' }),
+    ],
+    '2026',
+  )
+  const col = (name) => rows[0].indexOf(name)
+  assert.equal(rows.length, 4)
+  assert.equal(rows[1][col('Estatus')], 'Extranjero')
+  assert.equal(rows[1][col('Emisor')], 'DigitalOcean')
+  assert.equal(rows[1][col('Mes que cuenta')], '')
+  for (const name of ['Subtotal', 'IVA', 'IVA acreditable', 'Total', 'Total MXN'])
+    assert.equal(rows[1][col(name)], 0, name)
+  assert.equal(rows[2][col('Estatus')], 'Cancelada')
+  assert.equal(rows[3][col('Estatus')], 'Pagada')
+  assert.equal(rows[3][col('Total')], 116)
+})
+
+test('zipPlan: el gasto extranjero va en 03_Gastos_extranjero, no en Recibidas', () => {
+  const ext = extranjero('999.00', {
+    issued: '2026-07-01',
+    attachments: [{ id: 'p1', name: 'recibo.pdf', type: 'PDF' }],
+  })
+  const plan = zipPlan(
+    [
+      ext,
+      entry({
+        direction: 'compra',
+        issued: '2026-07-02',
+        attachments: [{ id: 'x1', name: 'a.xml', type: 'XML' }],
+      }),
+    ],
+    [],
+    '2026',
+  )
+  assert.deepEqual(plan, [
+    {
+      path: `07_Julio/03_Gastos_extranjero/2026-07-01_SIN_RFC_${ext.id.slice(0, 8)}.pdf`,
+      fileId: 'p1',
+    },
+    {
+      path: '07_Julio/02_Recibidas_XML_PDF/2026-07-02_PRO010101AAA_ABCDEF12.xml',
+      fileId: 'x1',
+    },
+  ])
+})

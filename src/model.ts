@@ -34,6 +34,11 @@ export type Details = Fiscal & {
   noAcreditable?: boolean
   // A cancelled invoice is kept but left out of every calculation.
   cancelada?: { fecha: string }
+  // A purchase paid abroad without a Mexican CFDI: real money spent, but out
+  // of every tax figure. Set only when captured; never toggled afterwards.
+  extranjero?: true
+  // Business line (from the list in Configuración); empty means "Sin línea".
+  linea?: string
 }
 export type Entry = {
   id: string
@@ -43,6 +48,9 @@ export type Entry = {
   details: Details
 }
 export const isCancelled = (e: Entry) => !!e.details.cancelada
+// Foreign expenses are skipped by every tax calculation, like cancelled rows.
+export const isForeign = (e: Entry) =>
+  e.direction === 'compra' && e.details.extranjero === true
 // The invoice's own XML; a payment complement attached later
 // (`complemento-<uuid8>.xml`) is never read as the invoice.
 export const invoiceXml = (attachments: Attachment[]) =>
@@ -107,10 +115,10 @@ export function money(value: bigint, currency: string) {
     currency
   )
 }
-export function totals(rows: Entry[]) {
+function currencyTotals(rows: Entry[], counts: (e: Entry) => boolean) {
   const amounts = new Map<string, bigint>()
   for (const row of rows) {
-    if (isCancelled(row)) continue
+    if (!counts(row)) continue
     const { currency, total, cfdiType } = row.details
     amounts.set(
       currency,
@@ -122,6 +130,12 @@ export function totals(rows: Entry[]) {
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([code, value]) => money(value, code))
 }
+// Purchase/sales totals per currency; foreign expenses are not invoices.
+export const totals = (rows: Entry[]) =>
+  currencyTotals(rows, (e) => !isCancelled(e) && !isForeign(e))
+// What was spent abroad, per currency (never part of the tax base).
+export const foreignTotals = (rows: Entry[]) =>
+  currencyTotals(rows, (e) => !isCancelled(e) && isForeign(e))
 export function message(error: unknown) {
   const e = error as { type?: string; message?: string; code?: number }
   const errors: Record<string, string> = {
@@ -163,7 +177,7 @@ export const netVAT = (t: TaxSums) =>
 export function monthlyTaxes(rows: Entry[]) {
   const byCurrency = new Map<string, TaxSums>()
   for (const row of rows) {
-    if (isCancelled(row)) continue
+    if (isCancelled(row) || isForeign(row)) continue
     const { details: d, direction } = row
     const sum = byCurrency.get(d.currency) ?? {
       salesVAT: 0n,
@@ -200,7 +214,8 @@ export function cashWarning(e: Entry): boolean {
     e.direction !== 'compra' ||
     d.cfdiType !== 'I' ||
     d.formaPago !== '01' ||
-    isCancelled(e)
+    isCancelled(e) ||
+    isForeign(e)
   )
     return false
   const r =

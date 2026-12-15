@@ -1,7 +1,7 @@
 // Monthly VAT close on a cash-flow basis (by payment date) and the chain of
 // "saldo a favor" carried from month to month. Amounts are bigint millionths.
 import type { Details, Entry, Fiscal, Payment } from './model.ts'
-import { formaPagoOf, isCancelled, units } from './model.ts'
+import { formaPagoOf, isCancelled, isForeign, units } from './model.ts'
 
 const ONE = 1000000n
 
@@ -25,8 +25,9 @@ export function paymentPatch(
 
 // Whether the invoice's XML must be read again: it has no payment method
 // (saved before it was stored), or it is a purchase (type I) without
-// `formaPago`, needed for the cash warning.
+// `formaPago`, needed for the cash warning. A foreign expense has no XML.
 export function rereadPayment(e: Entry): boolean {
+  if (isForeign(e)) return false
   const d = e.details
   if (d.paymentMethod == null) return true
   return (
@@ -102,7 +103,7 @@ export type MonthClose = {
 // ones among them that did not add to the totals (or whose date is assumed,
 // or whose rate is the CFDI's although it was paid later in another currency).
 // `pending` holds entries issued by the end of `month` and not paid by then.
-// Cancelled entries are in no list.
+// Cancelled entries and foreign expenses are in no list.
 export function monthClose(entries: Entry[], month: string): MonthClose {
   const close: MonthClose = {
     month,
@@ -120,7 +121,7 @@ export function monthClose(entries: Entry[], month: string): MonthClose {
     foreignPPD: [],
   }
   for (const e of entries) {
-    if (isCancelled(e)) continue
+    if (isCancelled(e) || isForeign(e)) continue
     const paid = paidDate(e)
     const paidMonth = paid.date?.slice(0, 7)
     if (paidMonth !== month) {
@@ -217,7 +218,8 @@ export function carryChain(
   } else {
     month = target
     for (const e of entries) {
-      if (isCancelled(e) || !/^\d{4}-\d{2}-\d{2}$/.test(e.issued)) continue
+      if (isCancelled(e) || isForeign(e) || !/^\d{4}-\d{2}-\d{2}$/.test(e.issued))
+        continue
       const issued = e.issued.slice(0, 7)
       if (valid.test(issued) && issued < month) month = issued
     }
@@ -339,7 +341,7 @@ const mxn = (v: bigint, r: bigint) => {
 // An invoice's amount without VAT, total − VAT + VAT withheld + ISR withheld,
 // in MXN; negative for credit notes. Null when a tax is still pending (empty)
 // or the rate is missing. Applies to sales and purchases alike; callers skip
-// cancelled invoices.
+// cancelled invoices and foreign expenses.
 export function saleBase(e: Entry): bigint | null {
   const { total, vat, vatWithheld, isr, cfdiType } = e.details
   const r = rate(e)
@@ -351,14 +353,14 @@ export function saleBase(e: Entry): bigint | null {
 // Sales paid in `month`: base = `saleBase` of each. Credit notes subtract.
 // Sales without a rate go to `missingRate`; sales with VAT, VAT withheld or
 // ISR still pending (empty) go to `missingTaxes`. Neither adds to the base.
-// Cancelled sales are ignored.
+// Cancelled sales and foreign expenses are ignored.
 export function isrClose(entries: Entry[], month: string): IsrClose {
   let base = 0n
   let withheld = 0n
   const missingRate: Entry[] = []
   const missingTaxes: Entry[] = []
   for (const e of entries) {
-    if (e.direction !== 'venta' || isCancelled(e)) continue
+    if (e.direction !== 'venta' || isCancelled(e) || isForeign(e)) continue
     if (paidDate(e).date?.slice(0, 7) !== month) continue
     const { vat, vatWithheld, isr, cfdiType } = e.details
     const r = rate(e)

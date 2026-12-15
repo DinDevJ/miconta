@@ -213,3 +213,25 @@ test('notas de facturas fuera de la gráfica', () => {
     '2 facturas con impuestos pendientes no se incluyen',
   ])
 })
+
+// A foreign expense: a purchase without a Mexican CFDI, outside every tax figure.
+function extranjero(total, o = {}) {
+  const e = row('compra', o.issued ?? '2026-12-03', { total, vat: '0', platform: 'Otra', ...o })
+  return { ...e, details: { ...e.details, noAcreditable: true, paidOn: e.issued, extranjero: true } }
+}
+
+test('monthSeries y platformSplit dan lo mismo con gastos extranjeros', () => {
+  const rows = [
+    row('venta', '2026-12-01', { total: '1160', vat: '160' }),
+    row('compra', '2026-12-02', { total: '580', vat: '80' }),
+    row('venta', '2026-11-20', { total: '116', vat: '16', platform: 'Tornofit' }),
+  ]
+  const ext = [
+    extranjero('999'),
+    extranjero('50', { currency: 'USD' }),
+    extranjero('70', { issued: '2026-11-04', vat: '' }),
+  ]
+  const months = ['2026-11', '2026-12']
+  assert.deepEqual(monthSeries([...rows, ...ext], months), monthSeries(rows, months))
+  assert.deepEqual(platformSplit([...rows, ...ext]), platformSplit(rows))
+})

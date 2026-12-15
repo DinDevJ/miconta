@@ -56,6 +56,7 @@ import {
   exchangeRateValid,
   invoiceXml,
   isCancelled,
+  isForeign,
   message,
   money,
   monthLabel,
@@ -753,6 +754,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
     outstanding = sales.filter(
       (e) =>
         !isCancelled(e) &&
+        !isForeign(e) &&
         e.details.cfdiType !== 'E' &&
         paidDate(e).date === null,
     )

@@ -25,6 +25,7 @@ import {
   formaPagoOf,
   invoiceXml,
   isCancelled,
+  isForeign,
   taxAmount,
 } from './model'
 import { paymentDefaults, paymentPatch, recoveredPayment } from './cierre'
@@ -485,7 +486,9 @@ export async function updateLabels(entry: Entry, labels: Labels): Promise<Entry>
   })
   return { ...entry, payment: stored.payment, details: cleanDetails(details) }
 }
+const foreignNoXml = 'Este gasto del extranjero no tiene XML.'
 export async function recoverTaxes(entry: Entry): Promise<Entry> {
+  if (isForeign(entry)) throw new Error(foreignNoXml)
   const xml = invoiceXml(entry.details.attachments)
   if (!xml) throw new Error('Este comprobante requiere captura manual.')
   const parsed = await readXML(
@@ -541,6 +544,7 @@ export function setNoAcreditable(entry: Entry, value: boolean): Promise<Entry> {
 // Reads the invoice's XML again to fill what older rows lack: the payment
 // method and, for every row, `formaPago` (see `recoveredPayment`).
 export async function recoverPayment(entry: Entry): Promise<Entry> {
+  if (isForeign(entry)) throw new Error(foreignNoXml)
   const xml = invoiceXml(entry.details.attachments)
   if (!xml) throw new Error('Este comprobante requiere captura manual.')
   const parsed = await readXML(

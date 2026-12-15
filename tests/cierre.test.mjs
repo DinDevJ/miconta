@@ -823,3 +823,67 @@ test('rereadPayment relee el XML sin método o en compras de ingreso sin forma d
     false,
   )
 })
+
+// A foreign expense: a purchase without a Mexican CFDI, outside every tax figure.
+const extranjero = (total, opts = {}) => {
+  const e = entry({
+    direction: 'compra',
+    total,
+    issued: '2026-11-10',
+    paidOn: opts.issued ?? '2026-11-10',
+    noAcreditable: true,
+    ...opts,
+  })
+  return { ...e, details: { ...e.details, extranjero: true } }
+}
+const fiscalRows = () => [
+  entry({ total: '1160', vat: '160', issued: '2026-11-05' }),
+  entry({ direction: 'compra', total: '580', vat: '80', issued: '2026-11-06' }),
+  entry({ direction: 'compra', total: '116', vat: '16', issued: '2026-12-02' }),
+]
+
+test('monthClose ignora los gastos extranjeros: mismas cifras y en ninguna lista', () => {
+  const rows = fiscalRows()
+  const ext = [
+    extranjero('999'),
+    extranjero('50', { currency: 'USD' }),
+    extranjero('70', { issued: '2026-10-01', payment: 'abierta', paidOn: undefined }),
+  ]
+  for (const month of ['2026-10', '2026-11', '2026-12']) {
+    const close = monthClose([...rows, ...ext], month)
+    assert.deepEqual(close, monthClose(rows, month))
+    for (const list of [
+      close.included,
+      close.pending,
+      close.missingRate,
+      close.missingTaxes,
+      close.noAcreditable,
+      close.assumed,
+      close.foreignPPD,
+    ])
+      for (const e of ext) assert.ok(!list.includes(e))
+  }
+})
+
+test('carryChain da los mismos pasos con un gasto extranjero, aun anterior a todo', () => {
+  const rows = fiscalRows()
+  const ext = [extranjero('999'), extranjero('30', { issued: '2026-08-01' })]
+  for (const opening of [null, { mes: '2026-10', monto: '50' }])
+    assert.deepEqual(
+      carryChain([...rows, ...ext], new Map(), opening, '2026-12').steps,
+      carryChain(rows, new Map(), opening, '2026-12').steps,
+    )
+})
+
+test('isrClose ignora los gastos extranjeros', () => {
+  const rows = fiscalRows()
+  assert.deepEqual(
+    isrClose([...rows, extranjero('999'), extranjero('50', { currency: 'USD' })], '2026-11'),
+    isrClose(rows, '2026-11'),
+  )
+})
+
+test('rereadPayment no relee un gasto extranjero', () => {
+  assert.equal(rereadPayment(extranjero('100')), false)
+  assert.equal(rereadPayment(extranjero('100', { paymentMethod: undefined })), false)
+})

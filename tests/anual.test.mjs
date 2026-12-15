@@ -350,3 +350,26 @@ test('annualMonths ignora las ventas y compras canceladas', () => {
   assert.equal(jun.purchases, 100_000000n)
   assert.equal(jun.missing, 0)
 })
+
+// A foreign expense: a purchase without a Mexican CFDI, outside every tax figure.
+const extranjero = (total, opts = {}) => {
+  const e = entry({ direction: 'compra', total, paidOn: opts.issued ?? '2026-06-15', ...opts })
+  return { ...e, details: { ...e.details, noAcreditable: true, extranjero: true } }
+}
+
+test('annualMonths da lo mismo con gastos extranjeros', () => {
+  const rows = [
+    entry({ total: '11600', vat: '1600' }),
+    entry({ direction: 'compra', total: '580', vat: '80' }),
+  ]
+  const receipts = [receipt({ vat: '1520', isr: '100', amount: '1620' })]
+  const ext = [
+    extranjero('999'),
+    extranjero('50', { currency: 'USD' }),
+    extranjero('20', { currency: 'USD', exchangeRate: '17', issued: '2026-07-03' }),
+  ]
+  assert.deepEqual(
+    annualMonths([...rows, ...ext], receipts, '2026', '', new Map()),
+    annualMonths(rows, receipts, '2026', '', new Map()),
+  )
+})

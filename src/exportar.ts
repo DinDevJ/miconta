@@ -3,7 +3,7 @@
 import type { Receipt } from './api'
 import type { AnnualMonth, AnnualSummary } from './anual.ts'
 import type { Entry } from './model.ts'
-import { isCancelled, partyName, units } from './model.ts'
+import { isCancelled, isForeign, partyName, units } from './model.ts'
 import { paidDate, rate, roundPesos, toMXN } from './cierre.ts'
 import { balanceKind, personKind } from './anual.ts'
 
@@ -110,12 +110,12 @@ export function resumenRows(
 // Columns shared by both detail sheets: dates, currency, amounts. Credit
 // notes are negative; a pending (empty) tax leaves its cell and the subtotal
 // empty, and a missing exchange rate leaves the MXN total empty. A cancelled
-// invoice counts in no month and its amounts are 0.
+// invoice or a foreign expense counts in no month and its amounts are 0.
 function amounts(e: Entry) {
   const d = e.details
   const r = rate(e)
   const paid = paidDate(e).date
-  if (isCancelled(e))
+  if (isCancelled(e) || isForeign(e))
     return {
       paid: paid ?? '',
       counts: '',
@@ -242,7 +242,13 @@ export function gastosRows(entries: Entry[], year: string): Cell[][] {
         a.total,
         a.totalMXN,
         e.details.noAcreditable ? 'No' : 'Sí',
-        isCancelled(e) ? 'Cancelada' : a.paid ? 'Pagada' : 'Por pagar',
+        isCancelled(e)
+          ? 'Cancelada'
+          : isForeign(e)
+            ? 'Extranjero'
+            : a.paid
+              ? 'Pagada'
+              : 'Por pagar',
       ]
     }),
   ]
@@ -253,7 +259,8 @@ export type ZipItem = { path: string; fileId?: string; text?: string }
 // Characters that are not valid in file names on common systems.
 const safe = (name: string) => name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim()
 
-// Invoices issued in `year`, by issue month; the year's receipts with a
+// Invoices issued in `year`, by issue month (foreign expenses in their own
+// folder, apart from the received invoices); the year's receipts with a
 // pagos.txt per month. A repeated path (case-insensitive) gets _2, _3… before
 // its extension.
 export function zipPlan(
@@ -279,7 +286,12 @@ export function zipPlan(
   for (const e of sorted) {
     const sale = e.direction === 'venta'
     const folder =
-      monthFolder(e.issued) + (sale ? '/01_Emitidas_XML_PDF' : '/02_Recibidas_XML_PDF')
+      monthFolder(e.issued) +
+      (sale
+        ? '/01_Emitidas_XML_PDF'
+        : isForeign(e)
+          ? '/03_Gastos_extranjero'
+          : '/02_Recibidas_XML_PDF')
     const rfc = (sale ? e.details.receiver : e.details.issuer).rfc || 'SIN_RFC'
     const id = (e.details.uuid || e.id).slice(0, 8)
     for (const f of e.details.attachments)
