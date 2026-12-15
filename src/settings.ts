@@ -41,30 +41,28 @@ export function rfcError(rfc: string): string | null {
     : 'El RFC debe tener 12 o 13 caracteres con el formato del SAT.'
 }
 
-export function platformError(list: string[]): string | null {
-  if (list.length === 0) return 'Debe haber al menos una plataforma.'
+// Shared naming rule for platforms and business lines: each trimmed name has
+// 1 to 60 characters and no two repeat, ignoring case.
+function namesError(list: string[], messages: { length: string; repeated: string }): string | null {
   const seen = new Set<string>()
   for (const raw of list) {
     const name = raw.trim()
-    if (name.length < 1 || name.length > 60) return 'Cada plataforma debe tener de 1 a 60 caracteres.'
+    if (name.length < 1 || name.length > 60) return messages.length
     const key = name.toLowerCase()
-    if (seen.has(key)) return 'Hay plataformas repetidas.'
+    if (seen.has(key)) return messages.repeated
     seen.add(key)
   }
   return null
 }
 
+export function platformError(list: string[]): string | null {
+  if (list.length === 0) return 'Debe haber al menos una plataforma.'
+  return namesError(list, { length: 'Cada plataforma debe tener de 1 a 60 caracteres.', repeated: 'Hay plataformas repetidas.' })
+}
+
 // Business lines may be an empty list; same rules as platforms otherwise.
 export function lineasError(list: string[]): string | null {
-  const seen = new Set<string>()
-  for (const raw of list) {
-    const name = raw.trim()
-    if (name.length < 1 || name.length > 60) return 'Cada línea debe tener de 1 a 60 caracteres.'
-    const key = name.toLowerCase()
-    if (seen.has(key)) return 'Hay líneas repetidas.'
-    seen.add(key)
-  }
-  return null
+  return namesError(list, { length: 'Cada línea debe tener de 1 a 60 caracteres.', repeated: 'Hay líneas repetidas.' })
 }
 
 function readLineas(value: unknown): string[] {
