@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { comprobantes, foreignDetails, foreignError, foreignNote } from '../src/extranjero.ts'
+import { comprobantes, foreignDefaults, foreignDetails, foreignError, foreignNote } from '../src/extranjero.ts'
 
 const input = (o = {}) => ({
   proveedor: '  DigitalOcean ',
@@ -123,4 +123,17 @@ test('comprobantes no cuenta los gastos del extranjero', () => {
   assert.equal(comprobantes([nacional, row('compra', foreignDetails(input()))]), 1)
   // The mark only counts on purchases (isForeign), like every other guard.
   assert.equal(comprobantes([venta]), 1)
+})
+
+test('foreignDefaults sugiere Otra y Servicio al marcar un gasto extranjero', () => {
+  const cats = ['Producto', 'Servicio', 'Producto y servicio']
+  assert.deepEqual(foreignDefaults(['Mercado Libre', 'Otra', 'Amazon'], cats), {
+    platform: 'Otra',
+    category: 'Servicio',
+  })
+  // Without "Otra", the last option; without "Servicio", the first one.
+  assert.deepEqual(foreignDefaults(['Mercado Libre', 'Amazon'], ['Producto']), {
+    platform: 'Amazon',
+    category: 'Producto',
+  })
 })

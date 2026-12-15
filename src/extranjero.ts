@@ -75,3 +75,16 @@ export function foreignNote(rows: Entry[]): string | null {
 // foreign expense is not a Mexican invoice, so it is not counted.
 export const comprobantes = (rows: Entry[]): number =>
   rows.filter((e) => !isForeign(e)).length
+
+// Suggested platform and classification when a purchase is marked as foreign:
+// "Otra" (else the last purchase platform) and the service classification if
+// it exists (else the first one).
+export function foreignDefaults(
+  platforms: string[],
+  categories: readonly string[],
+): { platform: string; category: string } {
+  return {
+    platform: platforms.includes('Otra') ? 'Otra' : (platforms[platforms.length - 1] ?? ''),
+    category: categories.includes('Servicio') ? 'Servicio' : (categories[0] ?? ''),
+  }
+}

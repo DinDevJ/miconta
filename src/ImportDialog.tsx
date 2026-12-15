@@ -23,7 +23,12 @@ import {
 import type { ComplementPlan } from './complemento'
 import type { ZipSummary } from './masivo'
 import { paymentDefaults } from './cierre'
-import { foreignDetails, foreignError, type ForeignInput } from './extranjero'
+import {
+  foreignDefaults,
+  foreignDetails,
+  foreignError,
+  type ForeignInput,
+} from './extranjero'
 import {
   categories,
   exchangeRateValid,
@@ -560,7 +565,15 @@ export default function ImportDialog({
               <input
                 type="checkbox"
                 checked={extranjero}
-                onChange={(e) => setExtranjero(e.target.checked)}
+                onChange={(e) => {
+                  setExtranjero(e.target.checked)
+                  // Suggested values for a foreign service; the user may change them.
+                  if (e.target.checked) {
+                    const d = foreignDefaults(platforms.compra, categories)
+                    setPlatform(d.platform)
+                    setCategory(d.category)
+                  }
+                }}
               />
               <span>
                 Gasto del extranjero (sin factura mexicana)
@@ -695,7 +708,9 @@ export default function ImportDialog({
               {!xml && (
                 <small className="help">
                   {abroad
-                    ? 'El total del cargo, tal como aparece en el comprobante.'
+                    ? fiscal.currency !== 'MXN'
+                      ? 'El total en esa moneda; abajo escribe el tipo de cambio que te aplicó tu banco.'
+                      : 'El total del cargo, tal como aparece en el comprobante.'
                     : 'El total con IVA tal como aparece en la factura.'}
                 </small>
               )}
