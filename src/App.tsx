@@ -3,27 +3,17 @@ import {
   ArrowDownLeft,
   ArrowRight,
   ArrowUpRight,
-  BookOpen,
   CalendarDays,
-  CalendarRange,
   Check,
   ChevronLeft,
   ChevronRight,
-  CircleDollarSign,
   Download,
-  FileText,
   FolderOpen,
-  LayoutGrid,
   LoaderCircle,
-  LogOut,
-  Settings as SettingsIcon,
   Plus,
-  ReceiptText,
   Search,
-  ShoppingBag,
   Trash2,
   Calculator,
-  UsersRound,
   ChartNoAxesCombined,
   X,
 } from 'lucide-react'
@@ -78,35 +68,27 @@ import {
   type Attachment,
   type Entry,
 } from './model'
-import { Analytics, AuthPreview } from './Analytics'
+import { Analytics } from './Analytics'
 import AdminPanel from './AdminPanel'
 import { SettingsPanel } from './Settings'
 import { Anual } from './Anual'
 import { Receipts } from './Receipts'
 import { TaxEditor, TaxReport } from './Taxes'
 import { Access, readRecovery, type Recovery } from './Access'
-import { Logo } from './Logo'
+import {
+  Brand,
+  Segmented,
+  Sidebar,
+  TabBar,
+  TopBar,
+  initials,
+  listViews,
+  type View,
+} from './Shell'
 import { TemaToggle } from './Tema'
 import './style.css'
 
 type User = Awaited<ReturnType<typeof account.get>>
-const views = [
-  { name: 'Libro mensual', icon: LayoutGrid },
-  { name: 'Libro anual', icon: CalendarRange },
-  { name: 'Compras', icon: ShoppingBag },
-  { name: 'Ventas', icon: ReceiptText },
-  { name: 'Por cobrar', icon: CircleDollarSign },
-] as const
-type View = (typeof views)[number]['name']
-function Brand() {
-  return (
-    <div className="brand">
-      <Logo size={32} />
-      miconta
-    </div>
-  )
-}
-
 function Login({
   done,
   token,
@@ -139,76 +121,71 @@ function Login({
   }
   return (
     <main className="auth">
-      <section className="auth-art">
+      <div className="auth-box">
         <Brand />
-        <div className="auth-title">
-          <h1>
-            Tu contabilidad,
-            <br />
-            <em>mes a mes.</em>
-          </h1>
-          <p>
-            Guarda tus comprobantes de compra y venta y lleva el control de lo
-            que te deben.
-          </p>
-        </div>
-        <AuthPreview />
-      </section>
-      <section className="auth-form">
-        {recover || token ? (
-          <Access
-            token={token}
-            back={() => {
-              clear()
-              setRecover(false)
-            }}
-          />
-        ) : (
-          <div>
-            <h2>Entra a tu cuenta</h2>
-            <p>Usa el correo que registró tu administrador.</p>
-            <form onSubmit={submit}>
-              <label>
-                Correo electrónico
-                <input
-                  type="email"
-                  name="email"
-                  required
-                  autoComplete="email"
-                  placeholder="tu@correo.com"
-                />
-              </label>
-              <label>
-                Contraseña
-                <input
-                  name="password"
-                  type="password"
-                  minLength={1}
-                  maxLength={256}
-                  required
-                  autoComplete="current-password"
-                  placeholder="Tu contraseña"
-                />
-              </label>
-              {error && (
-                <p className="error" role="alert">
-                  {error}
-                </p>
-              )}
-              <button className="primary wide" disabled={busy}>
-                {busy ? <LoaderCircle className="spin" size={16} /> : null}
-                Iniciar sesión
-                <ArrowRight size={16} />
-              </button>
-            </form>
-            <p className="switch">
-              <button className="text-btn" onClick={() => setRecover(true)}>
-                Activar o recuperar mi acceso
-              </button>
-            </p>
-          </div>
-        )}
-      </section>
+        <p className="auth-tag">Tu contabilidad, mes a mes.</p>
+        <section className="card auth-card">
+          {recover || token ? (
+            <Access
+              token={token}
+              back={() => {
+                clear()
+                setRecover(false)
+              }}
+            />
+          ) : (
+            <div>
+              <h2>Entra a tu cuenta</h2>
+              <p>Usa el correo que registró tu administrador.</p>
+              <form onSubmit={submit}>
+                <label>
+                  Correo electrónico
+                  <input
+                    type="email"
+                    name="email"
+                    required
+                    autoComplete="email"
+                    placeholder="tu@correo.com"
+                  />
+                  <small className="help">
+                    El mismo con el que tu administrador creó tu cuenta.
+                  </small>
+                </label>
+                <label>
+                  Contraseña
+                  <input
+                    name="password"
+                    type="password"
+                    minLength={1}
+                    maxLength={256}
+                    required
+                    autoComplete="current-password"
+                    placeholder="Tu contraseña"
+                  />
+                  <small className="help">
+                    Si no la recuerdas, usa «Activar o recuperar mi acceso».
+                  </small>
+                </label>
+                {error && (
+                  <p className="error" role="alert">
+                    {error}
+                  </p>
+                )}
+                <button className="primary wide" disabled={busy}>
+                  {busy ? <LoaderCircle className="spin" size={16} /> : null}
+                  Iniciar sesión
+                  <ArrowRight size={16} />
+                </button>
+              </form>
+              <p className="switch">
+                <button className="text-btn" onClick={() => setRecover(true)}>
+                  Activar o recuperar mi acceso
+                </button>
+              </p>
+            </div>
+          )}
+        </section>
+      </div>
     </main>
   )
 }
@@ -217,6 +194,10 @@ function paymentLabel(e: Entry) {
   const paid = paidDate(e).date !== null
   if (e.direction === 'venta') return paid ? 'Cobrada' : 'Por cobrar'
   return paid ? 'Pagada' : 'Por pagar'
+}
+function paymentTone(e: Entry) {
+  if (isCancelled(e)) return 'bad'
+  return paidDate(e).date !== null ? 'good' : 'warn'
 }
 // Every row cancelled (or none) still shows a zero total.
 const orZero = (amounts: string[]) => (amounts.length ? amounts : ['$0.00 MXN'])
@@ -654,7 +635,7 @@ function Detail({
 
 function Ledger({ user, logout }: { user: User; logout: () => void }) {
   const [month, setMonth] = useState(today().slice(0, 7)),
-    [view, setView] = useState<View>('Libro mensual')
+    [view, setView] = useState<View>('Inicio')
   const [rows, setRows] = useState<Entry[]>([]),
     [loaded, setLoaded] = useState(''),
     [error, setError] = useState('')
@@ -771,6 +752,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
         e.details.cfdiType !== 'E' &&
         paidDate(e).date === null,
     )
+  const monthly = view === 'Inicio' || view === 'Libro mensual'
   const group =
     view === 'Compras'
       ? purchases
@@ -807,89 +789,45 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
     { label: 'Compras', icon: ArrowDownLeft, list: purchases, color: 'purple' },
     { label: 'Ventas', icon: ArrowUpRight, list: sales, color: 'blue' },
   ]
+  const isAdmin = !!user.labels?.includes('admin')
+  async function signOut() {
+    try {
+      await account.deleteSession({ sessionId: 'current' })
+      logout()
+    } catch (e) {
+      setAccountError(message(e))
+    }
+  }
+  const nav = {
+    view,
+    panel: settingsOpen
+      ? ('ajustes' as const)
+      : adminOpen && isAdmin
+        ? ('usuarios' as const)
+        : null,
+    admin: isAdmin,
+    email: user.email,
+    name: user.name,
+    selectView,
+    openSettings: () => {
+      setAdminOpen(false)
+      setSettingsOpen(true)
+    },
+    openUsers: () => {
+      setSettingsOpen(false)
+      setAdminOpen(true)
+    },
+    logout: signOut,
+  }
   return (
     <div className="shell">
-      <aside>
-        <Brand />
-        <div className="space-name">
-          <div className="space-icon">
-            <BookOpen size={16} />
-          </div>
-          Mi contabilidad
-        </div>
-        <nav aria-label="Secciones">
-          {views.map(({ name, icon: Icon }) => (
-            <button
-              key={name}
-              aria-current={!adminOpen && !settingsOpen && view === name ? 'page' : undefined}
-              onClick={() => selectView(name)}
-            >
-              <Icon size={18} />
-              <span className="nav-full">{name}</span>
-              <span className="nav-short">
-                {name === 'Libro mensual'
-                  ? 'Inicio'
-                  : name === 'Libro anual'
-                    ? 'Anual'
-                    : name === 'Por cobrar'
-                    ? 'Cobros'
-                    : name}
-              </span>
-            </button>
-          ))}
-          {user.labels?.includes('admin') && (
-            <button
-              aria-label="Administrar usuarios"
-              aria-current={adminOpen ? 'page' : undefined}
-              onClick={() => {
-                setSettingsOpen(false)
-                setAdminOpen(true)
-              }}
-            >
-              <UsersRound size={18} />
-              <span>Usuarios</span>
-            </button>
-          )}
-        </nav>
-        <div className="account">
-          <span className="avatar">
-            {(user.name || user.email).slice(0, 1).toUpperCase()}
-          </span>
-          <div>
-            <b>{user.name || 'Mi cuenta'}</b>
-            <small>{user.email}</small>
-          </div>
-          <button
-            className="icon"
-            aria-label="Configuración"
-            title="Configuración"
-            aria-pressed={settingsOpen}
-            onClick={() => {
-              setAdminOpen(false)
-              setSettingsOpen(true)
-            }}
-          >
-            <SettingsIcon size={17} />
-          </button>
-          <button
-            className="icon"
-            aria-label="Cerrar sesión"
-            title="Cerrar sesión"
-            onClick={async () => {
-              try {
-                await account.deleteSession({ sessionId: 'current' })
-                logout()
-              } catch (e) {
-                setAccountError(message(e))
-              }
-            }}
-          >
-            <LogOut size={17} />
-          </button>
-        </div>
-        {accountError && <p className="error">{accountError}</p>}
-      </aside>
+      <Sidebar {...nav} />
       <main className="workspace">
+        {accountError && (
+          <p className="error" role="alert">
+            {accountError}
+          </p>
+        )}
         {settingsOpen ? (
           settingsState === 'listo' ? (
             <SettingsPanel
@@ -898,6 +836,12 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
               rows={rows}
               saved={setSettings}
               close={() => setSettingsOpen(false)}
+              cuenta={{
+                email: user.email,
+                admin: isAdmin,
+                openUsers: nav.openUsers,
+                logout: signOut,
+              }}
             />
           ) : (
             <section className="panel">
@@ -920,12 +864,9 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
           <AdminPanel close={() => setAdminOpen(false)} />
         ) : view === 'Libro anual' ? (
           <>
-            <header>
-              <div className="crumb">
-                <BookOpen size={15} /> Mi contabilidad{' '}
-                <ChevronRight size={13} /> <b>{view}</b>
-              </div>
-            </header>
+            <TopBar>
+              <TemaToggle />
+            </TopBar>
             <div className="body">
               {settingsState === 'listo' ? (
                 <Anual
@@ -956,62 +897,54 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
           </>
         ) : (
           <>
-            <header>
-              <div className="crumb">
-                <BookOpen size={15} /> Mi contabilidad{' '}
-                <ChevronRight size={13} /> <b>{view}</b>
-              </div>
-              <div className="toolbar">
-                <div className="period">
-                  <button
-                    className="icon"
-                    aria-label="Mes anterior"
-                    onClick={() => selectMonth(shiftMonth(month, -1))}
-                  >
-                    <ChevronLeft size={15} />
-                  </button>
-                  <label className="month">
-                    <CalendarDays size={16} />
-                    {monthLabel(month)}
-                    <input
-                      aria-label="Seleccionar mes"
-                      type="month"
-                      value={month}
-                      onChange={(e) => selectMonth(e.target.value)}
-                    />
-                  </label>
-                  <button
-                    className="icon"
-                    aria-label="Mes siguiente"
-                    onClick={() => selectMonth(shiftMonth(month, 1))}
-                  >
-                    <ChevronRight size={15} />
-                  </button>
-                </div>
-                <TemaToggle />
-              </div>
-            </header>
-            <div className="body">
-              <div className="page-title">
-                <div>
-                  <h1>{view}</h1>
-                </div>
+            <TopBar title={view}>
+              <div className="period">
                 <button
-                  className="primary"
-                  disabled={settingsState !== 'listo'}
-                  title={
-                    settingsState === 'cargando'
-                      ? 'Cargando configuración…'
-                      : settingsState === 'error'
-                        ? 'No se pudo cargar la configuración'
-                        : undefined
-                  }
-                  onClick={() => setImporting(true)}
+                  className="icon"
+                  aria-label="Mes anterior"
+                  onClick={() => selectMonth(shiftMonth(month, -1))}
                 >
-                  <Plus size={17} />
-                  Importar factura
+                  <ChevronLeft size={15} />
+                </button>
+                <label className="month">
+                  <CalendarDays size={16} />
+                  {monthLabel(month)}
+                  <input
+                    aria-label="Seleccionar mes"
+                    type="month"
+                    value={month}
+                    onChange={(e) => selectMonth(e.target.value)}
+                  />
+                </label>
+                <button
+                  className="icon"
+                  aria-label="Mes siguiente"
+                  onClick={() => selectMonth(shiftMonth(month, 1))}
+                >
+                  <ChevronRight size={15} />
                 </button>
               </div>
+              <TemaToggle />
+              <button
+                className="primary"
+                disabled={settingsState !== 'listo'}
+                title={
+                  settingsState === 'cargando'
+                    ? 'Cargando configuración…'
+                    : settingsState === 'error'
+                      ? 'No se pudo cargar la configuración'
+                      : undefined
+                }
+                onClick={() => setImporting(true)}
+              >
+                <Plus size={17} />
+                Subir factura
+              </button>
+            </TopBar>
+            <div className="body">
+              {listViews.includes(view) && (
+                <Segmented view={view} select={selectView} />
+              )}
               <div className="summary">
                 {cards.map(({ label, icon: Icon, list, color }) => (
                   <button
@@ -1099,7 +1032,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                   </button>
                 )}
               </div>
-              {view === 'Libro mensual' && (
+              {monthly && (
                 <Receipts
                   key={month}
                   userId={user.$id}
@@ -1108,7 +1041,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                   changed={refreshCierre}
                 />
               )}
-              {view === 'Libro mensual' && !error && (
+              {monthly && !error && (
                 <button
                   className="graph-toggle secondary"
                   aria-expanded={graphs}
@@ -1119,7 +1052,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                   {graphs ? 'Ocultar gráficas' : 'Ver gráficas del mes'}
                 </button>
               )}
-              {view === 'Libro mensual' && !error && (
+              {monthly && !error && (
                 <div
                   id="monthly-graphs"
                   className={graphs ? '' : 'mobile-folded'}
@@ -1152,7 +1085,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                 <div className="register-head">
                   <div>
                     <h2>
-                      {view === 'Libro mensual'
+                      {monthly
                         ? 'Facturas del mes'
                         : view === 'Por cobrar'
                           ? 'Cobros pendientes'
@@ -1239,20 +1172,27 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                                 className="row-link"
                                 onClick={() => setSelected(e.id)}
                               >
-                                <span className="doc-icon">
-                                  <FileText size={17} />
+                                <span
+                                  className={
+                                    'av ' + (e.direction === 'venta' ? 'in' : '')
+                                  }
+                                  aria-hidden="true"
+                                >
+                                  {initials(partyName(e))}
                                 </span>
                                 <span>
                                   <b>
-                                    {partyName(e)}
+                                    <span className="party">
+                                      {partyName(e)}
+                                    </span>
                                     {isCancelled(e) && (
-                                      <small className="cancelled-tag">
+                                      <small className="chip bad cancelled-tag">
                                         Cancelada
                                       </small>
                                     )}
                                     {cashWarning(e) && (
                                       <small
-                                        className="cash-tag"
+                                        className="chip warn cash-tag"
                                         title="Pagada en efectivo por más de $2,000: puede no ser deducible ni acreditable"
                                       >
                                         Efectivo
@@ -1278,7 +1218,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                             <td>
                               {e.details.platform}
                               {e.details.platform === REVIEW && (
-                                <small className="review-badge">
+                                <small className="chip brand review-badge">
                                   Por revisar
                                 </small>
                               )}
@@ -1287,9 +1227,25 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                               <span className={'pill ' + e.direction}>
                                 {e.direction === 'compra' ? 'Compra' : 'Venta'}
                               </span>
-                              <small>{paymentLabel(e)}</small>
+                              <small
+                                className={'chip ' + paymentTone(e)}
+                              >
+                                {isCancelled(e) ? 'Cancelada' : paymentLabel(e)}
+                              </small>
                             </td>
-                            <td className="amount">
+                            <td
+                              className={
+                                'amount' +
+                                (e.direction === 'venta' &&
+                                e.details.cfdiType !== 'E'
+                                  ? ' in'
+                                  : '')
+                              }
+                            >
+                              {e.direction === 'venta' &&
+                              e.details.cfdiType !== 'E'
+                                ? '+'
+                                : ''}
                               {money(
                                 units(e.details.total) *
                                   (e.details.cfdiType === 'E' ? -1n : 1n),
@@ -1316,6 +1272,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
           </>
         )}
       </main>
+      <TabBar {...nav} />
       {taxOpen && (
         <TaxReport
           rows={all}

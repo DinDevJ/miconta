@@ -74,7 +74,7 @@ export function Modal({
           <X size={19} />
         </button>
       </div>
-      {children}
+      <div className="modal-body">{children}</div>
     </dialog>
   )
 }

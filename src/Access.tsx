@@ -66,11 +66,17 @@ export function Access({
                 maxLength={256}
                 required
               />
+              <small className="help">
+                Mínimo 8 caracteres. Guárdala en un lugar seguro.
+              </small>
             </label>
           ) : (
             <label>
               Correo electrónico
               <input name="email" autoComplete="email" type="email" required />
+              <small className="help">
+                Te enviaremos ahí un enlace para entrar.
+              </small>
             </label>
           )}
           {error && (

@@ -115,16 +115,18 @@ async function abrir(page, vista) {
     await page.getByRole('button', { name: /iniciar sesi/i }).first().waitFor({ timeout: 10000 }).catch(() => {})
     return
   }
-  await page.locator('aside nav').waitFor({ timeout: 10000 }).catch(async () => {
+  await page.locator('nav.side, nav.tabbar').filter({ visible: true }).first().waitFor({ timeout: 10000 }).catch(async () => {
     // En móvil la navegación puede ser otra; basta con que cargue el libro.
     await page.locator('.workspace, .shell').first().waitFor({ timeout: 10000 })
   })
   const nombre = { inicio: null, mensual: 'Libro mensual', anual: 'Libro anual' }[vista]
   // En móvil la barra inferior usa nombres cortos.
-  const boton = { mensual: /^(Libro mensual|Inicio)$/, anual: /^(Libro anual|Anual)$/ }[vista]
+  const boton = { mensual: /^(Libro mensual|Mensual)$/, anual: /^(Libro anual|Anual)$/ }[vista]
   if (vista === 'configuracion') {
-    await page.getByRole('button', { name: /configuraci/i }).first().click()
+    await page.getByRole('button', { name: /configuraci|ajustes/i }).first().click()
     await page.locator('.settings-page').waitFor()
+  } else if (vista === 'inicio') {
+    await page.getByRole('heading', { level: 1, name: 'Inicio' }).waitFor({ timeout: 5000 })
   } else if (nombre) {
     // Sin .catch: si no se puede navegar, la captura sería de otra vista.
     await page.locator('aside nav, nav').getByRole('button', { name: boton }).filter({ visible: true }).first().click({ timeout: 5000 })
