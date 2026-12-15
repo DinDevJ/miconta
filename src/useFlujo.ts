@@ -1,6 +1,8 @@
-// Loads what the free cash flow needs: every invoice issued up to `month`
-// (one issued earlier can be paid in it) and every acuse up to `month`, not
-// only the latest of each month (complementary ones were money out too).
+// Loads what the free cash flow needs: every invoice, whatever its issue
+// month (one issued earlier can be paid in `month`, and an advance can be
+// issued after it was paid), and every acuse up to `month`, not only the
+// latest of each month (complementary ones were money out too). The fiscal
+// loader of the VAT close (Cierre.tsx) is not this one and is unchanged.
 import { useEffect, useState } from 'react'
 import { listReceiptsSince, listSince, sessionMissing, type Receipt } from './api'
 import { message, type Entry } from './model'
@@ -37,7 +39,7 @@ export function useFlujo(
   useEffect(() => {
     let active = true
     setLoad(loading(key))
-    Promise.all([listSince('0000-01', month), listReceiptsSince('0000-01', month)])
+    Promise.all([listSince('0000-01', '9999-12'), listReceiptsSince('0000-01', month)])
       .then(([rows, receipts]) => {
         if (active) setLoad({ key, state: 'listo', error: '', rows, receipts })
       })

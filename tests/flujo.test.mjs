@@ -410,3 +410,22 @@ test('aCentavos redondea millonésimas al centavo, mitades lejos de cero', () =>
   assert.equal(aCentavos(-1004999n), -1000000n)
   assert.equal(aCentavos(0n), 0n)
 })
+
+test('anticipo: una venta emitida en diciembre y cobrada en noviembre cuenta en noviembre', () => {
+  const anticipo = entry({
+    issued: '2026-12-02',
+    total: '1160',
+    vat: '160',
+    paymentMethod: 'PPD',
+    payment: 'cobrada',
+    paidOn: '2026-11-28',
+  })
+  const rows = [anticipo]
+  assert.equal(flujoLibre(rows, [], '2026-11').cobrado, 1160n * M)
+  assert.equal(flujoLibre(rows, [], '2026-12').cobrado, 0n)
+  assert.equal(flujoAcumulado(rows, [], '2026-11').cobrado, 1160n * M)
+  const linea = porLinea(rows, '2026-11').lineas
+  assert.deepEqual(linea.map((l) => [l.linea, l.ingresos]), [['Sin línea', 1000n * M]])
+  // Con todo el historial cargado (useFlujo), el libro de noviembre no la quita.
+  assert.equal(flujoLibre(conLibro(rows, '2026-11', []), [], '2026-11').cobrado, 1160n * M)
+})
