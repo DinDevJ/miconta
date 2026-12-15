@@ -50,8 +50,9 @@ Estas herramientas responden si el negocio va bien, no cuánto pagas al SAT. Nin
 
 - **Gastos del extranjero:** en **Subir factura**, elige compra, carga el PDF del cobro y marca **Gasto del extranjero (sin factura mexicana)**. Sirve para servidores, dominios o APIs que te cobran desde otro país. Captura el proveedor, el concepto, la fecha del cobro y el total. La moneda es MXN por omisión (captura lo que te cobró tu banco en pesos); si eliges otra, el tipo de cambio es obligatorio. Se guarda como compra pagada en esa fecha, sin IVA ni ISR, no acreditable y con el chip **Extranjero**.
   - Cuenta para tu flujo de dinero, pero queda fuera de todo cálculo fiscal: total de Compras, IVA acumulado, pago mensual al SAT (IVA e ISR), libro anual, simulador y gráficas del mes y de Inicio. Bajo el total de Compras se muestra aparte: "Gastos del extranjero: … (fuera de impuestos)".
-  - En el Excel aparece con estatus `Extranjero` e importes en 0. En el respaldo ZIP sus archivos van en la carpeta `03_Gastos_extranjero` del mes.
+  - En el Excel aparece con estatus `Extranjero` e importes en 0. En el respaldo ZIP sus archivos van en la carpeta `04_Gastos_extranjero` del mes.
   - La marca no se puede quitar ni poner después de capturar. Para corregir, borra el gasto y captúralo de nuevo.
+  - Siempre está pagado: en el detalle puedes cambiar la fecha de pago, pero no volver a marcarlo por pagar. El detalle lo muestra como *Gasto del extranjero*, sin método de pago, y nunca pide completar impuestos.
 - **Líneas de negocio:** son los proyectos o áreas de tu negocio. Se definen en **Configuración › Líneas de negocio** (de 1 a 60 caracteres, sin repetidas; la lista puede quedar vacía). Cada venta y compra, extranjeras incluidas, tiene un selector **Línea de negocio** opcional en la captura y en el detalle; sin valor queda en **Sin línea**. En el Libro mensual, el filtro junto al buscador solo reduce la lista: los totales del mes no cambian. Si borras una línea de Configuración, las facturas que ya la tienen la conservan.
 - **Por línea de negocio** (Libro mensual, con las gráficas del mes): por cada línea, los ingresos cobrados y los gastos pagados en el mes, sin IVA y en MXN (un gasto extranjero cuenta por su total), y la utilidad. Usa la fecha de pago, como el cierre de IVA. Las facturas sin tipo de cambio o con impuestos pendientes no se suman y se avisa cuántas son. El pago al SAT no se reparte entre líneas.
 - **Flujo libre real** (Inicio): lo que te quedó en el mes después de pagar: Cobrado − Proveedores − Extranjero − SAT, en MXN, con el chip **Positivo** o **Negativo**, el acumulado de enero al mes elegido y una gráfica de los últimos 6 meses.
@@ -64,6 +65,7 @@ Estas herramientas responden si el negocio va bien, no cuánto pagas al SAT. Nin
   - El resumen muestra el total, lo que está en apartados y el apartado para impuestos frente al próximo pago al SAT de Inicio: "Te alcanza" o "Te faltan $X", marcado "provisional" si el mes del pago sigue en curso.
   - La evolución del total cubre hasta 12 meses. Un mes sin saldo usa el último de cada cuenta, y una cuenta empieza a contar desde su primer saldo.
   - Borrar una cuenta borra su historial; sus apartados se quedan, sin cuenta madre. Todo se guarda en las preferencias de tu cuenta de Appwrite (`prefs.finanzas`).
+  - Cada cambio se aplica sobre lo último guardado, así que una pestaña abierta desde antes no borra los saldos o cuentas que capturaste en otro dispositivo.
 
 ## Apariencia
 
