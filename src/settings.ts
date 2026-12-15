@@ -62,14 +62,22 @@ export function platformError(list: string[]): string | null {
   return namesError(list, { length: 'Cada plataforma debe tener de 1 a 60 caracteres.', repeated: 'Hay plataformas repetidas.' })
 }
 
+// "Sin línea" is what invoices without a line show (`lineaLabel`), so no line
+// may be called that, ignoring case, spaces and accents.
+export const esSinLinea = (name: string): boolean =>
+  name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, '').toLowerCase() === 'sinlinea'
+
 // Business lines may be an empty list; same rules as platforms otherwise.
 export function lineasError(list: string[]): string | null {
+  if (list.some(esSinLinea))
+    return '«Sin línea» es el nombre de las facturas sin línea; elige otro nombre.'
   return namesError(list, { length: 'Cada línea debe tener de 1 a 60 caracteres.', repeated: 'Hay líneas repetidas.' })
 }
 
+// A reserved name saved before the rule existed is dropped, not the whole list.
 function readLineas(value: unknown): string[] {
   if (!Array.isArray(value) || !value.every((v) => typeof v === 'string')) return []
-  const list = value as string[]
+  const list = (value as string[]).filter((v) => !esSinLinea(v))
   return lineasError(list) === null ? list.map((v) => v.trim()) : []
 }
 

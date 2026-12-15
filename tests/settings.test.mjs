@@ -102,6 +102,17 @@ test('lineasError', () => {
   assert.notEqual(lineasError(['A', ' a ']), null)
 })
 
+test('lineasError rechaza el nombre reservado «Sin línea»', () => {
+  const reservado = '«Sin línea» es el nombre de las facturas sin línea; elige otro nombre.'
+  for (const name of ['Sin línea', ' sin línea ', 'SIN  LÍNEA', 'Sin linea', 'sinlínea'])
+    assert.equal(lineasError(['TornoFit SaaS', name]), reservado, name)
+  assert.equal(lineasError(['Sin líneas', 'Línea sin nombre']), null)
+})
+
+test('readSettings descarta solo la línea reservada guardada antes', () => {
+  assert.deepEqual(readSettings({ lineas: ['TornoFit', 'Sin línea'] }).lineas, ['TornoFit'])
+})
+
 test('lineaLabel', () => {
   const entry = (linea) => ({
     id: '1', issued: '2026-12-01', direction: 'venta', payment: 'cobrada',
