@@ -1,5 +1,6 @@
 import { taxAmount } from './model.ts'
 import { readFinanzas, type Finanzas } from './finanzas.ts'
+import { readReglas, type Regla } from './movimientos.ts'
 
 export type Regimen = '626' | ''
 export type Platforms = { venta: string[]; compra: string[] }
@@ -13,6 +14,9 @@ export type Settings = {
   ingresosAdicionales: IngresoAdicional[]
   lineas: string[]
   finanzas: Finanzas
+  notifToken: { hash: string; creado: string } | null
+  mcpToken: { hash: string; creado: string } | null
+  reglas: Regla[]
 }
 
 export const tiposIngreso = ['Intereses', 'Sueldos y salarios'] as const
@@ -129,6 +133,11 @@ function readList(value: unknown, fallback: string[]): string[] {
   return platformError(list) === null ? list.map((v) => v.trim()) : [...fallback]
 }
 
+function readToken(value: unknown): { hash: string; creado: string } | null {
+  const t = value && typeof value === 'object' ? (value as Record<string, unknown>) : null
+  return t && typeof t.hash === 'string' && typeof t.creado === 'string' ? { hash: t.hash, creado: t.creado } : null
+}
+
 export function readSettings(prefs: unknown): Settings {
   const p = prefs && typeof prefs === 'object' ? (prefs as Record<string, unknown>) : {}
   const pl = p.plataformas && typeof p.plataformas === 'object' ? (p.plataformas as Record<string, unknown>) : {}
@@ -157,6 +166,9 @@ export function readSettings(prefs: unknown): Settings {
     ingresosAdicionales: readIngresos(p.ingresosAdicionales),
     lineas: readLineas(p.lineas),
     finanzas: readFinanzas(p.finanzas),
+    notifToken: readToken(p.notifToken),
+    mcpToken: readToken(p.mcpToken),
+    reglas: readReglas(p.movimientos && typeof p.movimientos === 'object' ? (p.movimientos as Record<string, unknown>).reglas : undefined),
   }
 }
 

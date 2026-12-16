@@ -4,7 +4,7 @@ import { readDate } from './settings.ts'
 // Accounts and savings pockets ("apartados") with balances typed by hand from
 // the bank app, stored in prefs.finanzas. Pesos only; one balance per month.
 export type Saldo = { mes: string; fecha: string; monto: string }
-export type TipoCuenta = 'cuenta' | 'apartado'
+export type TipoCuenta = 'cuenta' | 'apartado' | 'tarjeta'
 export type Cuenta = {
   id: string
   nombre: string
@@ -12,11 +12,20 @@ export type Cuenta = {
   tipo: TipoCuenta
   madre?: string
   impuestos?: true
+  // Solo tipo 'tarjeta': últimos 4 dígitos, día de corte y día límite de pago.
+  terminacion?: string
+  corte?: number
+  limite?: number
+  // La cuenta donde cae el dinero del negocio; solo una en todo Finanzas.
+  operacion?: true
   saldos: Saldo[]
 }
-export type Finanzas = { cuentas: Cuenta[] }
+export type Reparto = { cuentaId: string; porcentaje: number }[]
+export type Finanzas = { cuentas: Cuenta[]; reparto?: Reparto }
 
-const tipos: readonly string[] = ['cuenta', 'apartado']
+const tipos: readonly string[] = ['cuenta', 'apartado', 'tarjeta']
+const terminacionValida = /^\d{4}$/
+const diaValido = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 31
 const mesValido = /^\d{4}-(0[1-9]|1[0-2])$/
 const saldoMonto = /^\d{1,15}(\.\d{1,2})?$/
 
@@ -52,7 +61,7 @@ export function cuentaError(
   const nombre = c.nombre.trim()
   if (nombre.length < 1 || nombre.length > 60) return 'El nombre debe tener de 1 a 60 caracteres.'
   if (c.institucion.trim().length > 60) return 'La institución debe tener hasta 60 caracteres.'
-  if (!tipos.includes(c.tipo)) return 'Elige si es cuenta o apartado.'
+  if (!tipos.includes(c.tipo)) return 'Elige si es cuenta, apartado o tarjeta.'
   const mismo = nombreActual !== undefined && nombreActual.trim().toLowerCase() === nombre.toLowerCase()
   if (!mismo && otras.some((o) => o.nombre.trim().toLowerCase() === nombre.toLowerCase()))
     return 'Ya tienes una cuenta con ese nombre.'
@@ -61,7 +70,42 @@ export function cuentaError(
     if (!otras.some((o) => o.id === c.madre && o.tipo === 'cuenta'))
       return 'La cuenta madre debe ser una cuenta, no un apartado.'
   }
+  if (c.tipo !== 'tarjeta' && (c.terminacion !== undefined || c.corte !== undefined || c.limite !== undefined))
+    return 'La terminación, el corte y el límite son solo de tarjetas.'
+  if (c.terminacion !== undefined && !terminacionValida.test(c.terminacion))
+    return 'La terminación debe tener 4 dígitos.'
+  if (c.corte !== undefined && !diaValido(c.corte)) return 'El día de corte debe ser de 1 a 31.'
+  if (c.limite !== undefined && !diaValido(c.limite)) return 'El día límite de pago debe ser de 1 a 31.'
+  if (c.operacion && otras.some((o) => o.operacion)) return 'Solo una cuenta puede ser la de operación.'
   return null
+}
+
+// Null when valid; otherwise the reason, in Spanish. Whole percentages from 0
+// to 100 that add up to 100, over existing accounts, each at most once.
+export function repartoError(r: Reparto, cuentas: Cuenta[]): string | null {
+  const vistas = new Set<string>()
+  let suma = 0
+  for (const x of r) {
+    if (!cuentas.some((c) => c.id === x.cuentaId)) return 'El reparto usa una cuenta que no existe.'
+    if (vistas.has(x.cuentaId)) return 'Una cuenta aparece más de una vez en el reparto.'
+    vistas.add(x.cuentaId)
+    if (!Number.isInteger(x.porcentaje) || x.porcentaje < 0 || x.porcentaje > 100)
+      return 'Cada porcentaje debe ser un entero de 0 a 100.'
+    suma += x.porcentaje
+  }
+  return suma === 100 ? null : 'Los porcentajes deben sumar 100.'
+}
+
+function readReparto(value: unknown, cuentas: Cuenta[]): Reparto | undefined {
+  if (!Array.isArray(value)) return undefined
+  const r: Reparto = []
+  for (const x of value) {
+    if (!x || typeof x !== 'object') return undefined
+    const o = x as Record<string, unknown>
+    if (typeof o.cuentaId !== 'string' || typeof o.porcentaje !== 'number') return undefined
+    r.push({ cuentaId: o.cuentaId, porcentaje: o.porcentaje })
+  }
+  return repartoError(r, cuentas) === null ? r : undefined
 }
 
 function readSaldos(value: unknown): Saldo[] {
@@ -104,6 +148,13 @@ export function readFinanzas(value: unknown): Finanzas {
     }
     if (c.nombre.length < 1) continue
     if (r.impuestos === true) c.impuestos = true
+    if (c.tipo === 'tarjeta') {
+      // Invalid card fields are dropped; the account stays.
+      if (typeof r.terminacion === 'string' && terminacionValida.test(r.terminacion)) c.terminacion = r.terminacion
+      if (diaValido(r.corte)) c.corte = r.corte
+      if (diaValido(r.limite)) c.limite = r.limite
+    }
+    if (r.operacion === true && !cuentas.some((o) => o.operacion)) c.operacion = true
     madres.set(c.id, r.madre)
     cuentas.push(c)
   }
@@ -113,7 +164,8 @@ export function readFinanzas(value: unknown): Finanzas {
     if (c.tipo === 'apartado' && cuentas.some((o) => o.id === madre && o.tipo === 'cuenta'))
       c.madre = madre as string
   }
-  return { cuentas }
+  const reparto = readReparto(v.reparto, cuentas)
+  return reparto ? { cuentas, reparto } : { cuentas }
 }
 
 // Replaces the balance of `mes` for each account with a typed amount
@@ -129,6 +181,7 @@ export function conSaldos(
   if (!mesValido.test(mes) || !readDate(fecha)) throw new Error('La fecha del saldo no es válida.')
   if (mes > hoy.slice(0, 7)) throw new Error('No puedes capturar saldos de meses futuros.')
   return {
+    ...f,
     cuentas: f.cuentas.map((c) => {
       const monto = normalizarMonto(montos[c.id] ?? '')
       if (!monto) return c
@@ -142,13 +195,16 @@ export function conSaldos(
 
 // Deletes an account and its history; its pockets stay, without a parent.
 export function sinCuenta(f: Finanzas, id: string): Finanzas {
+  // Un reparto que usaba la cuenta borrada ya no suma 100: se descarta.
+  const { reparto } = f
   return {
+    ...(reparto && !reparto.some((x) => x.cuentaId === id) ? { reparto } : {}),
     cuentas: f.cuentas
       .filter((c) => c.id !== id)
       .map((c) => {
         if (c.madre !== id) return c
-        const { madre: _, ...resto } = c
-        return resto
+        const { madre: _, ...sinMadre } = c
+        return sinMadre
       }),
   }
 }
@@ -189,6 +245,12 @@ export function conCuenta(f: Finanzas, id: string, datos: DatosCuenta): Finanzas
   }
   if (datos.tipo === 'apartado' && datos.madre) limpia.madre = datos.madre
   if (datos.impuestos === true) limpia.impuestos = true
+  if (datos.tipo === 'tarjeta') {
+    if (datos.terminacion !== undefined) limpia.terminacion = datos.terminacion
+    if (datos.corte !== undefined) limpia.corte = datos.corte
+    if (datos.limite !== undefined) limpia.limite = datos.limite
+  }
+  if (datos.operacion === true) limpia.operacion = true
   const otras = f.cuentas.filter((c) => c.id !== id)
   const previa = f.cuentas.find((c) => c.id === id)
   const error = cuentaError(limpia, otras, previa?.nombre)
@@ -196,7 +258,7 @@ export function conCuenta(f: Finanzas, id: string, datos: DatosCuenta): Finanzas
   if (limpia.tipo === 'apartado' && otras.some((c) => c.madre === id))
     throw new Error('Esta cuenta tiene apartados: cámbialos de cuenta madre antes de convertirla en apartado.')
   const cuenta: Cuenta = { id, ...limpia, saldos: previa ? previa.saldos : [] }
-  return { cuentas: previa ? f.cuentas.map((c) => (c.id === id ? cuenta : c)) : [...f.cuentas, cuenta] }
+  return { ...f, cuentas: previa ? f.cuentas.map((c) => (c.id === id ? cuenta : c)) : [...f.cuentas, cuenta] }
 }
 
 // Thrown by `editarCuenta` when another session deleted the account: the view

@@ -7,7 +7,8 @@ import {
 import { lineaLabel } from '../src/model.ts'
 
 const initial = { rfc: '', regimen: '', plataformas: defaultPlatforms, apiToken: null, saldoInicial: null,
-  fechaAlta: '', ingresosAdicionales: [], lineas: [], finanzas: { cuentas: [] } }
+  fechaAlta: '', ingresosAdicionales: [], lineas: [], finanzas: { cuentas: [] },
+  notifToken: null, mcpToken: null, reglas: [] }
 
 test('readSettings usa valores iniciales con entradas inválidas', () => {
   assert.deepEqual(readSettings({}), initial)
@@ -121,4 +122,19 @@ test('lineaLabel', () => {
   assert.equal(lineaLabel(entry('TornoFit SaaS')), 'TornoFit SaaS')
   assert.equal(lineaLabel(entry(undefined)), 'Sin línea')
   assert.equal(lineaLabel(entry('')), 'Sin línea')
+})
+
+test('readSettings lee notifToken, mcpToken y las reglas de movimientos', () => {
+  const s = readSettings({
+    notifToken: { hash: 'h1', creado: '2026-12-01' },
+    mcpToken: { hash: 'h2', creado: '2026-12-02' },
+    movimientos: { reglas: [{ texto: 'oxxo', categoria: 'Comida' }, { texto: 'x' }] },
+  })
+  assert.deepEqual(s.notifToken, { hash: 'h1', creado: '2026-12-01' })
+  assert.deepEqual(s.mcpToken, { hash: 'h2', creado: '2026-12-02' })
+  assert.deepEqual(s.reglas, [{ texto: 'oxxo', categoria: 'Comida' }])
+  const vacio = readSettings({})
+  assert.equal(vacio.notifToken, null)
+  assert.equal(vacio.mcpToken, null)
+  assert.deepEqual(vacio.reglas, [])
 })

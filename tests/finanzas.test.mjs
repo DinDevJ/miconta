@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   readFinanzas, cuentaError, saldoError, conSaldos, sinCuenta, saldoEn, resumen, evolucion, alcance,
   ultimoSaldo, agrupar, conCuenta, desdePrimerSaldo, editarCuenta, prefsConFinanzas,
-  normalizarMonto, saldoCuentaError, CuentaBorrada,
+  normalizarMonto, saldoCuentaError, CuentaBorrada, repartoError,
 } from '../src/finanzas.ts'
 import { readSettings } from '../src/settings.ts'
 
@@ -29,7 +29,7 @@ test('readFinanzas descarta cuentas sin id o nombre válidos, tipos raros y ids 
       { ...cuenta(''), nombre: 'Sin id' },
       { ...cuenta('b'), nombre: '' },
       { ...cuenta('c'), nombre: 7 },
-      { ...cuenta('d'), tipo: 'tarjeta' },
+      { ...cuenta('d'), tipo: 'otro' },
       { ...cuenta('e'), nombre: 'x'.repeat(61) },
       { ...cuenta('f'), institucion: 5 },
       { ...cuenta('g'), saldos: 'x', impuestos: 'si' },
@@ -125,7 +125,7 @@ test('cuentaError valida nombre, institución, nombre repetido y madre', () => {
   assert.equal(cuentaError({ ...base, nombre: '  ' }, otras), 'El nombre debe tener de 1 a 60 caracteres.')
   assert.equal(cuentaError({ ...base, nombre: 'x'.repeat(61) }, otras), 'El nombre debe tener de 1 a 60 caracteres.')
   assert.equal(cuentaError({ ...base, institucion: 'x'.repeat(61) }, otras), 'La institución debe tener hasta 60 caracteres.')
-  assert.equal(cuentaError({ ...base, tipo: 'tarjeta' }, otras), 'Elige si es cuenta o apartado.')
+  assert.equal(cuentaError({ ...base, tipo: 'otro' }, otras), 'Elige si es cuenta, apartado o tarjeta.')
   assert.equal(cuentaError({ ...base, madre: 'nu' }, otras), 'Solo un apartado puede tener cuenta madre.')
   const apartado = { ...base, tipo: 'apartado' }
   assert.equal(cuentaError({ ...apartado, madre: 'nu' }, otras), null)
@@ -375,4 +375,56 @@ test('editar sin cambios una cuenta guardada con nombre repetido no falla', () =
   // Cambiarlo a otro nombre repetido sigue sin permitirse.
   const g = { cuentas: [...f.cuentas, cuenta('c', { nombre: 'BBVA' })] }
   assert.throws(() => editarCuenta(g, 'b', datos({ nombre: 'bbva' })), /Ya tienes una cuenta con ese nombre/)
+})
+
+test('readFinanzas conserva una tarjeta con sus campos y descarta los inválidos sin perder la cuenta', () => {
+  const f = readFinanzas({
+    cuentas: [
+      { ...cuenta('t', { tipo: 'tarjeta' }), terminacion: '1234', corte: 13, limite: 3 },
+      { ...cuenta('u', { tipo: 'tarjeta' }), terminacion: '12', corte: 40, limite: 0 },
+      { ...cuenta('v'), terminacion: '1234', corte: 13 },
+    ],
+  })
+  assert.deepEqual(f.cuentas.map((c) => c.id), ['t', 'u', 'v'])
+  assert.deepEqual([f.cuentas[0].terminacion, f.cuentas[0].corte, f.cuentas[0].limite], ['1234', 13, 3])
+  assert.equal(f.cuentas[1].tipo, 'tarjeta')
+  assert.deepEqual([f.cuentas[1].terminacion, f.cuentas[1].corte, f.cuentas[1].limite], [undefined, undefined, undefined])
+  assert.equal(f.cuentas[2].terminacion, undefined)
+  assert.equal(f.cuentas[2].corte, undefined)
+})
+
+test('readFinanzas deja solo una cuenta de operación y valida el reparto', () => {
+  const f = readFinanzas({
+    cuentas: [{ ...cuenta('a'), operacion: true }, { ...cuenta('b'), operacion: true }],
+    reparto: [{ cuentaId: 'a', porcentaje: 40 }, { cuentaId: 'b', porcentaje: 60 }],
+  })
+  assert.deepEqual(f.cuentas.map((c) => c.operacion), [true, undefined])
+  assert.equal(f.reparto.length, 2)
+  assert.equal(readFinanzas({ cuentas: [cuenta('a')], reparto: [{ cuentaId: 'a', porcentaje: 90 }] }).reparto, undefined)
+})
+
+test('cuentaError valida los campos de tarjeta y la cuenta de operación', () => {
+  const t = { nombre: 'Nu crédito', institucion: 'Nu', tipo: 'tarjeta', terminacion: '1234', corte: 13, limite: 3 }
+  assert.equal(cuentaError(t, []), null)
+  assert.match(cuentaError({ ...t, terminacion: '12' }, []), /4 dígitos/)
+  assert.match(cuentaError({ ...t, corte: 32 }, []), /corte/)
+  assert.match(cuentaError({ ...t, limite: 0 }, []), /límite/)
+  assert.match(cuentaError({ ...t, tipo: 'cuenta' }, []), /solo de tarjetas/)
+  const op = { nombre: 'Principal', institucion: '', tipo: 'cuenta', operacion: true }
+  assert.equal(cuentaError(op, []), null)
+  assert.match(cuentaError({ ...op, nombre: 'Otra' }, [{ ...cuenta('x'), operacion: true }]), /operación/)
+})
+
+test('repartoError exige enteros que sumen 100 sobre cuentas existentes', () => {
+  const cs = [cuenta('a'), cuenta('b')]
+  assert.equal(repartoError([{ cuentaId: 'a', porcentaje: 40 }, { cuentaId: 'b', porcentaje: 60 }], cs), null)
+  assert.equal(repartoError([{ cuentaId: 'a', porcentaje: 40 }, { cuentaId: 'b', porcentaje: 50 }], cs), 'Los porcentajes deben sumar 100.')
+  assert.match(repartoError([{ cuentaId: 'z', porcentaje: 100 }], cs), /no existe/)
+  assert.match(repartoError([{ cuentaId: 'a', porcentaje: 50.5 }, { cuentaId: 'b', porcentaje: 49.5 }], cs), /entero/)
+})
+
+test('sinCuenta descarta el reparto que usaba la cuenta borrada', () => {
+  const f = { cuentas: [cuenta('a'), cuenta('b')], reparto: [{ cuentaId: 'a', porcentaje: 100 }] }
+  assert.equal(sinCuenta(f, 'b').reparto.length, 1)
+  assert.equal(sinCuenta(f, 'a').reparto, undefined)
 })
