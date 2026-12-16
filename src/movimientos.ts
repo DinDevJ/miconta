@@ -1,0 +1,357 @@
+// Lectura de avisos bancarios (notificaciones del celular y correos) como
+// movimientos. Puro y probado: sin I/O. Montos en millonésimas `bigint`.
+import type { Receipt } from './api.ts'
+import { units } from './model.ts'
+
+export type Banco = 'Nu' | 'BBVA' | 'Mercado Pago' | 'Banamex' | 'Correo' | 'Otro'
+export type TipoMov = 'gasto' | 'ingreso' | 'traspaso' | 'impuestos' | 'ignorado' | 'revisar'
+
+export const CATEGORIAS = [
+  'Comida',
+  'Súper',
+  'Transporte',
+  'Suscripciones',
+  'Compras en línea',
+  'Servicios',
+  'Salud',
+  'Negocio',
+  'Entretenimiento',
+  'Efectivo',
+  'Otros',
+] as const
+
+const TIPOS: TipoMov[] = ['gasto', 'ingreso', 'traspaso', 'impuestos', 'ignorado', 'revisar']
+
+export type Correccion = { tipo?: TipoMov; categoria?: string; nota?: string }
+export type Regla = { texto: string; tipo?: TipoMov; categoria?: string }
+export type Aviso = {
+  id: string
+  month: string
+  fecha: string
+  fuente: string
+  estado: 'nuevo' | 'revisado'
+  payload: {
+    eventId: string
+    tipoMensaje: string
+    recibido: string
+    fuente: string
+    fuenteNombre?: string
+    titulo?: string
+    texto: string
+    correccion?: Correccion
+  }
+}
+export type Movimiento = {
+  id: string
+  fecha: string
+  banco: Banco
+  tipo: TipoMov
+  monto: bigint | null
+  comercio: string
+  terminacion: string
+  categoria: string
+  origen: 'lector' | 'regla' | 'correccion' | 'pareja'
+  texto: string
+  nota: string
+}
+
+// ---------------------------------------------------------------- texto
+
+export function normalizarTexto(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+// ---------------------------------------------------------------- bancos
+
+const PAQUETES: Record<string, Banco> = {
+  'com.nu.production': 'Nu',
+  'com.bancomer.mbanking': 'BBVA',
+  'com.mercadopago.wallet': 'Mercado Pago',
+  'com.citibanamex.banamexmobile': 'Banamex',
+}
+const DOMINIOS: [string, Banco][] = [
+  ['nu.com.mx', 'Nu'],
+  ['bbva.mx', 'BBVA'],
+  ['mercadopago.com', 'Mercado Pago'],
+]
+
+export function bancoDe(fuente: string): Banco {
+  const f = fuente.trim().toLowerCase()
+  if (PAQUETES[f]) return PAQUETES[f]
+  if (f.includes('@')) {
+    const dominio = f.slice(f.lastIndexOf('@') + 1).replace(/[^a-z0-9.-]/g, '')
+    for (const [d, banco] of DOMINIOS) {
+      if (dominio === d || dominio.endsWith('.' + d)) return banco
+    }
+    return 'Correo'
+  }
+  return 'Otro'
+}
+
+// ---------------------------------------------------------------- montos
+
+// Primer `$` con dígitos. Si el formato es ambiguo (miles con espacios,
+// coma decimal, más de dos decimales) devuelve null en lugar de adivinar.
+const MONTO = /\$\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?/
+const TOKEN_MONTO = /\$\s*\d/
+
+export function leerMonto(texto: string): bigint | null {
+  const m = MONTO.exec(texto)
+  if (!m) return null
+  const resto = texto.slice(m.index + m[0].length)
+  // Coma o punto con más dígitos, o grupo de 3 dígitos tras un espacio
+  // ("$ 1 234,56"): ambiguo. Una hora o fecha después del monto no lo es.
+  if (/^([,.]\d|\s\d{3}(?!\d))/.test(resto)) return null
+  return units(m[1].replace(/,/g, '') + (m[2] ? '.' + m[2] : ''))
+}
+
+// ---------------------------------------------------------------- lectores
+
+type Lector = {
+  banco: Banco
+  texto: RegExp
+  tipo: TipoMov
+  // Grupos con nombre: `c` comercio, `t` terminación.
+}
+
+const LECTORES: Lector[] = [
+  // Nu
+  {
+    banco: 'Nu',
+    texto:
+      /^Compraste en (?<c>.+?)(?: con tu tarjeta(?: con terminaci[oó]n (?<t>\d{3,4}))?)? por \$/i,
+    tipo: 'gasto',
+  },
+  { banco: 'Nu', texto: /^Recibiste \$.* en tu Cuenta Nu/i, tipo: 'ingreso' },
+  { banco: 'Nu', texto: /^Enviaste \$\s?[\d,.]+ a (?<c>.+?)\.?$/i, tipo: 'gasto' },
+  { banco: 'Nu', texto: /^Recibimos tu pago por \$/i, tipo: 'traspaso' },
+  { banco: 'Nu', texto: /^El pago de \$\s?[\d,.]+ a (?<c>.+?) fue exitoso/i, tipo: 'gasto' },
+  // BBVA
+  { banco: 'BBVA', texto: /^COMPRA TDC EN (?<c>.+?) \$/i, tipo: 'gasto' },
+  { banco: 'BBVA', texto: /^Compra con TDD (?<t>\d{4}) en (?<c>.+?) \$/i, tipo: 'gasto' },
+  { banco: 'BBVA', texto: /abono a tu cuenta \*?(?<t>\d{4}) de \$/i, tipo: 'ingreso' },
+  { banco: 'BBVA', texto: /cargo a tu cuenta \*?(?<t>\d{4}) de \$/i, tipo: 'gasto' },
+  // Mercado Pago: sin confirmar con avisos reales
+  { banco: 'Mercado Pago', texto: /^Recibiste \$/i, tipo: 'ingreso' }, // sin confirmar con avisos reales
+  { banco: 'Mercado Pago', texto: /^Te enviaron \$/i, tipo: 'ingreso' }, // sin confirmar con avisos reales
+  { banco: 'Mercado Pago', texto: /^Pagaste \$\s?[\d,.]+ a (?<c>.+?)\.?$/i, tipo: 'gasto' }, // sin confirmar con avisos reales
+]
+
+// Cuando Android oculta el contenido de la notificación.
+const OCULTO = /contenido sensible|contenido oculto|contenido de la notificaci[oó]n/i
+
+const CLAVES: [RegExp, string][] = [
+  [/\b(uber eats|didi food|rappi)\b/, 'Comida'],
+  [/\b(oxxo|walmart|soriana|chedraui)\b/, 'Súper'],
+  [/\b(uber|didi)\b/, 'Transporte'],
+  [/\b(netflix|spotify|apple|google)\b/, 'Suscripciones'],
+  [/\b(mercado libre|mercadolibre|amazon|aliexpress)\b/, 'Compras en línea'],
+  [/\b(cfe|telmex|totalplay)\b/, 'Servicios'],
+]
+const EFECTIVO = /retiro (en|de) (cajero|efectivo)/
+
+function categoriaDe(comercio: string, texto: string): string {
+  const c = normalizarTexto(comercio)
+  for (const [re, cat] of CLAVES) if (re.test(c)) return cat
+  if (EFECTIVO.test(normalizarTexto(texto))) return 'Efectivo'
+  return 'Otros'
+}
+
+function limpiar(s: string | undefined): string {
+  return (s ?? '').trim().replace(/\.+$/, '').trim()
+}
+
+export function leerAviso(a: Aviso): Movimiento {
+  const { titulo = '', texto } = a.payload
+  const banco = bancoDe(a.fuente)
+  const base: Movimiento = {
+    id: a.id,
+    fecha: a.fecha,
+    banco,
+    tipo: 'ignorado',
+    monto: null,
+    comercio: '',
+    terminacion: '',
+    categoria: '',
+    origen: 'lector',
+    texto: titulo && titulo !== texto ? `${titulo} — ${texto}` : texto,
+    nota: '',
+  }
+  const conocido = banco !== 'Otro' && banco !== 'Correo'
+  const cuerpo = texto.trim()
+  if (conocido && (cuerpo === '' || OCULTO.test(cuerpo))) return { ...base, tipo: 'revisar' }
+
+  const fuenteMonto = TOKEN_MONTO.test(cuerpo) ? cuerpo : titulo
+  const hayMonto = TOKEN_MONTO.test(fuenteMonto)
+  if (!hayMonto) return base
+  const monto = leerMonto(fuenteMonto)
+
+  for (const l of LECTORES) {
+    if (l.banco !== banco) continue
+    const m = l.texto.exec(cuerpo)
+    if (!m) continue
+    const comercio = limpiar(m.groups?.c)
+    const terminacion = m.groups?.t ?? ''
+    if (monto === null) return { ...base, tipo: 'revisar', comercio, terminacion }
+    return {
+      ...base,
+      tipo: l.tipo,
+      monto,
+      comercio,
+      terminacion,
+      categoria: l.tipo === 'gasto' ? categoriaDe(comercio, cuerpo) : '',
+    }
+  }
+  return { ...base, tipo: 'revisar', monto }
+}
+
+// ---------------------------------------------------------------- reglas
+
+export function aplicar(m: Movimiento, a: Aviso, reglas: Regla[]): Movimiento {
+  let r: Movimiento = { ...m }
+  const t = normalizarTexto(`${a.payload.titulo ?? ''} ${a.payload.texto}`)
+  for (const x of reglas) {
+    const clave = normalizarTexto(x.texto)
+    if (clave && t.includes(clave)) {
+      r = { ...r, tipo: x.tipo ?? r.tipo, categoria: x.categoria ?? r.categoria, origen: 'regla' }
+      break
+    }
+  }
+  const c = a.payload.correccion
+  if (!c) return r
+  r.nota = c.nota ?? r.nota
+  if (c.tipo || c.categoria) {
+    r = { ...r, tipo: c.tipo ?? r.tipo, categoria: c.categoria ?? r.categoria, origen: 'correccion' }
+  }
+  return r
+}
+
+export function reglaError(r: Regla): string | null {
+  const n = r.texto.trim().length
+  if (n < 2 || n > 80) return 'El texto de la regla debe tener entre 2 y 80 caracteres.'
+  if (r.categoria !== undefined && !(CATEGORIAS as readonly string[]).includes(r.categoria)) {
+    return 'Elige una categoría de la lista.'
+  }
+  if (r.tipo !== undefined && !TIPOS.includes(r.tipo)) return 'Elige un tipo válido.'
+  return null
+}
+
+export function readReglas(v: unknown): Regla[] {
+  if (!Array.isArray(v)) return []
+  const out: Regla[] = []
+  for (const x of v) {
+    if (out.length >= 200) break
+    if (!x || typeof x !== 'object') continue
+    const o = x as Record<string, unknown>
+    if (typeof o.texto !== 'string') continue
+    const regla: Regla = { texto: o.texto.trim() }
+    if (typeof o.tipo === 'string' && TIPOS.includes(o.tipo as TipoMov)) regla.tipo = o.tipo as TipoMov
+    if (typeof o.categoria === 'string') regla.categoria = o.categoria
+    if (reglaError(regla)) continue
+    out.push(regla)
+  }
+  return out
+}
+
+// ---------------------------------------------------------------- traspasos
+
+function dias(a: string, b: string): number {
+  const t = (s: string) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10))
+  return Math.abs(t(a) - t(b)) / 86_400_000
+}
+
+export function emparejarTraspasos(movs: Movimiento[], acuses: Receipt[]): Movimiento[] {
+  const out = movs.map((m) => ({ ...m }))
+  const libre = (m: Movimiento) => m.origen !== 'correccion' && m.monto !== null
+
+  const pagos = acuses
+    .filter((r) => /^\d+(\.\d+)?$/.test(r.amount) && /^\d{4}-\d{2}-\d{2}/.test(r.paidOn))
+    .map((r) => ({ monto: units(r.amount), fecha: r.paidOn.slice(0, 10) }))
+  for (const m of out) {
+    if (m.tipo !== 'gasto' || !libre(m)) continue
+    if (pagos.some((p) => p.monto === m.monto && dias(p.fecha, m.fecha) <= 3)) m.tipo = 'impuestos'
+  }
+
+  const usados = new Set<string>()
+  for (const g of out) {
+    if (g.tipo !== 'gasto' || !libre(g)) continue
+    let mejor: Movimiento | null = null
+    let distancia = 3
+    for (const i of out) {
+      if (i.tipo !== 'ingreso' || !libre(i) || usados.has(i.id)) continue
+      if (i.monto !== g.monto || i.banco === g.banco) continue
+      const d = dias(i.fecha, g.fecha)
+      if (d <= 2 && d < distancia) {
+        mejor = i
+        distancia = d
+      }
+    }
+    if (!mejor) continue
+    usados.add(mejor.id)
+    g.tipo = mejor.tipo = 'traspaso'
+    g.origen = mejor.origen = 'pareja'
+  }
+  return out
+}
+
+export function movimientosDe(avisos: Aviso[], reglas: Regla[], acuses: Receipt[]): Movimiento[] {
+  const movs = avisos.map((a) => aplicar(leerAviso(a), a, reglas))
+  return emparejarTraspasos(movs, acuses).sort(
+    (a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : a.id < b.id ? 1 : -1),
+  )
+}
+
+// ---------------------------------------------------------------- resumen
+
+export function resumenMovimientos(movs: Movimiento[], mes: string) {
+  let ingresos = 0n
+  let gastos = 0n
+  let revisar = 0
+  let ignorados = 0
+  const cats = new Map<string, bigint>()
+  const bancos = new Map<Banco, { banco: Banco; gastos: bigint; ingresos: bigint }>()
+  for (const m of movs) {
+    if (m.fecha.slice(0, 7) !== mes) continue
+    if (m.tipo === 'revisar') revisar++
+    else if (m.tipo === 'ignorado') ignorados++
+    else if ((m.tipo === 'gasto' || m.tipo === 'ingreso') && m.monto !== null) {
+      const b = bancos.get(m.banco) ?? { banco: m.banco, gastos: 0n, ingresos: 0n }
+      if (m.tipo === 'ingreso') {
+        ingresos += m.monto
+        b.ingresos += m.monto
+      } else {
+        gastos += m.monto
+        b.gastos += m.monto
+        const cat = m.categoria || 'Otros'
+        cats.set(cat, (cats.get(cat) ?? 0n) + m.monto)
+      }
+      bancos.set(m.banco, b)
+    }
+  }
+  const desc = (a: bigint, b: bigint) => (a < b ? 1 : a > b ? -1 : 0)
+  return {
+    ingresos,
+    gastos,
+    porCategoria: [...cats]
+      .map(([categoria, monto]) => ({ categoria, monto }))
+      .sort((a, b) => desc(a.monto, b.monto)),
+    porBanco: [...bancos.values()].sort((a, b) => desc(a.gastos, b.gastos)),
+    revisar,
+    ignorados,
+  }
+}
+
+export function ultimoAvisoPorBanco(avisos: Aviso[]): Map<Banco, string> {
+  const out = new Map<Banco, string>()
+  for (const a of avisos) {
+    const b = bancoDe(a.fuente)
+    const previo = out.get(b)
+    if (!previo || a.fecha > previo) out.set(b, a.fecha)
+  }
+  return out
+}
