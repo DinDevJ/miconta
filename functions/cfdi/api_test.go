@@ -46,6 +46,10 @@ type fake struct {
 	rows         map[string]map[string]any // filas existentes por $id
 	patched      map[string]map[string]any // cuerpo de cada PATCH por $id
 	patchStatus  int                       // estado de los PATCH de filas (0 = 200)
+
+	movRows   map[string]map[string]any // movimientos creados por rowId
+	movStatus int                       // estado forzado al crear un movimiento (0 = normal)
+	movPosts  int                       // intentos de crear un movimiento
 }
 
 func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -58,7 +62,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rowPrefix := "/tablesdb/miconta/tables/facturas/rows/"
 	switch {
 	case r.Method == "GET" && r.URL.Path == "/users/u1/prefs":
-		json.NewEncoder(w).Encode(map[string]any{"rfc": f.rfc, "apiToken": map[string]string{"hash": hexHash("secreto_1"), "creado": "2026-12-01"}})
+		json.NewEncoder(w).Encode(map[string]any{"rfc": f.rfc, "apiToken": map[string]string{"hash": hexHash("secreto_1"), "creado": "2026-12-01"}, "notifToken": map[string]string{"hash": hexHash("tel_1"), "creado": "2026-12-01"}})
 	case r.Method == "GET" && strings.HasPrefix(r.URL.Path, rowPrefix) && f.rows != nil:
 		row, ok := f.rows[strings.TrimPrefix(r.URL.Path, rowPrefix)]
 		if !ok {
@@ -137,6 +141,27 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			status = 201
 		}
 		w.WriteHeader(status)
+		w.Write([]byte(`{}`))
+	case r.Method == "POST" && r.URL.Path == "/tablesdb/miconta/tables/movimientos/rows":
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		f.movPosts++
+		if f.movStatus != 0 {
+			w.WriteHeader(f.movStatus)
+			w.Write([]byte(`{}`))
+			return
+		}
+		id, _ := body["rowId"].(string)
+		if _, dup := f.movRows[id]; dup {
+			w.WriteHeader(409)
+			w.Write([]byte(`{"message":"document_already_exists"}`))
+			return
+		}
+		if f.movRows == nil {
+			f.movRows = map[string]map[string]any{}
+		}
+		f.movRows[id] = body
+		w.WriteHeader(201)
 		w.Write([]byte(`{}`))
 	default:
 		f.t.Errorf("ruta inesperada: %s %s", r.Method, r.URL.Path)

@@ -73,7 +73,11 @@ async function ensure(path, id, definition) {
 
 const { database, table, bucket } = resources
 await ensure('/tablesdb', database.databaseId, database)
-for (const definition of [table, resources.receiptTable]) {
+for (const definition of [
+  table,
+  resources.receiptTable,
+  resources.movementTable,
+]) {
   await ensure(
     '/tablesdb/' + database.databaseId + '/tables',
     definition.tableId,

@@ -240,6 +240,10 @@ func parse(body []byte) (Invoice, error) {
 }
 
 func Main(ctx openruntimes.Context) openruntimes.Response {
+	if isMovementPath(ctx.Req.Path) {
+		status, body := handleMovement(apiClient(ctx), strings.ToUpper(ctx.Req.Method), ctx.Req.Headers, ctx.Req.BodyBinary())
+		return ctx.Res.Json(body, ctx.Res.WithStatusCode(status))
+	}
 	if isAPIPath(ctx.Req.Path) {
 		status, body := handle(apiClient(ctx), strings.ToUpper(ctx.Req.Method), ctx.Req.Headers, ctx.Req.Query, ctx.Req.BodyBinary())
 		return ctx.Res.Json(body, ctx.Res.WithStatusCode(status))

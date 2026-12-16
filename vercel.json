@@ -4,6 +4,10 @@
     {
       "source": "/api/v1/facturas",
       "destination": "https://miconta-facturas.sfo.appwrite.run/api/v1/facturas"
+    },
+    {
+      "source": "/api/v1/movimientos",
+      "destination": "https://miconta-facturas.sfo.appwrite.run/api/v1/movimientos"
     }
   ],
   "headers": [

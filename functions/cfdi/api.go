@@ -123,34 +123,60 @@ func permissions(userID string) []string {
 	return []string{"read" + role, "update" + role, "delete" + role}
 }
 
-// verify lee las preferencias del usuario y valida el secreto del token.
-// Devuelve el RFC del usuario, o un estado de error distinto de cero.
-func (c client) verify(userID, secret string) (string, int, any) {
-	var prefs struct {
-		RFC      json.RawMessage `json:"rfc"`
-		APIToken json.RawMessage `json:"apiToken"`
-	}
-	status := c.call("GET", "/users/"+url.PathEscape(userID)+"/prefs", "", nil, &prefs)
-	if status >= 500 {
-		return "", 502, failure{"No se pudo verificar el token."}
-	}
-	if status != 200 {
-		return "", 401, invalidToken
-	}
+// tokens indica qué tokens del usuario coinciden con el secreto recibido.
+type tokens struct {
+	API   bool // apiToken: el de Muse
+	Notif bool // notifToken: el del teléfono
+}
+
+// matches compara el hash guardado (apiToken o notifToken) con el secreto.
+func matches(raw json.RawMessage, secret string) bool {
 	var token struct {
 		Hash string `json:"hash"`
 	}
-	if json.Unmarshal(prefs.APIToken, &token) != nil || !hexHash64.MatchString(token.Hash) {
-		return "", 401, invalidToken
+	if json.Unmarshal(raw, &token) != nil || !hexHash64.MatchString(token.Hash) {
+		return false
 	}
-	if subtle.ConstantTimeCompare([]byte(sha256hex(secret)), []byte(token.Hash)) != 1 {
-		return "", 401, invalidToken
+	return subtle.ConstantTimeCompare([]byte(sha256hex(secret)), []byte(token.Hash)) == 1
+}
+
+// verifyTokens lee las preferencias del usuario y dice qué tokens coinciden.
+// Devuelve el RFC del usuario, o un estado de error distinto de cero.
+func (c client) verifyTokens(userID, secret string) (string, tokens, int, any) {
+	var prefs struct {
+		RFC        json.RawMessage `json:"rfc"`
+		APIToken   json.RawMessage `json:"apiToken"`
+		NotifToken json.RawMessage `json:"notifToken"`
+	}
+	status := c.call("GET", "/users/"+url.PathEscape(userID)+"/prefs", "", nil, &prefs)
+	if status >= 500 {
+		return "", tokens{}, 502, failure{"No se pudo verificar el token."}
+	}
+	if status != 200 {
+		return "", tokens{}, 401, invalidToken
+	}
+	found := tokens{API: matches(prefs.APIToken, secret), Notif: matches(prefs.NotifToken, secret)}
+	if !found.API && !found.Notif {
+		return "", tokens{}, 401, invalidToken
 	}
 	var rfc string
 	if json.Unmarshal(prefs.RFC, &rfc) != nil {
 		rfc = ""
 	}
-	return normalize(rfc), 0, nil
+	return normalize(rfc), found, 0, nil
+}
+
+// verify valida el token de Muse (apiToken). El del teléfono no sirve aquí.
+// Devuelve el RFC del usuario, o un estado de error distinto de cero.
+func (c client) verify(userID, secret string) (string, int, any) {
+	rfc, found, status, fail := c.verifyTokens(userID, secret)
+	if status != 0 {
+		return "", status, fail
+	}
+	if !found.API {
+		return "", 401, invalidToken
+	}
+	return rfc, 0, nil
 }
 
 func handle(c client, method string, headers, query map[string]string, body []byte) (int, any) {
@@ -645,4 +671,9 @@ func apiClient(ctx openruntimes.Context) client {
 // isAPIPath indica si la ruta pertenece a la API de Muse.
 func isAPIPath(path string) bool {
 	return path == "/api/v1/facturas" || path == "/api/v1/facturas/"
+}
+
+// isMovementPath indica si la ruta pertenece a la ingesta de movimientos.
+func isMovementPath(path string) bool {
+	return path == "/api/v1/movimientos" || path == "/api/v1/movimientos/"
 }

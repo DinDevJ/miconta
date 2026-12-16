@@ -106,6 +106,27 @@
       }
     ]
   },
+  "movementTable": {
+    "tableId": "movimientos",
+    "name": "Movimientos de avisos bancarios",
+    "rowSecurity": true,
+    "permissions": ["create(\"users\")"],
+    "columns": [
+      { "key": "month", "type": "string", "size": 7, "required": true },
+      { "key": "fecha", "type": "string", "size": 10, "required": true },
+      { "key": "fuente", "type": "string", "size": 200, "required": true },
+      { "key": "estado", "type": "string", "size": 12, "required": true },
+      { "key": "payload", "type": "mediumtext", "required": true }
+    ],
+    "indexes": [
+      {
+        "key": "by_month",
+        "type": "key",
+        "attributes": ["month"],
+        "orders": ["ASC"]
+      }
+    ]
+  },
   "bucket": {
     "bucketId": "comprobantes",
     "name": "Comprobantes",

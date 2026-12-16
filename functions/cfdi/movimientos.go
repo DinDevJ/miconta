@@ -1,0 +1,152 @@
+package handler
+
+import (
+	"bytes"
+	"encoding/json"
+	"mime"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	movementsPath  = "/tablesdb/miconta/tables/movimientos/rows"
+	maxMovement    = 64 * 1024
+	maxMovementTxt = 4000
+	maxShort       = 500
+	maxSource      = 200
+)
+
+// movement es el cuerpo que manda Message487 (y, después, Muse con correos).
+type movement struct {
+	SchemaVersion *json.Number `json:"schema_version"`
+	EventID       string       `json:"event_id"`
+	DeviceID      string       `json:"device_id"`
+	DeviceCode    string       `json:"device_code"`
+	MessageType   string       `json:"message_type"`
+	ChannelID     string       `json:"channel_id"`
+	OccurredAt    string       `json:"occurred_at"`
+	Source        string       `json:"source"`
+	SourceName    string       `json:"source_name"`
+	Title         string       `json:"title"`
+	Sender        string       `json:"sender"`
+	Text          string       `json:"text"`
+}
+
+func movementID(userID, eventID string) string {
+	return sha256hex(userID + "|mov|" + eventID)[:36]
+}
+
+func tooLong(max int, values ...string) bool {
+	for _, v := range values {
+		if utf8.RuneCountInString(v) > max {
+			return true
+		}
+	}
+	return false
+}
+
+// handleMovement recibe un aviso del celular (o un correo de Muse) y lo guarda
+// como movimiento "nuevo". Un reintento con el mismo event_id da el mismo ACK.
+func handleMovement(c client, method string, headers map[string]string, body []byte) (int, any) {
+	if c.key == "" {
+		return 500, failure{"La función no tiene una clave de Appwrite configurada."}
+	}
+	if method != "POST" {
+		return 405, failure{"Método no permitido."}
+	}
+	userID, secret, ok := readToken(headers)
+	if !ok {
+		return 401, invalidToken
+	}
+	_, found, status, fail := c.verifyTokens(userID, secret)
+	if status != 0 {
+		return status, fail
+	}
+	if mt, _, err := mime.ParseMediaType(headers["content-type"]); err != nil || mt != "application/json" {
+		return 415, failure{"El contenido debe ser application/json."}
+	}
+	if len(body) > maxMovement {
+		return 413, failure{"El aviso supera los 64 KB."}
+	}
+
+	var m movement
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	if decoder.Decode(&m) != nil {
+		return 422, failure{"El cuerpo no es un JSON válido."}
+	}
+	m.EventID = strings.TrimSpace(m.EventID)
+	if m.SchemaVersion == nil || m.SchemaVersion.String() != "1" {
+		return 422, failure{"Solo se acepta schema_version 1."}
+	}
+	if m.EventID == "" || tooLong(maxSource, m.EventID) {
+		return 422, failure{"Falta event_id o es demasiado largo."}
+	}
+	switch m.MessageType {
+	case "notification", "sms", "test", "email":
+	default:
+		return 422, failure{"El tipo de mensaje no es válido."}
+	}
+	// El token de Muse solo sirve para correos; el del teléfono, para todo lo demás.
+	if !found.Notif && !(found.API && m.MessageType == "email") {
+		return 401, invalidToken
+	}
+	ack := map[string]string{"status": "accepted", "event_id": m.EventID}
+	if m.MessageType == "test" {
+		return 200, ack
+	}
+
+	occurred, err := time.Parse(time.RFC3339, strings.TrimSpace(m.OccurredAt))
+	if err != nil {
+		return 422, failure{"occurred_at debe ser una fecha ISO 8601."}
+	}
+	if strings.TrimSpace(m.Source) == "" || tooLong(maxSource, m.Source) {
+		return 422, failure{"Falta source o es demasiado largo."}
+	}
+	if tooLong(maxMovementTxt, m.Text) {
+		return 422, failure{"El texto supera los 4000 caracteres."}
+	}
+	if tooLong(maxShort, m.DeviceID, m.DeviceCode, m.ChannelID, m.SourceName, m.Title, m.Sender) {
+		return 422, failure{"Algún campo del aviso es demasiado largo."}
+	}
+
+	device := m.DeviceCode
+	if device == "" {
+		device = m.DeviceID
+	}
+	title := m.Title
+	if title == "" {
+		title = m.Sender
+	}
+	payload := map[string]string{}
+	for key, value := range map[string]string{
+		"eventId": m.EventID, "tipoMensaje": m.MessageType, "recibido": m.OccurredAt,
+		"fuente": m.Source, "fuenteNombre": m.SourceName, "canal": m.ChannelID,
+		"dispositivo": device, "titulo": title, "texto": m.Text,
+	} {
+		if value != "" {
+			payload[key] = value
+		}
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return 502, failure{"No se pudo guardar el aviso."}
+	}
+	local := occurred.In(mexico)
+	row := map[string]any{
+		"rowId": movementID(userID, m.EventID),
+		"data": map[string]any{
+			"month":   local.Format("2006-01"),
+			"fecha":   local.Format("2006-01-02"),
+			"fuente":  m.Source,
+			"estado":  "nuevo",
+			"payload": string(raw),
+		},
+		"permissions": permissions(userID),
+	}
+	switch c.callJSON("POST", movementsPath, row, nil) {
+	case 200, 201, 409: // 409: reintento del mismo evento, ya estaba guardado
+		return 200, ack
+	}
+	return 502, failure{"No se pudo guardar el aviso."}
+}
