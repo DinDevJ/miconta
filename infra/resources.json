@@ -110,7 +110,7 @@
     "tableId": "movimientos",
     "name": "Movimientos de avisos bancarios",
     "rowSecurity": true,
-    "permissions": ["create(\"users\")"],
+    "permissions": [],
     "columns": [
       { "key": "month", "type": "string", "size": 7, "required": true },
       { "key": "fecha", "type": "string", "size": 10, "required": true },

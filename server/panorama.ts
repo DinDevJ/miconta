@@ -42,7 +42,7 @@ export type Panorama = {
 }
 
 // Todo es MXN: el texto lleva el signo $ y no repite la moneda ('$5,000.00').
-const MXN = (v: bigint) => money(v, 'MXN').replace(/ MXN$/, '')
+export const MXN = (v: bigint) => money(v, 'MXN').replace(/ MXN$/, '')
 const TOP_COMERCIOS = 5
 const DIAS_SIN_AVISOS = 3
 const DIAS_ACTIVO = 30

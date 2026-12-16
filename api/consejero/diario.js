@@ -177,12 +177,17 @@ var CATEGORIAS = [
 var TIPOS = ["gasto", "ingreso", "traspaso", "impuestos", "ignorado", "revisar"];
 function leerPayload(raw) {
   if (typeof raw !== "string") return null;
+  let v;
   try {
-    const v = JSON.parse(raw);
-    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+    v = JSON.parse(raw);
   } catch {
     return null;
   }
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const p = v;
+  const out = { ...p, texto: typeof p.texto === "string" ? p.texto : "" };
+  if ("titulo" in p && typeof p.titulo !== "string") out.titulo = "";
+  return out;
 }
 function avisoDeFila(row) {
   const payload = leerPayload(row.payload);
@@ -236,23 +241,29 @@ var LECTORES = [
   {
     banco: "Nu",
     texto: /^Compraste en (?<c>.+?)(?: con tu tarjeta(?: con terminaci[oó]n (?<t>\d{3,4}))?)? por \$/i,
-    tipo: "gasto"
+    tipo: "gasto",
+    medio: "tarjeta",
+    clase: "compra"
   },
-  { banco: "Nu", texto: /^Recibiste \$.* en tu Cuenta Nu/i, tipo: "ingreso" },
-  { banco: "Nu", texto: /^Enviaste \$\s?[\d,.]+ a (?<c>.+?)\.?$/i, tipo: "gasto" },
-  { banco: "Nu", texto: /^Recibimos tu pago por \$/i, tipo: "traspaso" },
-  { banco: "Nu", texto: /^El pago de \$\s?[\d,.]+ a (?<c>.+?) fue exitoso/i, tipo: "gasto" },
+  { banco: "Nu", texto: /^Recibiste \$.* en tu Cuenta Nu/i, tipo: "ingreso", medio: "cuenta", clase: "transferencia" },
+  { banco: "Nu", texto: /^Enviaste \$\s?[\d,.]+ a (?<c>.+?)\.?$/i, tipo: "gasto", medio: "cuenta", clase: "transferencia" },
+  // La tarjeta Nu recibió un pago.
+  { banco: "Nu", texto: /^Recibimos tu pago por \$/i, tipo: "traspaso", medio: "tarjeta", clase: "pagoTarjeta" },
+  { banco: "Nu", texto: /^El pago de \$\s?[\d,.]+ a (?<c>.+?) fue exitoso/i, tipo: "gasto", medio: "cuenta", clase: "pago" },
   // BBVA
-  { banco: "BBVA", texto: /^COMPRA TDC EN (?<c>.+?) \$/i, tipo: "gasto" },
-  { banco: "BBVA", texto: /^Compra con TDD (?<t>\d{4}) en (?<c>.+?) \$/i, tipo: "gasto" },
-  { banco: "BBVA", texto: /abono a tu cuenta \*?(?<t>\d{4}) de \$/i, tipo: "ingreso" },
-  { banco: "BBVA", texto: /cargo a tu cuenta \*?(?<t>\d{4}) de \$/i, tipo: "gasto" },
+  { banco: "BBVA", texto: /^COMPRA TDC EN (?<c>.+?) \$/i, tipo: "gasto", medio: "tarjeta", clase: "compra" },
+  { banco: "BBVA", texto: /^Compra con TDD (?<t>\d{4}) en (?<c>.+?) \$/i, tipo: "gasto", medio: "tarjeta", clase: "compra" },
+  { banco: "BBVA", texto: /abono a tu cuenta \*?(?<t>\d{4}) de \$/i, tipo: "ingreso", medio: "cuenta", clase: "transferencia" },
+  // En BBVA el dueño solo tiene la tarjeta: lo que deposita en la cuenta sale
+  // para pagarla (traspaso) o para el SAT (lo marca el acuse). Un traspaso a
+  // otro banco se empareja con su ingreso.
+  { banco: "BBVA", texto: /cargo a tu cuenta \*?(?<t>\d{4}) de \$/i, tipo: "traspaso", medio: "cuenta", clase: "pagoTarjeta" },
   // Mercado Pago: sin confirmar con avisos reales
-  { banco: "Mercado Pago", texto: /^Recibiste \$/i, tipo: "ingreso" },
+  { banco: "Mercado Pago", texto: /^Recibiste \$/i, tipo: "ingreso", medio: "cuenta", clase: "transferencia" },
   // sin confirmar con avisos reales
-  { banco: "Mercado Pago", texto: /^Te enviaron \$/i, tipo: "ingreso" },
+  { banco: "Mercado Pago", texto: /^Te enviaron \$/i, tipo: "ingreso", medio: "cuenta", clase: "transferencia" },
   // sin confirmar con avisos reales
-  { banco: "Mercado Pago", texto: /^Pagaste \$\s?[\d,.]+ a (?<c>.+?)\.?$/i, tipo: "gasto" }
+  { banco: "Mercado Pago", texto: /^Pagaste \$\s?[\d,.]+ a (?<c>.+?)\.?$/i, tipo: "gasto", medio: "cuenta", clase: "pago" }
   // sin confirmar con avisos reales
 ];
 var OCULTO = /contenido sensible|contenido oculto|contenido de la notificaci[oó]n/i;
@@ -275,7 +286,8 @@ function limpiar(s) {
   return (s ?? "").trim().replace(/\.+$/, "").trim();
 }
 function leerAviso(a) {
-  const { titulo = "", texto: texto2 } = a.payload;
+  const titulo = typeof a.payload.titulo === "string" ? a.payload.titulo : "";
+  const texto2 = typeof a.payload.texto === "string" ? a.payload.texto : "";
   const banco = bancoDe(a.fuente);
   const base = {
     id: a.id,
@@ -303,13 +315,12 @@ function leerAviso(a) {
     if (!m) continue;
     const comercio = limpiar(m.groups?.c);
     const terminacion = m.groups?.t ?? "";
-    if (monto === null) return { ...base, tipo: "revisar", comercio, terminacion };
+    const lectura = { ...base, comercio, terminacion, medio: l.medio, clase: l.clase };
+    if (monto === null) return { ...lectura, tipo: "revisar" };
     return {
-      ...base,
+      ...lectura,
       tipo: l.tipo,
       monto,
-      comercio,
-      terminacion,
       categoria: l.tipo === "gasto" ? categoriaDe(comercio, cuerpo) : ""
     };
   }
@@ -317,7 +328,7 @@ function leerAviso(a) {
 }
 function aplicar(m, a, reglas) {
   let r = { ...m };
-  const t = normalizarTexto(`${a.payload.titulo ?? ""} ${a.payload.texto}`);
+  const t = normalizarTexto(`${a.payload.titulo ?? ""} ${a.payload.texto ?? ""}`);
   for (const x of reglas) {
     const clave = normalizarTexto(x.texto);
     if (clave && t.includes(clave)) {
@@ -362,21 +373,18 @@ function dias(a, b) {
   const t = (s) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
   return Math.abs(t(a) - t(b)) / 864e5;
 }
+var salidaDeCuenta = (m) => m.medio === "cuenta" && (m.clase === "transferencia" && m.tipo === "gasto" || m.clase === "pagoTarjeta" && m.tipo === "traspaso");
+var entradaACuenta = (m) => m.medio === "cuenta" && m.clase === "transferencia" && m.tipo === "ingreso";
 function emparejarTraspasos(movs, acuses) {
   const out = movs.map((m) => ({ ...m }));
   const libre = (m) => m.origen !== "correccion" && m.monto !== null;
-  const pagos = acuses.filter((r) => /^\d+(\.\d+)?$/.test(r.amount) && /^\d{4}-\d{2}-\d{2}/.test(r.paidOn)).map((r) => ({ monto: units(r.amount), fecha: r.paidOn.slice(0, 10) }));
-  for (const m of out) {
-    if (m.tipo !== "gasto" || !libre(m)) continue;
-    if (pagos.some((p) => p.monto === m.monto && dias(p.fecha, m.fecha) <= 3)) m.tipo = "impuestos";
-  }
   const usados = /* @__PURE__ */ new Set();
   for (const g of out) {
-    if (g.tipo !== "gasto" || !libre(g)) continue;
+    if (!libre(g) || !salidaDeCuenta(g)) continue;
     let mejor = null;
     let distancia = 3;
     for (const i of out) {
-      if (i.tipo !== "ingreso" || !libre(i) || usados.has(i.id)) continue;
+      if (!libre(i) || !entradaACuenta(i) || usados.has(i.id)) continue;
       if (i.monto !== g.monto || i.banco === g.banco) continue;
       const d = dias(i.fecha, g.fecha);
       if (d <= 2 && d < distancia) {
@@ -388,6 +396,26 @@ function emparejarTraspasos(movs, acuses) {
     usados.add(mejor.id);
     g.tipo = mejor.tipo = "traspaso";
     g.origen = mejor.origen = "pareja";
+  }
+  const pagos = acuses.filter((r) => /^\d+(\.\d+)?$/.test(r.amount) && /^\d{4}-\d{2}-\d{2}/.test(r.paidOn)).map((r) => ({ monto: units(r.amount), fecha: r.paidOn.slice(0, 10) }));
+  const egreso = (m) => libre(m) && m.origen !== "pareja" && (m.tipo === "gasto" || m.tipo === "traspaso" && m.clase === "pagoTarjeta" && m.medio === "cuenta");
+  const marcados = /* @__PURE__ */ new Set();
+  for (const p of pagos) {
+    let mejor = null;
+    let rango = Infinity;
+    for (const m of out) {
+      if (!egreso(m) || marcados.has(m.id) || m.monto !== p.monto) continue;
+      const d = dias(p.fecha, m.fecha);
+      if (d > 3) continue;
+      const r = (m.medio === "cuenta" ? 0 : 10) + d;
+      if (r < rango) {
+        mejor = m;
+        rango = r;
+      }
+    }
+    if (!mejor) continue;
+    marcados.add(mejor.id);
+    mejor.tipo = "impuestos";
   }
   return out;
 }
@@ -1069,10 +1097,11 @@ function periodoPorPagar(t, hoy) {
 }
 function bancoTarjeta(t) {
   const i = ` ${normalizarTexto(t.institucion).replace(/[^a-z0-9]+/g, " ")} `;
-  if (i.includes(" nu ")) return "Nu";
-  if (i.includes(" bbva ")) return "BBVA";
-  if (i.includes(" mercado pago ") || i.includes(" mercadopago ")) return "Mercado Pago";
-  if (i.includes(" banamex ") || i.includes(" citibanamex ")) return "Banamex";
+  const junto = i.replace(/ /g, "");
+  if (i.includes(" nu ") || junto.includes("nubank")) return "Nu";
+  if (i.includes(" bbva ") || i.includes(" bancomer ")) return "BBVA";
+  if (junto.includes("mercadopago")) return "Mercado Pago";
+  if (junto.includes("banamex") || i.includes(" banco nacional de mexico ")) return "Banamex";
   return null;
 }
 function aPagarEstimado(t, movs, hoy, unicaDelBanco) {
@@ -1080,14 +1109,22 @@ function aPagarEstimado(t, movs, hoy, unicaDelBanco) {
   const banco = bancoTarjeta(t);
   let monto = 0n;
   let avisos = 0;
+  let pagado = 0n;
   for (const m of movs) {
-    if (m.tipo !== "gasto" || m.monto === null || banco === null || m.banco !== banco) continue;
-    if (m.fecha < periodo.desde || m.fecha > periodo.hasta) continue;
-    if (m.terminacion ? m.terminacion !== t.terminacion : !unicaDelBanco) continue;
-    monto += m.monto;
-    avisos++;
+    if (m.monto === null || banco === null || m.banco !== banco) continue;
+    if (m.tipo === "gasto" && m.medio === "tarjeta") {
+      if (m.fecha < periodo.desde || m.fecha > periodo.hasta) continue;
+      if (m.terminacion ? m.terminacion !== t.terminacion : !unicaDelBanco) continue;
+      monto += m.monto;
+      avisos++;
+    } else if (m.tipo === "traspaso" && m.clase === "pagoTarjeta" && m.origen !== "pareja") {
+      if (m.fecha <= periodo.hasta || m.fecha > hoy) continue;
+      if (!unicaDelBanco && !(m.terminacion && m.terminacion === t.terminacion)) continue;
+      pagado += m.monto;
+    }
   }
-  return { monto, periodo, avisos };
+  const resto = monto - pagado;
+  return { monto: resto > 0n ? resto : 0n, periodo, avisos, pagado };
 }
 function proximosPagos(cuentas, movs, hoy) {
   const tarjetas = cuentas.filter((c) => c.tipo === "tarjeta" && c.corte !== void 0 && c.limite !== void 0);
@@ -1255,7 +1292,7 @@ function alertasDelDia(datos, hoy) {
   const p = panorama({ ...datos, hoy }, hoy.slice(0, 7));
   const alertas = [];
   for (const t of p.tarjetas)
-    if (t.dias <= DIAS_AVISO)
+    if (t.dias <= DIAS_AVISO && t.monto !== MXN(0n))
       alertas.push(`Tarjeta ${t.nombre}: vence ${diasTexto(t.dias)} (${t.fechaLimite}), a pagar ${t.monto}.`);
   const dias2 = daysLeft(hoy, p.pagoSat.vence);
   if (p.pagoSat.total !== null && dias2 >= 0 && dias2 <= DIAS_AVISO)

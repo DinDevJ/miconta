@@ -15,7 +15,7 @@ APPWRITE_API_KEY=<TU_LLAVE_DE_ADMIN> \
 node infra/setup.mjs
 ```
 
-Crea la tabla `movimientos` desde `infra/resources.json` y vuelve a desplegar `leer-cfdi` con la ruta `/api/v1/movimientos`. Necesitas `tar`.
+Crea la tabla `movimientos` desde `infra/resources.json` y vuelve a desplegar `leer-cfdi` con la ruta `/api/v1/movimientos`. Necesitas `tar`. La tabla `movimientos` no da permiso de crear a nadie (`"permissions": []`): solo la función crea sus filas, con su llave, y cada fila es del dueño. Si ya la habías creado con `create("users")`, `setup.mjs` se detiene; quita ese permiso en la consola (Databases, `miconta`, `movimientos`, Settings, Permissions) y vuelve a correrlo.
 
 ## 2. Llave de Appwrite para el consejero
 
@@ -73,6 +73,8 @@ adb install Message487.apk
 
 3. En la app: filtro de duplicados en **0** (miconta ya ignora los reintentos por `event_id`), elige las apps de tu banco y billeteras, URL `https://miconta.danaus.dev/api/v1/movimientos`, método POST JSON y encabezado `Authorization: Bearer <TU_TOKEN_DE_AVISOS>`.
 4. Manda un aviso de prueba y revisa Finanzas, Movimientos: debe aparecer "Por revisar".
+
+Pagos de tarjeta: "Recibimos tu pago" de Nu y el cargo a tu cuenta BBVA cuentan como traspaso (no como gasto) y se restan de lo que falta pagar de esa tarjeta. Si pagas la tarjeta BBVA directo desde Nu, el envío de Nu queda como gasto porque BBVA no manda un aviso que miconta reconozca: corrígelo a traspaso en Movimientos o crea una regla con el nombre del destinatario (por ejemplo, el texto que aparece después de "Enviaste $… a") y tipo traspaso.
 
 ## 7. Conector en claude.ai
 

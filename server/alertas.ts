@@ -1,5 +1,5 @@
 // Alertas diarias del consejero: solo cifras de `panorama`, sin IA.
-import { panorama, type Datos } from './panorama.ts'
+import { MXN, panorama, type Datos } from './panorama.ts'
 import { daysLeft } from '../src/inicio.ts'
 
 const DIAS_AVISO = 3
@@ -9,8 +9,9 @@ const diasTexto = (d: number) => (d <= 0 ? 'hoy' : d === 1 ? 'mañana' : `en ${d
 export function alertasDelDia(datos: Datos, hoy: string): string[] {
   const p = panorama({ ...datos, hoy }, hoy.slice(0, 7))
   const alertas: string[] = []
+  // Una tarjeta en $0.00 (ya pagada o sin compras) no tiene nada que avisar.
   for (const t of p.tarjetas)
-    if (t.dias <= DIAS_AVISO)
+    if (t.dias <= DIAS_AVISO && t.monto !== MXN(0n))
       alertas.push(`Tarjeta ${t.nombre}: vence ${diasTexto(t.dias)} (${t.fechaLimite}), a pagar ${t.monto}.`)
   const dias = daysLeft(hoy, p.pagoSat.vence)
   if (p.pagoSat.total !== null && dias >= 0 && dias <= DIAS_AVISO)

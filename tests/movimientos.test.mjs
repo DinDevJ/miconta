@@ -336,3 +336,118 @@ test('leerPayload tolera payload vacío, dañado o que no es objeto', async () =
   assert.equal(leerPayload('[1]'), null)
   assert.deepEqual(leerPayload('{"texto":"x"}'), { texto: 'x' })
 })
+
+// ---------------------------------------------------------------- revisión final (dominio)
+
+test('F1: un payload sin texto (aviso oculto) no truena y queda por revisar', async () => {
+  const { avisoDeFila, leerPayload } = await import('../src/movimientos.ts')
+  const fila = {
+    $id: 'r1', month: '2026-12', fecha: '2026-12-10', fuente: NU, estado: 'nuevo',
+    payload: JSON.stringify({ eventId: 'e1', tipoMensaje: 'notification', recibido: '2026-12-10T12:00:00Z', fuente: NU, titulo: 'Nu' }),
+  }
+  const a = avisoDeFila(fila)
+  assert.equal(a.payload.texto, '')
+  const m = leerAviso(a)
+  assert.equal(m.tipo, 'revisar')
+  assert.equal(m.texto, 'Nu — ')
+  assert.equal(movimientosDe([a], [], []).length, 1)
+  // Texto o título que no son cadena se vuelven ''.
+  const raro = leerPayload('{"titulo":5,"texto":{"a":1}}')
+  assert.equal(raro.texto, '')
+  assert.equal(raro.titulo, '')
+  assert.equal(leerPayload('{"texto":null}').texto, '')
+  assert.doesNotThrow(() => movimientosDe([{ ...a, payload: raro }], [{ texto: 'xx', tipo: 'gasto' }], []))
+})
+
+test('R15: cada lector marca el medio (tarjeta o cuenta)', () => {
+  const medio = (...args) => leer(...args).medio
+  assert.equal(medio(NU, 'x', 'Compraste en OXXO con tu tarjeta con terminación 1234 por $1.00.'), 'tarjeta')
+  assert.equal(medio(NU, 'x', 'Compraste en OXXO por $1.00.'), 'tarjeta')
+  assert.equal(medio(NU, 'x', 'Recibiste $1.00 en tu Cuenta Nu.'), 'cuenta')
+  assert.equal(medio(NU, 'x', 'Enviaste $1.00 a JUAN PEREZ.'), 'cuenta')
+  assert.equal(medio(NU, 'x', 'El pago de $1.00 a CFE fue exitoso.'), 'cuenta')
+  assert.equal(medio(NU, 'x', 'Recibimos tu pago por $1.00'), 'tarjeta')
+  assert.equal(medio(BBVA, 'BBVA', 'COMPRA TDC EN OXXO $1.00 15 mayo'), 'tarjeta')
+  assert.equal(medio(BBVA, 'BBVA', 'Compra con TDD 1234 en OXXO $1.00 15 mayo'), 'tarjeta')
+  assert.equal(medio(BBVA, 'BBVA', 'Tienes un abono a tu cuenta *1234 de $1.00.'), 'cuenta')
+  assert.equal(medio(BBVA, 'BBVA', 'Se hizo un cargo a tu cuenta *1234 de $1.00.'), 'cuenta')
+  assert.equal(medio(MP, 'MP', 'Recibiste $1.00'), 'cuenta')
+  assert.equal(medio(MP, 'MP', 'Te enviaron $1.00'), 'cuenta')
+  assert.equal(medio(MP, 'MP', 'Pagaste $1.00 a ALIEXPRESS'), 'cuenta')
+  // Sin lector no hay medio.
+  assert.equal(medio(BBVA, 'BBVA', 'Pago recibido en TDC de $200.00'), undefined)
+})
+
+test('F11: un cargo a la cuenta BBVA paga la tarjeta: es traspaso, no otro gasto', () => {
+  const c = leer(BBVA, 'BBVA', 'Se hizo un cargo a tu cuenta *5678 de $3,000.00.')
+  assert.equal(c.tipo, 'traspaso')
+  assert.equal(c.monto, 3000_000000n)
+  const ms = movimientosDe(
+    [
+      aviso(BBVA, 'BBVA', 'COMPRA TDC EN SORIANA $3,000.00 20 nov', '2026-11-20'),
+      aviso(BBVA, 'BBVA', 'Se hizo un cargo a tu cuenta *5678 de $3,000.00.', '2026-12-10'),
+    ],
+    [],
+    [],
+  )
+  const gastos = resumenMovimientos(ms, '2026-11').gastos + resumenMovimientos(ms, '2026-12').gastos
+  assert.equal(gastos, 3000_000000n)
+})
+
+test('F7: el traspaso se empareja antes que el SAT; el depósito no cuenta como ingreso', () => {
+  const avisos = [
+    aviso(NU, 'Transferencia exitosa', 'Enviaste $1,234.00 a Juan Perez.', '2026-12-14'),
+    aviso(BBVA, 'BBVA', 'Tienes un abono a tu cuenta *5678 de $1,234.00.', '2026-12-14'),
+    aviso(BBVA, 'BBVA', 'Se hizo un cargo a tu cuenta *5678 de $1,234.00.', '2026-12-14'),
+  ]
+  const acuses = [{ amount: '1234.00', paidOn: '2026-12-14' }]
+  const ms = movimientosDe(avisos, [], acuses)
+  const tipo = (id) => ms.find((m) => m.id === id).tipo
+  assert.equal(tipo(avisos[0].id), 'traspaso')
+  assert.equal(tipo(avisos[1].id), 'traspaso')
+  assert.equal(tipo(avisos[2].id), 'impuestos')
+  const r = resumenMovimientos(ms, '2026-12')
+  assert.equal(r.ingresos, 0n)
+  assert.equal(r.gastos, 0n)
+})
+
+test('F7: un acuse marca a lo más un movimiento y prefiere el cargo a la cuenta', () => {
+  const acuses = [{ amount: '1234.00', paidOn: '2026-12-14' }]
+  const compra = aviso(BBVA, 'BBVA', 'COMPRA TDC EN OXXO $1,234.00 14 dic', '2026-12-14')
+  const cargo = aviso(BBVA, 'BBVA', 'Se hizo un cargo a tu cuenta *5678 de $1,234.00.', '2026-12-15')
+  const otra = aviso(NU, 'x', 'Compraste en TIENDA con tu tarjeta con terminación 1234 por $1,234.00.', '2026-12-14')
+  const ms = movimientosDe([compra, cargo, otra], [], acuses)
+  const tipo = (a) => ms.find((m) => m.id === a.id).tipo
+  assert.equal(tipo(cargo), 'impuestos')
+  assert.equal(tipo(compra), 'gasto')
+  assert.equal(tipo(otra), 'gasto')
+  // Dos acuses del mismo monto marcan dos movimientos.
+  const dos = movimientosDe([compra, otra], [], [...acuses, { amount: '1234.00', paidOn: '2026-12-13' }])
+  assert.deepEqual(dos.map((m) => m.tipo), ['impuestos', 'impuestos'])
+})
+
+test('F8: una compra con tarjeta nunca se empareja como traspaso', () => {
+  const ms = movimientosDe(
+    [
+      aviso(NU, 'x', 'Recibiste $1,000.00 en tu Cuenta Nu.', '2026-12-10'),
+      aviso(BBVA, 'BBVA', 'COMPRA TDC EN WALMART $1,000.00 11 dic', '2026-12-11'),
+    ],
+    [],
+    [],
+  )
+  assert.deepEqual(ms.map((m) => m.tipo), ['gasto', 'ingreso'])
+  assert.ok(ms.every((m) => m.origen === 'lector'))
+  const r = resumenMovimientos(ms, '2026-12')
+  assert.equal(r.ingresos, 1000_000000n)
+  assert.equal(r.gastos, 1000_000000n)
+  // Un pago de servicio desde la cuenta tampoco es traspaso.
+  const servicio = movimientosDe(
+    [
+      aviso(NU, 'x', 'El pago de $450.00 a CFE fue exitoso.', '2026-12-10'),
+      aviso(BBVA, 'BBVA', 'Tienes un abono a tu cuenta *5678 de $450.00.', '2026-12-10'),
+    ],
+    [],
+    [],
+  )
+  assert.deepEqual(servicio.map((m) => m.tipo).sort(), ['gasto', 'ingreso'])
+})

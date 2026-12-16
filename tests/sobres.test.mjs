@@ -51,7 +51,8 @@ const cta = (id, o = {}) => ({ id, nombre: 'Cuenta ' + id, institucion: '', tipo
 const tarj = (id, o = {}) => cta(id, { tipo: 'tarjeta', institucion: 'Nu', terminacion: '1234', corte: 13, limite: 3, ...o })
 const mov = (o) => ({
   id: 'm' + Math.random(), fecha: '2026-12-05', banco: 'Nu', tipo: 'gasto', monto: 100n * M,
-  comercio: 'X', terminacion: '1234', categoria: 'Otros', origen: 'lector', texto: '', nota: '', ...o,
+  comercio: 'X', terminacion: '1234', categoria: 'Otros', origen: 'lector', texto: '', nota: '',
+  medio: 'tarjeta', clase: 'compra', ...o,
 })
 const base = {
   cuentas: [cta('op', { operacion: true }), cta('ah')],

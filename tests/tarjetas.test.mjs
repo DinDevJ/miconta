@@ -8,7 +8,8 @@ const tarjeta = (id, o = {}) => ({
 })
 const mov = (o) => ({
   id: o.id ?? 'm' + Math.random(), fecha: '2026-12-01', banco: 'Nu', tipo: 'gasto', monto: 100n * M,
-  comercio: 'X', terminacion: '', categoria: 'Otros', origen: 'lector', texto: '', nota: '', ...o,
+  comercio: 'X', terminacion: '', categoria: 'Otros', origen: 'lector', texto: '', nota: '',
+  medio: 'tarjeta', clase: 'compra', ...o,
 })
 
 test('periodoTarjeta: corte 13, límite 3', () => {
@@ -111,4 +112,96 @@ test('bancoTarjeta reconoce el banco por institución', () => {
   assert.equal(b('Banamex'), 'Banamex')
   assert.equal(b('Santander'), null)
   assert.equal(b('Nuevo Banco'), null)
+})
+
+// ---------------------------------------------------------------- revisión final (dominio)
+
+import { movimientosDe } from '../src/movimientos.ts'
+
+const NU = 'com.nu.production'
+const BBVA = 'com.bancomer.mbanking'
+const MP = 'com.mercadopago.wallet'
+let k = 0
+const aviso = (fuente, texto, fecha) => {
+  k++
+  return {
+    id: 'av' + k, month: fecha.slice(0, 7), fecha, fuente, estado: 'nuevo',
+    payload: { eventId: 'e' + k, tipoMensaje: 'notification', recibido: fecha + 'T12:00:00Z', fuente, titulo: 'Aviso', texto },
+  }
+}
+
+test('F9/F22: transferencias y pagos de servicio de la cuenta Nu no cuentan en la tarjeta', () => {
+  const t = tarjeta('nu', { corte: 5, limite: 25, terminacion: '1234' })
+  const movs = movimientosDe(
+    [
+      aviso(NU, 'Compraste en OXXO con tu tarjeta con terminación 1234 por $3,000.00.', '2026-11-01'),
+      aviso(NU, 'Enviaste $5,000.00 a Juan Perez.', '2026-11-02'),
+      aviso(NU, 'El pago de $450.00 a CFE fue exitoso.', '2026-11-03'),
+    ],
+    [],
+    [],
+  )
+  const [p] = proximosPagos([t], movs, '2026-12-20')
+  assert.equal(p.monto, 3000n * M)
+  assert.equal(p.avisos, 1)
+  assert.equal(p.fechaLimite, '2026-12-25')
+
+  const t2 = tarjeta('nu2', { corte: 20, limite: 10, terminacion: '1111' })
+  const movs2 = movimientosDe(
+    [
+      aviso(NU, 'Enviaste $1,000.00 a JUAN PEREZ.', '2026-12-01'),
+      aviso(NU, 'Compraste en CAFE DEMO con tu tarjeta con terminación 1111 por $155.00', '2026-12-02'),
+      aviso(NU, 'El pago de $450 a CFE fue exitoso', '2026-12-03'),
+      aviso(NU, 'Compraste en TIENDA por $45.00', '2026-12-04'), // compra sin terminación, tarjeta única
+    ],
+    [],
+    [],
+  )
+  const r = aPagarEstimado(t2, movs2, '2026-12-16', true)
+  assert.equal(r.monto, 200n * M)
+  assert.equal(r.avisos, 2)
+
+  // Mercado Pago: "Pagaste" sale de la cuenta, no de una tarjeta.
+  const mp = tarjeta('mp', { institucion: 'Mercado Pago', corte: 20, limite: 10 })
+  const mpMovs = movimientosDe([aviso(MP, 'Pagaste $120.00 a ALIEXPRESS', '2026-12-02')], [], [])
+  assert.equal(aPagarEstimado(mp, mpMovs, '2026-12-16', true).monto, 0n)
+})
+
+test('F10: los pagos a la tarjeta después del corte se restan del estimado (mínimo 0)', () => {
+  const t = tarjeta('nu', { corte: 5, limite: 25, terminacion: '1234' })
+  const compra = aviso(NU, 'Compraste en OXXO con tu tarjeta con terminación 1234 por $3,000.00.', '2026-11-01')
+  const est = (avisos, hoy = '2026-12-20') => proximosPagos([t], movimientosDe(avisos, [], []), hoy)[0].monto
+  assert.equal(est([compra]), 3000n * M)
+  assert.equal(est([compra, aviso(NU, 'Recibimos tu pago por $3,000.00', '2026-12-10')]), 0n)
+  assert.equal(est([compra, aviso(NU, 'Recibimos tu pago por $1,000.00', '2026-12-10')]), 2000n * M)
+  assert.equal(est([compra, aviso(NU, 'Recibimos tu pago por $5,000.00', '2026-12-10')]), 0n)
+  // Un pago dentro del periodo (antes del corte) es del estado anterior.
+  assert.equal(est([compra, aviso(NU, 'Recibimos tu pago por $1,000.00', '2026-11-04')]), 3000n * M)
+  // Un pago con fecha posterior a hoy todavía no cuenta.
+  assert.equal(est([compra, aviso(NU, 'Recibimos tu pago por $1,000.00', '2026-12-21')]), 3000n * M)
+  // Pagar otra tarjeta (otro banco) no cambia esta.
+  assert.equal(est([compra, aviso(BBVA, 'Se hizo un cargo a tu cuenta *5678 de $1,000.00.', '2026-12-10')]), 3000n * M)
+
+  // BBVA: el cargo a la cuenta que paga la tarjeta se resta de la tarjeta BBVA.
+  const b = tarjeta('bbva', { institucion: 'BBVA', corte: 5, limite: 25, terminacion: '9999' })
+  const bmovs = movimientosDe(
+    [
+      aviso(BBVA, 'COMPRA TDC EN SORIANA $3,000.00 1 oct', '2026-10-01'),
+      aviso(BBVA, 'Se hizo un cargo a tu cuenta *5678 de $1,200.00.', '2026-11-10'),
+    ],
+    [],
+    [],
+  )
+  const [pb] = proximosPagos([b], bmovs, '2026-11-20')
+  assert.equal(pb.fechaLimite, '2026-11-25')
+  assert.equal(pb.monto, 1800n * M)
+})
+
+test('F12: bancoTarjeta reconoce los nombres comunes de cada banco', () => {
+  const b = (institucion) => bancoTarjeta(tarjeta('a', { institucion }))
+  for (const nombre of ['Nu México', 'Nu Mexico', 'NU', 'Nubank', 'Nu Bank', 'Nu Méx.']) assert.equal(b(nombre), 'Nu', nombre)
+  for (const nombre of ['BBVA Bancomer', 'Bancomer', 'BBVA México', 'bbva']) assert.equal(b(nombre), 'BBVA', nombre)
+  for (const nombre of ['Mercado Pago', 'MercadoPago', 'mercado pago mx', 'Mercado Pago (MP)']) assert.equal(b(nombre), 'Mercado Pago', nombre)
+  for (const nombre of ['Citibanamex', 'Citi Banamex', 'Banamex', 'Banco Nacional de México']) assert.equal(b(nombre), 'Banamex', nombre)
+  for (const nombre of ['Santander', 'Nuevo Banco', '', 'Banorte']) assert.equal(b(nombre), null, nombre)
 })

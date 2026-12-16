@@ -80,37 +80,52 @@ function periodoPorPagar(t: Cuenta, hoy: string): Periodo {
   }
 }
 
-// Banco de la tarjeta según su institución, sin importar mayúsculas ni acentos.
+// Banco de la tarjeta según su institución, sin importar mayúsculas, acentos
+// ni signos ('Nu México', 'Nubank', 'BBVA Bancomer', 'MercadoPago', 'Citi Banamex').
 export function bancoTarjeta(t: Cuenta): Banco | null {
   const i = ` ${normalizarTexto(t.institucion).replace(/[^a-z0-9]+/g, ' ')} `
-  if (i.includes(' nu ')) return 'Nu'
-  if (i.includes(' bbva ')) return 'BBVA'
-  if (i.includes(' mercado pago ') || i.includes(' mercadopago ')) return 'Mercado Pago'
-  if (i.includes(' banamex ') || i.includes(' citibanamex ')) return 'Banamex'
+  const junto = i.replace(/ /g, '')
+  if (i.includes(' nu ') || junto.includes('nubank')) return 'Nu'
+  if (i.includes(' bbva ') || i.includes(' bancomer ')) return 'BBVA'
+  if (junto.includes('mercadopago')) return 'Mercado Pago'
+  if (junto.includes('banamex') || i.includes(' banco nacional de mexico ')) return 'Banamex'
   return null
 }
 
-// Suma los gastos del periodo por pagar que son de esta tarjeta: mismo banco y
-// misma terminación. Un aviso sin terminación solo cuenta si la tarjeta es la
-// única de su banco. Traspasos, impuestos y por revisar no cuentan.
+// Suma las compras con tarjeta (`medio` 'tarjeta') del periodo por pagar que son
+// de esta tarjeta: mismo banco y misma terminación. Una compra sin terminación
+// solo cuenta si la tarjeta es la única de su banco. Transferencias y pagos
+// desde la cuenta, traspasos, impuestos y por revisar no cuentan. Luego resta
+// los pagos a la tarjeta (`clase` 'pagoTarjeta', traspaso no emparejado) de ese
+// banco hechos después del corte y hasta hoy; nunca queda debajo de 0.
 export function aPagarEstimado(
   t: Cuenta,
   movs: Movimiento[],
   hoy: string,
   unicaDelBanco: boolean,
-): { monto: bigint; periodo: Periodo; avisos: number } {
+): { monto: bigint; periodo: Periodo; avisos: number; pagado: bigint } {
   const periodo = periodoPorPagar(t, hoy)
   const banco = bancoTarjeta(t)
   let monto = 0n
   let avisos = 0
+  let pagado = 0n
   for (const m of movs) {
-    if (m.tipo !== 'gasto' || m.monto === null || banco === null || m.banco !== banco) continue
-    if (m.fecha < periodo.desde || m.fecha > periodo.hasta) continue
-    if (m.terminacion ? m.terminacion !== t.terminacion : !unicaDelBanco) continue
-    monto += m.monto
-    avisos++
+    if (m.monto === null || banco === null || m.banco !== banco) continue
+    if (m.tipo === 'gasto' && m.medio === 'tarjeta') {
+      if (m.fecha < periodo.desde || m.fecha > periodo.hasta) continue
+      if (m.terminacion ? m.terminacion !== t.terminacion : !unicaDelBanco) continue
+      monto += m.monto
+      avisos++
+    } else if (m.tipo === 'traspaso' && m.clase === 'pagoTarjeta' && m.origen !== 'pareja') {
+      if (m.fecha <= periodo.hasta || m.fecha > hoy) continue
+      // La terminación de un cargo a la cuenta es la de la cuenta, no la de la
+      // tarjeta: sin coincidencia, el pago solo cuenta si la tarjeta es la única.
+      if (!unicaDelBanco && !(m.terminacion && m.terminacion === t.terminacion)) continue
+      pagado += m.monto
+    }
   }
-  return { monto, periodo, avisos }
+  const resto = monto - pagado
+  return { monto: resto > 0n ? resto : 0n, periodo, avisos, pagado }
 }
 
 export function proximosPagos(

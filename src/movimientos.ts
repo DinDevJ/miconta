@@ -42,15 +42,22 @@ export type Aviso = {
   }
 }
 // Tolerant parse of a stored payload: null when it is empty, corrupt or not an
-// object, so one bad row cannot break a whole month.
+// object, so one bad row cannot break a whole month. `texto` is always a string
+// ('' when missing, as in a notice whose content Android hid) and a `titulo`
+// that is not a string becomes ''.
 export function leerPayload(raw: unknown): Aviso['payload'] | null {
   if (typeof raw !== 'string') return null
+  let v: unknown
   try {
-    const v = JSON.parse(raw)
-    return v && typeof v === 'object' && !Array.isArray(v) ? v : null
+    v = JSON.parse(raw)
   } catch {
     return null
   }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  const p = v as Record<string, unknown>
+  const out = { ...p, texto: typeof p.texto === 'string' ? p.texto : '' } as Aviso['payload']
+  if ('titulo' in p && typeof p.titulo !== 'string') out.titulo = ''
+  return out
 }
 // Una fila de la tabla `movimientos` como aviso; null si su payload está dañado.
 export function avisoDeFila(row: { $id: string; [columna: string]: any }): Aviso | null {
@@ -65,6 +72,12 @@ export function avisoDeFila(row: { $id: string; [columna: string]: any }): Aviso
     payload,
   }
 }
+// Por dónde pasó el dinero según el lector: compra con tarjeta o movimiento de
+// la cuenta. `clase` distingue, dentro de eso, lo que puede ser traspaso entre
+// cuentas propias ('transferencia'), un pago desde la cuenta a un tercero
+// ('pago') y el pago de una tarjeta de crédito ('pagoTarjeta').
+export type Medio = 'tarjeta' | 'cuenta'
+export type Clase = 'compra' | 'transferencia' | 'pago' | 'pagoTarjeta'
 export type Movimiento = {
   id: string
   fecha: string
@@ -77,6 +90,8 @@ export type Movimiento = {
   origen: 'lector' | 'regla' | 'correccion' | 'pareja'
   texto: string
   nota: string
+  medio?: Medio
+  clase?: Clase
 }
 
 // ---------------------------------------------------------------- texto
@@ -140,6 +155,8 @@ type Lector = {
   banco: Banco
   texto: RegExp
   tipo: TipoMov
+  medio: Medio
+  clase: Clase
   // Grupos con nombre: `c` comercio, `t` terminación.
 }
 
@@ -150,20 +167,26 @@ const LECTORES: Lector[] = [
     texto:
       /^Compraste en (?<c>.+?)(?: con tu tarjeta(?: con terminaci[oó]n (?<t>\d{3,4}))?)? por \$/i,
     tipo: 'gasto',
+    medio: 'tarjeta',
+    clase: 'compra',
   },
-  { banco: 'Nu', texto: /^Recibiste \$.* en tu Cuenta Nu/i, tipo: 'ingreso' },
-  { banco: 'Nu', texto: /^Enviaste \$\s?[\d,.]+ a (?<c>.+?)\.?$/i, tipo: 'gasto' },
-  { banco: 'Nu', texto: /^Recibimos tu pago por \$/i, tipo: 'traspaso' },
-  { banco: 'Nu', texto: /^El pago de \$\s?[\d,.]+ a (?<c>.+?) fue exitoso/i, tipo: 'gasto' },
+  { banco: 'Nu', texto: /^Recibiste \$.* en tu Cuenta Nu/i, tipo: 'ingreso', medio: 'cuenta', clase: 'transferencia' },
+  { banco: 'Nu', texto: /^Enviaste \$\s?[\d,.]+ a (?<c>.+?)\.?$/i, tipo: 'gasto', medio: 'cuenta', clase: 'transferencia' },
+  // La tarjeta Nu recibió un pago.
+  { banco: 'Nu', texto: /^Recibimos tu pago por \$/i, tipo: 'traspaso', medio: 'tarjeta', clase: 'pagoTarjeta' },
+  { banco: 'Nu', texto: /^El pago de \$\s?[\d,.]+ a (?<c>.+?) fue exitoso/i, tipo: 'gasto', medio: 'cuenta', clase: 'pago' },
   // BBVA
-  { banco: 'BBVA', texto: /^COMPRA TDC EN (?<c>.+?) \$/i, tipo: 'gasto' },
-  { banco: 'BBVA', texto: /^Compra con TDD (?<t>\d{4}) en (?<c>.+?) \$/i, tipo: 'gasto' },
-  { banco: 'BBVA', texto: /abono a tu cuenta \*?(?<t>\d{4}) de \$/i, tipo: 'ingreso' },
-  { banco: 'BBVA', texto: /cargo a tu cuenta \*?(?<t>\d{4}) de \$/i, tipo: 'gasto' },
+  { banco: 'BBVA', texto: /^COMPRA TDC EN (?<c>.+?) \$/i, tipo: 'gasto', medio: 'tarjeta', clase: 'compra' },
+  { banco: 'BBVA', texto: /^Compra con TDD (?<t>\d{4}) en (?<c>.+?) \$/i, tipo: 'gasto', medio: 'tarjeta', clase: 'compra' },
+  { banco: 'BBVA', texto: /abono a tu cuenta \*?(?<t>\d{4}) de \$/i, tipo: 'ingreso', medio: 'cuenta', clase: 'transferencia' },
+  // En BBVA el dueño solo tiene la tarjeta: lo que deposita en la cuenta sale
+  // para pagarla (traspaso) o para el SAT (lo marca el acuse). Un traspaso a
+  // otro banco se empareja con su ingreso.
+  { banco: 'BBVA', texto: /cargo a tu cuenta \*?(?<t>\d{4}) de \$/i, tipo: 'traspaso', medio: 'cuenta', clase: 'pagoTarjeta' },
   // Mercado Pago: sin confirmar con avisos reales
-  { banco: 'Mercado Pago', texto: /^Recibiste \$/i, tipo: 'ingreso' }, // sin confirmar con avisos reales
-  { banco: 'Mercado Pago', texto: /^Te enviaron \$/i, tipo: 'ingreso' }, // sin confirmar con avisos reales
-  { banco: 'Mercado Pago', texto: /^Pagaste \$\s?[\d,.]+ a (?<c>.+?)\.?$/i, tipo: 'gasto' }, // sin confirmar con avisos reales
+  { banco: 'Mercado Pago', texto: /^Recibiste \$/i, tipo: 'ingreso', medio: 'cuenta', clase: 'transferencia' }, // sin confirmar con avisos reales
+  { banco: 'Mercado Pago', texto: /^Te enviaron \$/i, tipo: 'ingreso', medio: 'cuenta', clase: 'transferencia' }, // sin confirmar con avisos reales
+  { banco: 'Mercado Pago', texto: /^Pagaste \$\s?[\d,.]+ a (?<c>.+?)\.?$/i, tipo: 'gasto', medio: 'cuenta', clase: 'pago' }, // sin confirmar con avisos reales
 ]
 
 // Cuando Android oculta el contenido de la notificación.
@@ -191,7 +214,8 @@ function limpiar(s: string | undefined): string {
 }
 
 export function leerAviso(a: Aviso): Movimiento {
-  const { titulo = '', texto } = a.payload
+  const titulo = typeof a.payload.titulo === 'string' ? a.payload.titulo : ''
+  const texto = typeof a.payload.texto === 'string' ? a.payload.texto : ''
   const banco = bancoDe(a.fuente)
   const base: Movimiento = {
     id: a.id,
@@ -221,13 +245,12 @@ export function leerAviso(a: Aviso): Movimiento {
     if (!m) continue
     const comercio = limpiar(m.groups?.c)
     const terminacion = m.groups?.t ?? ''
-    if (monto === null) return { ...base, tipo: 'revisar', comercio, terminacion }
+    const lectura = { ...base, comercio, terminacion, medio: l.medio, clase: l.clase }
+    if (monto === null) return { ...lectura, tipo: 'revisar' }
     return {
-      ...base,
+      ...lectura,
       tipo: l.tipo,
       monto,
-      comercio,
-      terminacion,
       categoria: l.tipo === 'gasto' ? categoriaDe(comercio, cuerpo) : '',
     }
   }
@@ -238,7 +261,7 @@ export function leerAviso(a: Aviso): Movimiento {
 
 export function aplicar(m: Movimiento, a: Aviso, reglas: Regla[]): Movimiento {
   let r: Movimiento = { ...m }
-  const t = normalizarTexto(`${a.payload.titulo ?? ''} ${a.payload.texto}`)
+  const t = normalizarTexto(`${a.payload.titulo ?? ''} ${a.payload.texto ?? ''}`)
   for (const x of reglas) {
     const clave = normalizarTexto(x.texto)
     if (clave && t.includes(clave)) {
@@ -289,25 +312,31 @@ function dias(a: string, b: string): number {
   return Math.abs(t(a) - t(b)) / 86_400_000
 }
 
+// Lo que sale de la cuenta y puede ir a otra cuenta propia: una transferencia
+// enviada o el cargo con que se paga una tarjeta. Nunca una compra con tarjeta
+// ni un pago de servicio.
+const salidaDeCuenta = (m: Movimiento) =>
+  m.medio === 'cuenta' &&
+  ((m.clase === 'transferencia' && m.tipo === 'gasto') ||
+    (m.clase === 'pagoTarjeta' && m.tipo === 'traspaso'))
+const entradaACuenta = (m: Movimiento) =>
+  m.medio === 'cuenta' && m.clase === 'transferencia' && m.tipo === 'ingreso'
+
+// Primero se emparejan los traspasos (un egreso y un ingreso de cuenta, mismo
+// monto, bancos distintos, ≤ 2 días); con lo que queda, cada acuse pagado marca
+// a lo más un egreso del mismo monto a ≤ 3 días como `impuestos`, de
+// preferencia un cargo a la cuenta. Nada de lo corregido por el dueño cambia.
 export function emparejarTraspasos(movs: Movimiento[], acuses: Receipt[]): Movimiento[] {
   const out = movs.map((m) => ({ ...m }))
   const libre = (m: Movimiento) => m.origen !== 'correccion' && m.monto !== null
 
-  const pagos = acuses
-    .filter((r) => /^\d+(\.\d+)?$/.test(r.amount) && /^\d{4}-\d{2}-\d{2}/.test(r.paidOn))
-    .map((r) => ({ monto: units(r.amount), fecha: r.paidOn.slice(0, 10) }))
-  for (const m of out) {
-    if (m.tipo !== 'gasto' || !libre(m)) continue
-    if (pagos.some((p) => p.monto === m.monto && dias(p.fecha, m.fecha) <= 3)) m.tipo = 'impuestos'
-  }
-
   const usados = new Set<string>()
   for (const g of out) {
-    if (g.tipo !== 'gasto' || !libre(g)) continue
+    if (!libre(g) || !salidaDeCuenta(g)) continue
     let mejor: Movimiento | null = null
     let distancia = 3
     for (const i of out) {
-      if (i.tipo !== 'ingreso' || !libre(i) || usados.has(i.id)) continue
+      if (!libre(i) || !entradaACuenta(i) || usados.has(i.id)) continue
       if (i.monto !== g.monto || i.banco === g.banco) continue
       const d = dias(i.fecha, g.fecha)
       if (d <= 2 && d < distancia) {
@@ -319,6 +348,33 @@ export function emparejarTraspasos(movs: Movimiento[], acuses: Receipt[]): Movim
     usados.add(mejor.id)
     g.tipo = mejor.tipo = 'traspaso'
     g.origen = mejor.origen = 'pareja'
+  }
+
+  const pagos = acuses
+    .filter((r) => /^\d+(\.\d+)?$/.test(r.amount) && /^\d{4}-\d{2}-\d{2}/.test(r.paidOn))
+    .map((r) => ({ monto: units(r.amount), fecha: r.paidOn.slice(0, 10) }))
+  const egreso = (m: Movimiento) =>
+    libre(m) &&
+    m.origen !== 'pareja' &&
+    (m.tipo === 'gasto' || (m.tipo === 'traspaso' && m.clase === 'pagoTarjeta' && m.medio === 'cuenta'))
+  const marcados = new Set<string>()
+  for (const p of pagos) {
+    let mejor: Movimiento | null = null
+    let rango = Infinity
+    for (const m of out) {
+      if (!egreso(m) || marcados.has(m.id) || m.monto !== p.monto) continue
+      const d = dias(p.fecha, m.fecha)
+      if (d > 3) continue
+      // El cargo a la cuenta gana a una compra; luego, el más cercano.
+      const r = (m.medio === 'cuenta' ? 0 : 10) + d
+      if (r < rango) {
+        mejor = m
+        rango = r
+      }
+    }
+    if (!mejor) continue
+    marcados.add(mejor.id)
+    mejor.tipo = 'impuestos'
   }
   return out
 }

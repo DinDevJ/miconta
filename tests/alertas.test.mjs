@@ -105,3 +105,11 @@ test('diario: sin alertas ni informe no manda nada; el día 2 manda el informe d
   assert.deepEqual(informes, ['2026-12'])
   assert.deepEqual(enviados, ['Informe 2026-12'])
 })
+
+test('F10: una tarjeta ya pagada no avisa que vence', () => {
+  const compra = aviso('Compraste en Tienda con tu tarjeta con terminación 1234 por $100.00', '2026-11-05')
+  const pagada = datos({ cuentas: [cuentaTarjeta], avisos: [compra, aviso('Recibimos tu pago por $100.00', '2026-12-20')] })
+  assert.ok(!alertasDelDia(pagada, '2026-12-25').some((a) => a.includes('Nu crédito')))
+  const parcial = datos({ cuentas: [cuentaTarjeta], avisos: [compra, aviso('Recibimos tu pago por $40.00', '2026-12-20')] })
+  assert.ok(alertasDelDia(parcial, '2026-12-25').some((a) => a.includes('Nu crédito') && a.includes('$60.00')))
+})

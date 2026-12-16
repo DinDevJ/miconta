@@ -102,6 +102,30 @@ func TestMovimientoOmiteVaciosYUsaRespaldos(t *testing.T) {
 	}
 }
 
+// Un aviso con el contenido oculto puede llegar sin texto: se guarda igual y
+// el payload lleva "texto" (y "titulo") vacíos para que el lector no truene.
+func TestMovimientoTextoVacioSeGuardaConTexto(t *testing.T) {
+	f, c, done := newFake(t)
+	defer done()
+	body := movBody(t, map[string]any{"text": "", "title": "", "sender": nil})
+	if status, out := postMov(t, c, phoneToken, body); status != 200 {
+		t.Fatalf("status %d, %v", status, out)
+	}
+	if len(f.movRows) != 1 {
+		t.Fatalf("filas: %d", len(f.movRows))
+	}
+	var payload map[string]any
+	for _, row := range f.movRows {
+		json.Unmarshal([]byte(row["data"].(map[string]any)["payload"].(string)), &payload)
+	}
+	if texto, ok := payload["texto"]; !ok || texto != "" {
+		t.Fatalf("falta texto vacío: %v", payload)
+	}
+	if titulo, ok := payload["titulo"]; !ok || titulo != "" {
+		t.Fatalf("falta titulo vacío: %v", payload)
+	}
+}
+
 func TestMovimientoFechaMexico(t *testing.T) {
 	f, c, done := newFake(t)
 	defer done()
@@ -137,6 +161,15 @@ func TestMovimientoValida(t *testing.T) {
 		want    int
 	}{
 		{"sin event_id", phoneToken, movBody(t, map[string]any{"event_id": nil}), 422},
+		{"event_id de 128", phoneToken, movBody(t, map[string]any{"event_id": strings.Repeat("a", 128)}), 200},
+		{"event_id de 129", phoneToken, movBody(t, map[string]any{"event_id": strings.Repeat("a", 129)}), 422},
+		{"event_id con símbolos válidos", phoneToken, movBody(t, map[string]any{"event_id": "A-z.0_9:x"}), 200},
+		{"event_id con espacio", phoneToken, movBody(t, map[string]any{"event_id": "e 1"}), 422},
+		{"event_id con espacio al final", phoneToken, movBody(t, map[string]any{"event_id": "e1 "}), 422},
+		{"event_id con diagonal", phoneToken, movBody(t, map[string]any{"event_id": "e/1"}), 422},
+		{"event_id con acento", phoneToken, movBody(t, map[string]any{"event_id": "evénto"}), 422},
+		{"event_id con emoji", phoneToken, movBody(t, map[string]any{"event_id": "e😀"}), 422},
+		{"event_id con salto de línea", phoneToken, movBody(t, map[string]any{"event_id": "e\n1"}), 422},
 		{"texto de 4001", phoneToken, movBody(t, map[string]any{"text": strings.Repeat("a", 4001)}), 422},
 		{"texto de 4000", phoneToken, movBody(t, map[string]any{"text": strings.Repeat("a", 4000)}), 200},
 		{"schema 2", phoneToken, movBody(t, map[string]any{"schema_version": 2}), 422},

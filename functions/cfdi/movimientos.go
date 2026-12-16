@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"mime"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -32,6 +33,9 @@ type movement struct {
 	Sender        string       `json:"sender"`
 	Text          string       `json:"text"`
 }
+
+// event_id de 1 a 128 caracteres [A-Za-z0-9._:-], como pide el contrato.
+var eventIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
 func movementID(userID, eventID string) string {
 	return sha256hex(userID + "|mov|" + eventID)[:36]
@@ -75,12 +79,11 @@ func handleMovement(c client, method string, headers map[string]string, body []b
 	if decoder.Decode(&m) != nil {
 		return 422, failure{"El cuerpo no es un JSON válido."}
 	}
-	m.EventID = strings.TrimSpace(m.EventID)
 	if m.SchemaVersion == nil || m.SchemaVersion.String() != "1" {
 		return 422, failure{"Solo se acepta schema_version 1."}
 	}
-	if m.EventID == "" || tooLong(maxSource, m.EventID) {
-		return 422, failure{"Falta event_id o es demasiado largo."}
+	if !eventIDPattern.MatchString(m.EventID) {
+		return 422, failure{"event_id debe tener de 1 a 128 caracteres: letras, números, punto, guion, guion bajo o dos puntos."}
 	}
 	switch m.MessageType {
 	case "notification", "sms", "test", "email":
@@ -118,11 +121,13 @@ func handleMovement(c client, method string, headers map[string]string, body []b
 	if title == "" {
 		title = m.Sender
 	}
-	payload := map[string]string{}
+	// "titulo" y "texto" van siempre, aunque estén vacíos (un aviso con el
+	// contenido oculto llega sin texto); los demás vacíos se omiten.
+	payload := map[string]string{"titulo": title, "texto": m.Text}
 	for key, value := range map[string]string{
 		"eventId": m.EventID, "tipoMensaje": m.MessageType, "recibido": m.OccurredAt,
 		"fuente": m.Source, "fuenteNombre": m.SourceName, "canal": m.ChannelID,
-		"dispositivo": device, "titulo": title, "texto": m.Text,
+		"dispositivo": device,
 	} {
 		if value != "" {
 			payload[key] = value
