@@ -312,13 +312,18 @@ export function roundPesos(v: bigint): bigint {
 
 // RESICO monthly ISR rate (millionths: 1% = 10000n) applied to the whole
 // month's base, not by brackets.
-export function resicoRate(base: bigint): { rate: bigint; overLimit: boolean } {
+// RESICO annual income cap: $3.5M until 2026, $5M from 2027 (DOF 13-11-2026).
+export function resicoLimit(year: number): bigint {
+  return year >= 2027 ? 5_000_000_000000n : 3_500_000_000000n
+}
+
+export function resicoRate(base: bigint, year: number): { rate: bigint; overLimit: boolean } {
   const tiers: [bigint, bigint][] = [
     [25_000_000000n, 10000n],
     [50_000_000000n, 11000n],
     [83_333_330000n, 15000n],
     [208_333_330000n, 20000n],
-    [3_500_000_000000n, 25000n],
+    [resicoLimit(year), 25000n],
   ]
   for (const [limit, rate] of tiers) if (base <= limit) return { rate, overLimit: false }
   return { rate: 25000n, overLimit: true }
@@ -377,7 +382,7 @@ export function isrClose(entries: Entry[], month: string): IsrClose {
     base += amount
     withheld += (cfdiType === 'E' ? -1n : 1n) * mxn(units(isr), r)
   }
-  const { rate: tasa, overLimit } = resicoRate(base)
+  const { rate: tasa, overLimit } = resicoRate(base, Number(month.slice(0, 4)))
   const product = base * tasa
   const abs = product < 0n ? -product : product
   const rounded = (abs + ONE / 2n) / ONE

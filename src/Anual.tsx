@@ -14,14 +14,13 @@ import {
   type AnnualMonth,
   type AnnualSummary,
 } from './anual'
-import { carryChain, latestByMonth, roundPesos } from './cierre'
+import { carryChain, latestByMonth, resicoLimit, roundPesos } from './cierre'
 import { descargarExcel, descargarZip } from './descargas'
 import { percent } from './Cierre'
 import { message, money, monthLabel, today, units, type Entry } from './model'
 import type { Settings } from './settings'
 
 const LOW_LIMIT = 300_000_000000n
-const RESICO_LIMIT = 3_500_000_000000n
 
 const pesos = (v: bigint) => money(roundPesos(v), 'MXN')
 const monthName = (m: string) => monthLabel(m).split(' de ')[0]
@@ -71,7 +70,8 @@ function useYear(year: string, attempt: number): Load {
     : { key, state: 'cargando', entries: [], receipts: [], error: '' }
 }
 
-function Simulator({ summary }: { summary: AnnualSummary }) {
+function Simulator({ summary, year }: { summary: AnnualSummary; year: number }) {
+  const limit = resicoLimit(year)
   const kind = balanceKind(summary.balance)
   const cards: [string, string][] = [
     ['Ingresos del año', pesos(summary.income)],
@@ -120,11 +120,11 @@ function Simulator({ summary }: { summary: AnnualSummary }) {
         </div>
         <div>
           <small>
-            Límite de RESICO $3,500,000 ·{' '}
-            {share(summary.income, RESICO_LIMIT).toFixed(1)} %
+            Límite de RESICO {money(limit, 'MXN').replace(/\.00$/, '')} ·{' '}
+            {share(summary.income, limit).toFixed(1)} %
           </small>
           <div className="bar-track" aria-hidden="true">
-            <i style={{ width: share(summary.income, RESICO_LIMIT) + '%' }} />
+            <i style={{ width: share(summary.income, limit) + '%' }} />
           </div>
           {summary.overLimit && (
             <p className="error">Superas el límite de RESICO</p>
@@ -367,7 +367,7 @@ export function Anual({
       ) : (
         <>
           <h2 className="anual-sim">Simulador del ISR anual (art. 113-F)</h2>
-          <Simulator summary={data.summary} />
+          <Simulator summary={data.summary} year={Number(year)} />
           <Table
             months={data.months}
             summary={data.summary}

@@ -16,6 +16,7 @@ import {
   recoveredPayment,
   rereadPayment,
   rate,
+  resicoLimit,
   resicoRate,
   roundPesos,
   toMXN,
@@ -604,15 +605,26 @@ test('roundPesos baja hasta 0.50 y sube desde 0.51', () => {
   assert.equal(roundPesos(-561_500000n), -561_000000n)
 })
 
+test('resicoLimit sube a 5 millones desde 2027', () => {
+  assert.equal(resicoLimit(2026), 3_500_000_000000n)
+  assert.equal(resicoLimit(2027), 5_000_000_000000n)
+  assert.equal(resicoLimit(2030), 5_000_000_000000n)
+})
+
+test('resicoRate usa el tope del año', () => {
+  assert.equal(resicoRate(4_000_000_000000n, 2027).overLimit, false)
+  assert.equal(resicoRate(4_000_000_000000n, 2026).overLimit, true)
+})
+
 test('resicoRate aplica la tasa al total de la base', () => {
-  assert.deepEqual(resicoRate(25_000_000000n), { rate: 10000n, overLimit: false })
-  assert.deepEqual(resicoRate(25_000_000001n), { rate: 11000n, overLimit: false })
-  assert.deepEqual(resicoRate(50_000_000000n), { rate: 11000n, overLimit: false })
-  assert.deepEqual(resicoRate(83_333_330000n), { rate: 15000n, overLimit: false })
-  assert.deepEqual(resicoRate(208_333_330000n), { rate: 20000n, overLimit: false })
-  assert.deepEqual(resicoRate(3_500_000_000000n), { rate: 25000n, overLimit: false })
-  assert.deepEqual(resicoRate(3_500_000_000001n), { rate: 25000n, overLimit: true })
-  assert.deepEqual(resicoRate(-5_000000n), { rate: 10000n, overLimit: false })
+  assert.deepEqual(resicoRate(25_000_000000n, 2026), { rate: 10000n, overLimit: false })
+  assert.deepEqual(resicoRate(25_000_000001n, 2026), { rate: 11000n, overLimit: false })
+  assert.deepEqual(resicoRate(50_000_000000n, 2026), { rate: 11000n, overLimit: false })
+  assert.deepEqual(resicoRate(83_333_330000n, 2026), { rate: 15000n, overLimit: false })
+  assert.deepEqual(resicoRate(208_333_330000n, 2026), { rate: 20000n, overLimit: false })
+  assert.deepEqual(resicoRate(3_500_000_000000n, 2026), { rate: 25000n, overLimit: false })
+  assert.deepEqual(resicoRate(3_500_000_000001n, 2026), { rate: 25000n, overLimit: true })
+  assert.deepEqual(resicoRate(-5_000000n, 2026), { rate: 10000n, overLimit: false })
 })
 
 test('isrClose calcula el ISR sobre las ventas cobradas del mes', () => {

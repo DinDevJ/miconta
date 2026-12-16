@@ -7,6 +7,7 @@ import {
   isrClose,
   latestByMonth,
   paidDate,
+  resicoLimit,
   roundPesos,
   saleBase,
 } from './cierre.ts'
@@ -25,13 +26,13 @@ export function personKind(rfc: string): 'PF' | 'PM' {
 
 // Annual RESICO rate (millionths: 1% = 10000n) applied to the whole year's
 // income, not by brackets.
-export function annualRate(base: bigint): { rate: bigint; overLimit: boolean } {
+export function annualRate(base: bigint, year: number): { rate: bigint; overLimit: boolean } {
   const tiers: [bigint, bigint][] = [
     [300_000_000000n, 10000n],
     [600_000_000000n, 11000n],
     [1_000_000_000000n, 15000n],
     [2_500_000_000000n, 20000n],
-    [3_500_000_000000n, 25000n],
+    [resicoLimit(year), 25000n],
   ]
   for (const [limit, rate] of tiers) if (base <= limit) return { rate, overLimit: false }
   return { rate: 25000n, overLimit: true }
@@ -197,7 +198,7 @@ export function annualSummary(months: AnnualMonth[], today: string): AnnualSumma
     totals.missing += m.missing
     if (m.status !== 'Pagada' && m.month < current) pending.push(m.month)
   }
-  const { rate, overLimit } = annualRate(totals.income)
+  const { rate, overLimit } = annualRate(totals.income, Number((months[0]?.month ?? current).slice(0, 4)))
   const caused = roundPesos((totals.income * rate) / 1_000_000n)
   return {
     income: totals.income,

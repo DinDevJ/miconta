@@ -88,14 +88,20 @@ const row = (opts = {}) => ({
   ...opts,
 })
 
+test('annualRate usa el tope del año', () => {
+  assert.deepEqual(annualRate(4_000_000_000000n, 2026), { rate: 25000n, overLimit: true })
+  assert.deepEqual(annualRate(4_000_000_000000n, 2027), { rate: 25000n, overLimit: false })
+  assert.equal(annualRate(5_000_000_010000n, 2027).overLimit, true)
+})
+
 test('annualRate aplica la tasa anual del art. 113-F al total', () => {
-  assert.deepEqual(annualRate(300_000_000000n), { rate: 10000n, overLimit: false })
-  assert.deepEqual(annualRate(300_000_000001n), { rate: 11000n, overLimit: false })
-  assert.deepEqual(annualRate(600_000_000001n), { rate: 15000n, overLimit: false })
-  assert.deepEqual(annualRate(1_000_000_000001n), { rate: 20000n, overLimit: false })
-  assert.deepEqual(annualRate(2_500_000_000001n), { rate: 25000n, overLimit: false })
-  assert.deepEqual(annualRate(3_500_000_000000n), { rate: 25000n, overLimit: false })
-  assert.deepEqual(annualRate(3_500_000_000001n), { rate: 25000n, overLimit: true })
+  assert.deepEqual(annualRate(300_000_000000n, 2026), { rate: 10000n, overLimit: false })
+  assert.deepEqual(annualRate(300_000_000001n, 2026), { rate: 11000n, overLimit: false })
+  assert.deepEqual(annualRate(600_000_000001n, 2026), { rate: 15000n, overLimit: false })
+  assert.deepEqual(annualRate(1_000_000_000001n, 2026), { rate: 20000n, overLimit: false })
+  assert.deepEqual(annualRate(2_500_000_000001n, 2026), { rate: 25000n, overLimit: false })
+  assert.deepEqual(annualRate(3_500_000_000000n, 2026), { rate: 25000n, overLimit: false })
+  assert.deepEqual(annualRate(3_500_000_000001n, 2026), { rate: 25000n, overLimit: true })
 })
 
 test('personKind distingue persona moral (12) de persona física (13)', () => {
