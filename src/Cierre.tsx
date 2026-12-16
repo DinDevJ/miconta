@@ -21,6 +21,7 @@ import {
   asksOpening,
   blockingLists,
   moneyOr,
+  pagoDelMes,
   RESICO_MISSING,
   saldoSummary,
   satPayment,
@@ -148,7 +149,24 @@ export function useCierre(month: string, settings: Settings) {
     () => (slot?.state === 'listo' ? isrClose(slot.entries, month) : null),
     [slot, month],
   )
+  // El mismo resumen que calcula el servidor: una sola regla, `pagoDelMes`.
+  const summary = useMemo(
+    () =>
+      slot?.state === 'listo'
+        ? pagoDelMes([...slot.entries], [...slot.receipts.values()], settings, month)
+        : saldoSummary({
+            month,
+            step: null,
+            isr: null,
+            receipt: undefined,
+            resico: settings.regimen === '626',
+            noOpening: !opening,
+            receipts: new Map<string, Receipt>(),
+          }),
+    [slot, settings.regimen, opening?.mes, opening?.monto, month],
+  )
   return {
+    summary,
     state: slot?.state ?? 'cargando',
     error: slot?.error ?? '',
     receipts: slot?.receipts ?? new Map<string, Receipt>(),
@@ -179,17 +197,8 @@ export function SaldoCard({
   settings: Settings
   open: () => void
 }) {
-  const { state, step, noOpening, receipts, isr } = useCierre(month, settings)
+  const { state, summary } = useCierre(month, settings)
   const label = 'A pagar al SAT · ' + monthLabel(month).split(' de ')[0]
-  const summary = saldoSummary({
-    month,
-    step,
-    isr,
-    receipt: receipts.get(month),
-    resico: settings.regimen === '626',
-    noOpening,
-    receipts,
-  })
   const amount = moneyOr(summary.total, '—')
   return (
     <button

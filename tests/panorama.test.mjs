@@ -273,3 +273,12 @@ test('pagoDelMes coincide con la composición de useCierre + saldoSummary', asyn
   assert.deepEqual(pagoDelMes(d.facturas, [], d.settings, mes), esperado)
   assert.notEqual(esperado.total, null)
 })
+
+test('los hooks de la app usan pagoDelMes (una sola regla del pago al SAT)', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const cierre = await readFile(new URL('../src/Cierre.tsx', import.meta.url), 'utf8')
+  const proximo = await readFile(new URL('../src/useProximoPago.ts', import.meta.url), 'utf8')
+  assert.match(cierre, /pagoDelMes\(\[\.\.\.slot\.entries\]/)
+  assert.match(proximo, /summary\b.*useCierre|useCierre\(month, settings\)/s)
+  assert.doesNotMatch(proximo, /saldoSummary\(/)
+})
