@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
-import { acuses, filas, preferencias, usuario } from './datos.mjs'
+import { acuses, avisos, filas, preferencias, usuario } from './datos.mjs'
 
 // Playwright viene preinstalado (NODE_PATH); ESM no lo resuelve, CommonJS sí.
 const { chromium } = createRequire(import.meta.url)('playwright')
@@ -133,6 +133,9 @@ function consulta(url, tabla) {
 
 async function simular(page, sesion) {
   let prefs = structuredClone(preferencias(hoy))
+  // Avisos del celular en memoria por página: GET con consultas, POST y PATCH.
+  const movs = structuredClone(avisos(hoy))
+  const estado = { patchesMovimientos: 0 }
   const json = (route, status, body) =>
     route.fulfill({
       status,
@@ -167,10 +170,37 @@ async function simular(page, sesion) {
       const rows = consulta(req.url(), m[1] === 'facturas' ? todas : lista)
       return json(route, 200, { total: rows.length, rows })
     }
+    m = ruta.match(/^\/tablesdb\/miconta\/tables\/movimientos\/rows(?:\/([^/]+))?$/)
+    if (m) {
+      const metodo = req.method()
+      const ahora = new Date().toISOString()
+      if (metodo === 'GET' && !m[1]) {
+        const qs = [...url.searchParams].filter(([k]) => /^queries\[\d*\]$/.test(k)).map(([, q]) => JSON.parse(q))
+        let rows = consulta(req.url(), movs)
+        const limite = qs.find((q) => q.method === 'limit')?.values[0]
+        const desde = qs.find((q) => q.method === 'offset')?.values[0] ?? 0
+        rows = rows.slice(desde, limite === undefined ? undefined : desde + limite)
+        return json(route, 200, { total: rows.length, rows })
+      }
+      const fila = m[1] && movs.find((r) => r.$id === m[1])
+      if (metodo === 'GET' && m[1]) return fila ? json(route, 200, fila) : json(route, 404, { message: 'No existe', code: 404 })
+      if (metodo === 'POST' && !m[1]) {
+        const cuerpo = req.postDataJSON()
+        const nueva = { $id: cuerpo.rowId, $createdAt: ahora, $updatedAt: ahora, ...cuerpo.data }
+        movs.push(nueva)
+        return json(route, 201, nueva)
+      }
+      if (metodo === 'PATCH' && fila) {
+        Object.assign(fila, req.postDataJSON().data, { $updatedAt: ahora })
+        estado.patchesMovimientos++
+        return json(route, 200, fila)
+      }
+    }
     if (/\/(functions|storage)\//.test(ruta)) return json(route, 404, { message: 'No simulado', code: 404 })
     informar(`[arnés] ruta sin simular: ${req.method()} ${url.pathname}`)
     return json(route, 404, { message: 'No simulado', code: 404 })
   })
+  return estado
 }
 
 async function abrir(page, vista) {
@@ -219,6 +249,72 @@ async function revisarSaldos(page, archivo, problemas) {
   }
   if (guardados === antes) problemas.push('«Actualizar saldos» no llamó a PATCH /account/prefs')
   else console.log(`ok ${archivo} (saldo guardado)`)
+}
+
+// Finanzas debe mostrar Movimientos, Tarjetas, Sobres y la gráfica por categoría,
+// con los avisos falsos ya leídos (nada en «Cargando» ni en error).
+async function revisarFinanzasAvisos(page, problemas) {
+  const seccion = (id) => page.locator(`section[aria-labelledby="${id}"]`).first()
+  const hay = async (id, nombre) => {
+    const ok = await page.locator('h2#' + id).waitFor({ timeout: 5000 }).then(() => true, () => false)
+    if (!ok) problemas.push(`Finanzas no muestra la sección ${nombre}`)
+    return ok
+  }
+  for (const [id, nombre] of [['fin-movimientos', 'Movimientos'], ['fin-tarjetas', 'Tarjetas'], ['fin-sobres', 'Sobres'], ['fin-categorias', 'Gastos por categoría']])
+    await hay(id, nombre)
+  const filas = await page.locator('.mov-row').count()
+  if (filas < 10) problemas.push(`Movimientos muestra ${filas} avisos (se esperaban al menos 10)`)
+  if (!(await page.locator('.mov-row .chip', { hasText: 'Por revisar' }).count())) problemas.push('Movimientos no muestra ningún aviso «Por revisar»')
+  const tarjetas = await seccion('fin-tarjetas').innerText().catch(() => '')
+  for (const t of ['BBVA Demo', 'Nu Demo']) if (!tarjetas.includes(t)) problemas.push(`Tarjetas no muestra «${t}»`)
+  if (/Cargando|No pude/.test(tarjetas)) problemas.push('Tarjetas sigue cargando o falló: ' + tarjetas.replace(/\s+/g, ' '))
+  const sobres = await seccion('fin-sobres').innerText().catch(() => '')
+  if (!/Debió ir/.test(sobres) || /Configura tu reparto|Cargando|No pude/.test(sobres)) problemas.push('Sobres no muestra el reparto: ' + sobres.replace(/\s+/g, ' '))
+  for (const t of ['Ahorro Demo', 'Operación Demo', 'Fondo de emergencia']) if (!sobres.includes(t)) problemas.push(`Sobres no reparte a «${t}»`)
+  const categorias = seccion('fin-categorias')
+  if (!(await categorias.locator('.recharts-surface').first().waitFor({ timeout: 5000 }).then(() => true, () => false)))
+    problemas.push('no se dibujó la gráfica de gastos por categoría')
+  else if (!(await categorias.locator('.recharts-legend-wrapper, .g-legend').count())) problemas.push('la gráfica de gastos por categoría no tiene leyenda')
+}
+
+// Corregir un movimiento guarda con PATCH sobre la tabla movimientos.
+async function revisarCorreccion(page, estado, problemas) {
+  const antes = estado.patchesMovimientos
+  try {
+    await page.locator('.mov-row').first().click({ timeout: 5000 })
+    const dialogo = page.getByRole('dialog', { name: 'Movimiento' })
+    await dialogo.waitFor({ timeout: 5000 })
+    await dialogo.locator('label', { hasText: /^Categoría/ }).locator('select').selectOption({ label: 'Salud' }, { timeout: 4000 })
+    await dialogo.getByRole('button', { name: 'Guardar' }).click()
+    await dialogo.waitFor({ state: 'hidden', timeout: 5000 })
+    await page.locator('.mov-row .chip', { hasText: 'Salud' }).first().waitFor({ timeout: 5000 })
+  } catch (e) {
+    problemas.push('no se pudo corregir un movimiento: ' + String(e.message).split('\n')[0])
+    return
+  }
+  if (estado.patchesMovimientos === antes) problemas.push('corregir un movimiento no llamó a PATCH .../movimientos/rows')
+}
+
+// Configuración trae las dos secciones de token nuevas, cada una con su botón.
+async function revisarConfiguracion(page, problemas) {
+  for (const titulo of ['Avisos del celular', 'Consejero (Claude)']) {
+    const panel = page.locator('section.panel').filter({ has: page.getByRole('heading', { name: titulo }) })
+    if (!(await panel.count())) problemas.push(`Configuración no muestra la sección «${titulo}»`)
+    else if (!(await panel.getByRole('button', { name: /Generar token/ }).count())) problemas.push(`«${titulo}» no ofrece «Generar token»`)
+  }
+}
+
+// Sin desbordes horizontales: nada más ancho que la ventana (sobre todo en móvil).
+async function revisarDesborde(page, problemas) {
+  const r = await page.evaluate(() => {
+    const ancho = document.documentElement.clientWidth
+    const fuera = [...document.querySelectorAll('body *')]
+      .filter((el) => { const c = el.getBoundingClientRect(); return c.width > 0 && c.right > ancho + 1 && !el.closest('.recharts-wrapper') })
+      .slice(0, 3)
+      .map((el) => el.tagName.toLowerCase() + '.' + String(el.className).split(' ')[0])
+    return { ancho, scroll: document.documentElement.scrollWidth, fuera }
+  })
+  if (r.scroll > r.ancho + 1) problemas.push(`desborde horizontal: contenido de ${r.scroll}px en ventana de ${r.ancho}px (${r.fuera.join(', ')})`)
 }
 
 // Lee hasta que dos lecturas seguidas coincidan; `leer` devuelve null mientras carga.
@@ -342,7 +438,7 @@ try {
           else if (m.type() === 'info' && m.text().startsWith('[arnés]')) console.log(m.text())
         })
         page.on('pageerror', (e) => problemas.push(`pageerror: ${e.message}`))
-        await simular(page, vista !== 'acceso')
+        const estado = await simular(page, vista !== 'acceso')
         try {
           await abrir(page, vista)
         } catch (e) {
@@ -376,6 +472,13 @@ try {
         const archivo = join(salida, `${vista}-${tema}-${tam}.png`)
         // Finanzas y su diálogo van siempre en página completa.
         await page.screenshot({ path: archivo, fullPage: process.env.COMPLETA === '1' || vista === 'finanzas' })
+        if (vista === 'finanzas') {
+          await revisarFinanzasAvisos(page, problemas)
+          await revisarDesborde(page, problemas)
+          await revisarCorreccion(page, estado, problemas)
+        }
+        if (vista === 'configuracion') await revisarConfiguracion(page, problemas)
+        if (vista !== 'finanzas') await revisarDesborde(page, problemas)
         if (vista === 'finanzas') await revisarSaldos(page, join(salida, `finanzas-saldos-${tema}-${tam}.png`), problemas)
         // Gráficas del mes: en móvil están plegadas; hay que abrirlas y esperar a Recharts.
         if (vista === 'mensual') {

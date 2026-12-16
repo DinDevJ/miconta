@@ -40,6 +40,16 @@ export function preferencias(hoy = new Date()) {
         { id: 'cuenta-demo', nombre: 'Cuenta Demo', institucion: 'Banco Demo', tipo: 'cuenta', saldos: saldos(['18500.00', '21300.50', '24750.00']) },
         { id: 'cajita-demo', nombre: 'Fondo de emergencia', institucion: 'Banco Demo', tipo: 'apartado', madre: 'cuenta-demo', saldos: saldos(['5000.00', '5500.00', '6000.00']) },
         { id: 'impuestos-demo', nombre: 'Para el SAT', institucion: 'Banco Demo', tipo: 'apartado', impuestos: true, saldos: saldos(['2000.00', '2500.00', '3000.00']) },
+        // Cuenta donde cae el dinero del negocio y un apartado más para el reparto 15/25/60.
+        { id: 'operacion-demo', nombre: 'Operación Demo', institucion: 'Banco Demo', tipo: 'cuenta', operacion: true, saldos: saldos(['9000.00', '9500.00', '10200.00']) },
+        { id: 'ahorro-demo', nombre: 'Ahorro Demo', institucion: 'Banco Demo', tipo: 'apartado', madre: 'operacion-demo', saldos: saldos(['1000.00', '1500.00', '2000.00']) },
+        { id: 'tarjeta-bbva-demo', nombre: 'BBVA Demo', institucion: 'BBVA', tipo: 'tarjeta', terminacion: '0000', corte: 13, limite: 3, saldos: [] },
+        { id: 'tarjeta-nu-demo', nombre: 'Nu Demo', institucion: 'Nu', tipo: 'tarjeta', terminacion: '1111', corte: 20, limite: 10, saldos: [] },
+      ],
+      reparto: [
+        { cuentaId: 'cajita-demo', porcentaje: 15 },
+        { cuentaId: 'ahorro-demo', porcentaje: 25 },
+        { cuentaId: 'operacion-demo', porcentaje: 60 },
       ],
     },
   }
@@ -175,4 +185,66 @@ export function acuses(hoy = new Date()) {
       folio: '123456789',
     },
   ]
+}
+
+// Avisos bancarios del celular (tabla `movimientos`): textos genéricos con la
+// forma de los de la Tarea 3, comercios inventados y terminaciones 0000/1111.
+// Las fechas salen de `hoy` para que el mes actual y el anterior siempre
+// tengan datos; las del mes actual nunca pasan de hoy.
+const NU = 'com.nu.production'
+const BBVA = 'com.bancomer.mbanking'
+const MP = 'com.mercadopago.wallet'
+const plantillas = [
+  [NU, 'Compra aprobada por $155.00', 'Compraste en CAFE DEMO con tu tarjeta con terminación 1111 por $155.00.'],
+  [BBVA, 'BBVA', 'COMPRA TDC EN SUPER DEMO $276.00 15 mayo 02:19h'],
+  [NU, 'Compra aprobada por $89.50', 'Compraste en TIENDA DEMO con tu tarjeta con terminación 1111 por $89.50.'],
+  [BBVA, 'BBVA', 'Compra con TDD 0000 en OXXO DEMO $89.50 15 mayo 02:19h'],
+  [MP, 'Mercado Pago', 'Pagaste $120.00 a TIENDA EN LINEA DEMO'],
+  [NU, 'Tu pago a CFE fue exitoso', 'El pago de $450.00 a CFE fue exitoso.'],
+  [NU, 'Compra aprobada por $320.00', 'Compraste en RESTAURANTE DEMO con tu tarjeta con terminación 1111 por $320.00.'],
+  [BBVA, 'BBVA', 'COMPRA TDC EN GASOLINERA DEMO $600.00 15 mayo 02:19h'],
+  [MP, 'Mercado Pago', 'Recibiste $300.00'],
+  [NU, 'Transferencia exitosa', 'Enviaste $1,000.00 a CONTACTO DEMO.'],
+]
+const ingresos = [
+  [NU, '¡Recibiste una transferencia!', 'Recibiste $2,500.00 en tu Cuenta Nu.'],
+  [BBVA, 'BBVA', 'Tienes un abono a tu cuenta *0000 de $5,000.00. Consulta tu saldo.'],
+]
+const raros = [
+  [NU, 'Nu', 'Recibiste $ 1 234,56 en tu Cuenta Nu.'],
+  [NU, 'Oferta', 'Aprovecha nuestras promociones de temporada.'],
+  [NU, 'Pago recibido', 'Recibimos tu pago por $3,000.00'],
+]
+export function avisos(hoy = new Date()) {
+  const [anterior, actual] = mesesRecientes(2, hoy)
+  const diaHoy = Math.max(1, hoy.getUTCDate())
+  const filas = []
+  let n = 0
+  const nuevo = (mes, dia, [fuente, titulo, texto]) => {
+    n++
+    const fecha = `${mes}-${pad(dia)}`
+    const id = `aviso-demo-${String(n).padStart(3, '0')}`
+    filas.push({
+      $id: id,
+      $createdAt: `${fecha}T12:00:00.000+00:00`,
+      $updatedAt: `${fecha}T12:00:00.000+00:00`,
+      month: mes,
+      fecha,
+      fuente,
+      estado: 'nuevo',
+      payload: JSON.stringify({ eventId: `evento-demo-${n}`, tipoMensaje: 'notification', recibido: `${fecha}T12:00:00Z`, fuente, titulo, texto }),
+    })
+  }
+  // Un gasto cada dos días del mes anterior y del actual, rotando comercios.
+  for (let d = 1, i = 0; d <= 28; d += 2, i++) nuevo(anterior, d, plantillas[i % plantillas.length])
+  for (let d = 1, i = 3; d <= diaHoy; d += 2, i++) nuevo(actual, d, plantillas[i % plantillas.length])
+  // Ingresos y avisos raros en ambos meses (siempre ≤ hoy en el actual).
+  nuevo(anterior, 5, ingresos[0])
+  nuevo(anterior, 12, ingresos[1])
+  nuevo(actual, Math.min(2, diaHoy), ingresos[0])
+  nuevo(actual, Math.min(4, diaHoy), ingresos[1])
+  nuevo(actual, Math.min(3, diaHoy), raros[0])
+  nuevo(actual, Math.min(3, diaHoy), raros[1])
+  nuevo(actual, Math.min(5, diaHoy), raros[2])
+  return filas
 }
