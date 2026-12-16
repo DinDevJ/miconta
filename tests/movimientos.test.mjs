@@ -451,3 +451,43 @@ test('F8: una compra con tarjeta nunca se empareja como traspaso', () => {
   )
   assert.deepEqual(servicio.map((m) => m.tipo).sort(), ['gasto', 'ingreso'])
 })
+
+// ---- Revisión final (UI): F24 y F27
+import { correccionDe, lineasUltimoAviso } from '../src/movimientos.ts'
+import { fullDate } from '../src/inicio.ts'
+
+test('correccionDe guarda «Sin categoría» como categoría vacía y aplicar la respeta', () => {
+  const a = aviso(NU, 'Compra aprobada', 'Compraste en CAFE DEMO con tu tarjeta con terminación 1111 por $155.00.')
+  const m = aplicar(leerAviso(a), a, [])
+  assert.equal(m.categoria, 'Otros')
+  const c = correccionDe(m, undefined, { tipo: m.tipo, categoria: '', nota: '' })
+  assert.deepEqual(c, { categoria: '' })
+  const corregido = { ...a, payload: { ...a.payload, correccion: c } }
+  const r = aplicar(leerAviso(corregido), corregido, [{ texto: 'cafe demo', categoria: 'Comida' }])
+  assert.equal(r.categoria, '')
+  assert.equal(r.origen, 'correccion')
+})
+
+test('correccionDe: quitar una categoría corregida antes la deja vacía, no vuelve a la regla', () => {
+  const a = aviso(NU, 'Compra aprobada', 'Compraste en CAFE DEMO con tu tarjeta con terminación 1111 por $155.00.', '2026-12-01', {
+    correccion: { categoria: 'Salud' },
+  })
+  const m = aplicar(leerAviso(a), a, [])
+  assert.equal(m.categoria, 'Salud')
+  assert.deepEqual(correccionDe(m, a.payload.correccion, { tipo: m.tipo, categoria: '', nota: '' }), { categoria: '' })
+  // Una categoría vacía ya guardada se conserva si no se toca.
+  const vacia = { categoria: '' }
+  assert.deepEqual(correccionDe({ ...m, categoria: '' }, vacia, { tipo: m.tipo, categoria: '', nota: '' }), { categoria: '' })
+  // Sin cambios ni corrección previa no se guarda nada: sigue a las reglas.
+  assert.deepEqual(correccionDe({ ...m, categoria: 'Otros' }, undefined, { tipo: m.tipo, categoria: 'Otros', nota: ' ' }), {})
+  assert.deepEqual(correccionDe(m, undefined, { tipo: 'ingreso', categoria: 'Salud', nota: ' ok ' }), { tipo: 'ingreso', nota: 'ok' })
+})
+
+test('lineasUltimoAviso usa la fecha larga, no la ISO', () => {
+  const avisos = [aviso(NU, 't', 'x', '2026-12-15'), aviso(NU, 't', 'x', '2026-12-02'), aviso(BBVA, 't', 'x', '2026-11-30')]
+  assert.deepEqual(lineasUltimoAviso(avisos, fullDate), [
+    `Último aviso de Nu: ${fullDate('2026-12-15')}`,
+    `Último aviso de BBVA: ${fullDate('2026-11-30')}`,
+  ])
+  assert.doesNotMatch(lineasUltimoAviso(avisos, fullDate).join(' '), /2026-12-15/)
+})

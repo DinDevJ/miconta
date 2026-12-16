@@ -8,11 +8,12 @@ import type { Settings } from './settings'
 export function useProximoPago(settings: Settings) {
   const hoy = today()
   const month = dueMonth(hoy)
-  const { state, receipts, summary } = useCierre(month, settings)
+  const { state, error, receipts, summary } = useCierre(month, settings)
   const receipt = receipts.get(month)
   return {
     month,
     state,
+    error,
     receipt,
     summary,
     beforeAlta: antesDeAlta(month, settings.fechaAlta),

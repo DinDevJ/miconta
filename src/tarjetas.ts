@@ -149,3 +149,17 @@ export function proximosPagos(
     })
     .sort((a, b) => a.fechaLimite.localeCompare(b.fechaLimite))
 }
+
+// La ayuda de la tarjeta "Tarjetas": agregar una si no hay ninguna, o
+// completar el día de corte y de pago de las que no lo tienen (sin ellos no
+// hay estimado). null si todas están completas.
+export function ayudaTarjetas(cuentas: Cuenta[]): string | null {
+  const tarjetas = cuentas.filter((c) => c.tipo === 'tarjeta')
+  if (tarjetas.length === 0)
+    return 'Agrega tu tarjeta de crédito con su día de corte y de pago para estimar cuánto pagar.'
+  const incompletas = tarjetas.filter((c) => c.corte === undefined || c.limite === undefined).map((c) => c.nombre)
+  if (incompletas.length === 0) return null
+  const nombres =
+    incompletas.length === 1 ? incompletas[0] : incompletas.slice(0, -1).join(', ') + ' y ' + incompletas[incompletas.length - 1]
+  return 'Completa el día de corte y de pago de ' + nombres + ' para estimar cuánto pagar.'
+}

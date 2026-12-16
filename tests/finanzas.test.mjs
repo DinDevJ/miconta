@@ -437,3 +437,39 @@ test('resumen no cuenta las tarjetas ni como saldo ni como cuenta sin saldo', as
   ] }
   assert.deepEqual(resumen(f, '2026-12'), { total: 100000000n, apartados: 0n, impuestos: 0n, sinSaldo: 0 })
 })
+
+// ---- Revisión final (UI): F26
+import { avisoBorrar, conCuenta as conCuentaF26 } from '../src/finanzas.ts'
+
+test('avisoBorrar avisa que se quita el reparto si la cuenta estaba en él', () => {
+  const f = {
+    cuentas: [
+      { id: 'a', nombre: 'Ahorro', institucion: 'Nu', tipo: 'cuenta', saldos: [] },
+      { id: 'b', nombre: 'Operación', institucion: 'BBVA', tipo: 'cuenta', saldos: [] },
+    ],
+    reparto: [{ cuentaId: 'a', porcentaje: 40 }, { cuentaId: 'b', porcentaje: 60 }],
+  }
+  assert.match(avisoBorrar(f, f.cuentas[0], 0), /reparto/)
+  assert.match(avisoBorrar(f, f.cuentas[0], 2), /Sus apartados se quedan/)
+  const sinReparto = { cuentas: f.cuentas }
+  assert.doesNotMatch(avisoBorrar(sinReparto, f.cuentas[0], 0), /reparto/)
+  assert.equal(avisoBorrar(sinReparto, f.cuentas[0], 0), '¿Borrar Ahorro? También se borra su historial de saldos.')
+})
+
+test('conCuenta no deja convertir en tarjeta una cuenta que está en el reparto', () => {
+  const f = {
+    cuentas: [
+      { id: 'a', nombre: 'Ahorro', institucion: 'Nu', tipo: 'cuenta', saldos: [] },
+      { id: 'b', nombre: 'Operación', institucion: 'BBVA', tipo: 'cuenta', saldos: [] },
+    ],
+    reparto: [{ cuentaId: 'a', porcentaje: 40 }, { cuentaId: 'b', porcentaje: 60 }],
+  }
+  assert.throws(
+    () => conCuentaF26(f, 'a', { nombre: 'Ahorro', institucion: 'Nu', tipo: 'tarjeta', corte: 20, limite: 10 }),
+    /reparto/,
+  )
+  // Sin reparto, o fuera de él, sí se puede.
+  assert.equal(conCuentaF26({ cuentas: f.cuentas }, 'a', { nombre: 'Ahorro', institucion: 'Nu', tipo: 'tarjeta' }).cuentas[0].tipo, 'tarjeta')
+  // Editar otra cosa de una cuenta del reparto sigue funcionando.
+  assert.equal(conCuentaF26(f, 'a', { nombre: 'Ahorro 2', institucion: 'Nu', tipo: 'cuenta' }).cuentas[0].nombre, 'Ahorro 2')
+})

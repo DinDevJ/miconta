@@ -1,5 +1,8 @@
 // Loads the month's phone notices and acuses and turns them into movements
-// with the saved rules. `recargar` reloads after a correction.
+// with the saved rules. `recargar` reloads after a correction: figures already
+// loaded for the month stay on screen until the new ones arrive (no flash of
+// "Cargando…" that would move the page); after an error it shows the loading
+// state again.
 import { useEffect, useMemo, useState } from 'react'
 import { listMovimientos, listReceipts, sessionMissing, type Receipt } from './api'
 import { message } from './model'
@@ -27,11 +30,11 @@ export function useMovimientos(
   recargar: () => void
 } {
   const [attempt, setAttempt] = useState(0)
-  const key = month + '|' + attempt
+  const key = month
   const [load, setLoad] = useState<Load>(() => loading(key))
   useEffect(() => {
     let active = true
-    setLoad(loading(key))
+    setLoad((previa) => (previa.key === key && previa.state === 'listo' ? previa : loading(key)))
     Promise.all([listMovimientos(month), listReceipts(month)])
       .then(([avisos, acuses]) => {
         if (active) setLoad({ key, state: 'listo', error: '', avisos, acuses })
@@ -43,7 +46,7 @@ export function useMovimientos(
     return () => {
       active = false
     }
-  }, [month, key])
+  }, [month, key, attempt])
   const current = load.key === key ? load : loading(key)
   const movimientos = useMemo(
     () => movimientosDe(current.avisos, settings.reglas, current.acuses),

@@ -272,10 +272,27 @@ export function aplicar(m: Movimiento, a: Aviso, reglas: Regla[]): Movimiento {
   const c = a.payload.correccion
   if (!c) return r
   r.nota = c.nota ?? r.nota
-  if (c.tipo || c.categoria) {
+  // Una categoría vacía corregida ("Sin categoría") también cuenta.
+  if (c.tipo || c.categoria !== undefined) {
     r = { ...r, tipo: c.tipo ?? r.tipo, categoria: c.categoria ?? r.categoria, origen: 'correccion' }
   }
   return r
+}
+
+// Lo que guarda el diálogo de un movimiento: solo lo que el usuario cambió (o
+// ya había corregido), para que un campo sin tocar siga a las reglas. Elegir
+// "Sin categoría" guarda `categoria: ''`, que `aplicar` respeta.
+export function correccionDe(
+  m: Movimiento,
+  previa: Correccion | undefined,
+  v: { tipo: TipoMov; categoria: string; nota: string },
+): Correccion {
+  const nota = v.nota.trim()
+  return {
+    ...(v.tipo !== m.tipo || previa?.tipo ? { tipo: v.tipo } : {}),
+    ...(v.categoria !== m.categoria || previa?.categoria !== undefined ? { categoria: v.categoria } : {}),
+    ...(nota ? { nota } : {}),
+  }
 }
 
 export function reglaError(r: Regla): string | null {
@@ -434,6 +451,12 @@ export function ultimoAvisoPorBanco(avisos: Aviso[]): Map<Banco, string> {
     if (!previo || a.fecha > previo) out.set(b, a.fecha)
   }
   return out
+}
+
+// "Último aviso de Nu: 15 de diciembre de 2026", una línea por banco, con la
+// fecha en el formato de `fecha` (fullDate en la pantalla).
+export function lineasUltimoAviso(avisos: Aviso[], fecha: (d: string) => string): string[] {
+  return [...ultimoAvisoPorBanco(avisos)].map(([banco, f]) => `Último aviso de ${banco}: ${fecha(f)}`)
 }
 
 // ---------------------------------------------------------------- pantalla

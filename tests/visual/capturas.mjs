@@ -1,10 +1,13 @@
 // Arnés visual: sirve dist/ con los encabezados de vercel.json, simula Appwrite
 // con datos falsos y guarda capturas claro/oscuro × escritorio/móvil.
-//   node tests/visual/capturas.mjs <dirSalida> [vista...]
+//   node tests/visual/capturas.mjs <dirSalida> [vista...]   (también separadas por comas)
 //   node tests/visual/capturas.mjs --cifras      imprime en JSON las cifras fiscales visibles
 //   node tests/visual/capturas.mjs --comprobar   corre --cifras con y sin SIN_EXTRANJERO=1
 //                                                y falla si las cifras fiscales no son idénticas
-// Con COMPLETA=1 captura la página completa en vez de solo la ventana.
+// Con COMPLETA=1 captura la página completa en vez de solo la ventana
+// (Finanzas y Configuración van siempre completas).
+// Con inicio, finanzas o configuración también captura `fallas-<vista>-<tamaño>.png`
+// con la lectura de avisos fallando: ninguna cifra de tarjetas y el error a la vista.
 // Con SIN_EXTRANJERO=1 los datos no traen gastos del extranjero.
 // Falla (código ≠ 0) si la consola registra una violación de CSP o un error.
 import { createServer } from 'node:http'
@@ -104,7 +107,7 @@ await new Promise((ok) => servidor.listen(0, '127.0.0.1', ok))
 const origen = `http://127.0.0.1:${servidor.address().port}`
 
 const vistas = ['acceso', 'inicio', 'mensual', 'anual', 'finanzas', 'configuracion']
-const elegidas = modoCifras ? [] : pedidas.length ? pedidas : vistas
+const elegidas = modoCifras ? [] : pedidas.length ? pedidas.flatMap((p) => p.split(',').filter(Boolean)) : vistas
 for (const v of elegidas) if (!vistas.includes(v)) throw new Error(`Vista desconocida: ${v}`)
 const temas = ['claro', 'oscuro']
 const tamanos = { escritorio: { width: 1360, height: 900 }, movil: { width: 390, height: 844 } }
@@ -131,7 +134,10 @@ function consulta(url, tabla) {
   return rows
 }
 
-async function simular(page, sesion) {
+const FALLA_AVISOS = 'Falla simulada de avisos.'
+
+// `fallarAvisos`: la lista de avisos (GET .../movimientos/rows) responde 500.
+async function simular(page, sesion, { fallarAvisos = false } = {}) {
   let prefs = structuredClone(preferencias(hoy))
   // Avisos del celular en memoria por página: GET con consultas, POST y PATCH.
   const movs = structuredClone(avisos(hoy))
@@ -174,6 +180,7 @@ async function simular(page, sesion) {
     if (m) {
       const metodo = req.method()
       const ahora = new Date().toISOString()
+      if (metodo === 'GET' && !m[1] && fallarAvisos) return json(route, 500, { message: FALLA_AVISOS, code: 500, type: 'general_unknown' })
       if (metodo === 'GET' && !m[1]) {
         const qs = [...url.searchParams].filter(([k]) => /^queries\[\d*\]$/.test(k)).map(([, q]) => JSON.parse(q))
         let rows = consulta(req.url(), movs)
@@ -293,14 +300,116 @@ async function revisarCorreccion(page, estado, problemas) {
     return
   }
   if (estado.patchesMovimientos === antes) problemas.push('corregir un movimiento no llamó a PATCH .../movimientos/rows')
+  // Pasar un gasto a ingreso debe cambiar «Entró» de Sobres en la misma página
+  // (las tarjetas de arriba se recargan, no se quedan con las cifras viejas).
+  const entro = page.locator('section[aria-labelledby="fin-sobres"] .sobres-resumen > div').first().locator('dd')
+  try {
+    const previo = (await entro.innerText({ timeout: 5000 })).trim()
+    await page.locator('.mov-row').filter({ has: page.locator('.chip', { hasText: /^Gasto$/ }) }).first().click({ timeout: 5000 })
+    const dialogo = page.getByRole('dialog', { name: 'Movimiento' })
+    await dialogo.waitFor({ timeout: 5000 })
+    await dialogo.locator('label', { hasText: /^Tipo/ }).locator('select').selectOption({ label: 'Ingreso' }, { timeout: 4000 })
+    await dialogo.getByRole('button', { name: 'Guardar' }).click()
+    await dialogo.waitFor({ state: 'hidden', timeout: 5000 })
+    const cambio = await page
+      .waitForFunction(
+        ([sel, antes]) => {
+          const dd = document.querySelector(sel)
+          return !!dd && dd.textContent.trim() !== antes
+        },
+        ['section[aria-labelledby="fin-sobres"] .sobres-resumen > div:first-child dd', previo],
+        { timeout: 5000 },
+      )
+      .then(() => true, () => false)
+    if (!cambio) problemas.push(`tras corregir un gasto a ingreso, «Entró» de Sobres siguió en ${previo}`)
+  } catch (e) {
+    problemas.push('no se pudo corregir un gasto a ingreso: ' + String(e.message).split('\n')[0])
+  }
 }
 
-// Configuración trae las dos secciones de token nuevas, cada una con su botón.
-async function revisarConfiguracion(page, problemas) {
-  for (const titulo of ['Avisos del celular', 'Consejero (Claude)']) {
-    const panel = page.locator('section.panel').filter({ has: page.getByRole('heading', { name: titulo }) })
-    if (!(await panel.count())) problemas.push(`Configuración no muestra la sección «${titulo}»`)
-    else if (!(await panel.getByRole('button', { name: /Generar token/ }).count())) problemas.push(`«${titulo}» no ofrece «Generar token»`)
+// Configuración trae las dos secciones de token nuevas, cada una con su botón,
+// sus pasos y (avisos) el último aviso por banco con fecha larga; cada sección
+// se captura aparte en `configuracion-<tema>-<tamaño>-<sección>.png`.
+async function revisarConfiguracion(page, problemas, base) {
+  const secciones = [
+    ['Avisos del celular', 'avisos', ['Message487', 'ventana de duplicados']],
+    ['Consejero (Claude)', 'consejero', ['https://miconta.danaus.dev/api/mcp', 'Telegram', '@BotFather', 'getUpdates', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'TELEGRAM_WEBHOOK_SECRET', 'setWebhook', 'secret_token', 'docs/paso5-puesta-en-marcha.md']],
+  ]
+  for (const [titulo, archivo, textos] of secciones) {
+    const panel = page.locator('section.panel').filter({ has: page.getByRole('heading', { name: titulo, exact: true }) })
+    if (!(await panel.count())) {
+      problemas.push(`Configuración no muestra la sección «${titulo}»`)
+      continue
+    }
+    if (!(await panel.getByRole('button', { name: /Generar token/ }).count())) problemas.push(`«${titulo}» no ofrece «Generar token»`)
+    if (!(await panel.locator('ol.steps-list > li').count())) problemas.push(`«${titulo}» no muestra sus pasos`)
+    if (archivo === 'avisos') {
+      // Espera a que termine «Buscando avisos…».
+      const ultimo = await panel.locator('.mov-ultimos li').first().waitFor({ timeout: 5000 }).then(() => true, () => false)
+      if (!ultimo) problemas.push('«Avisos del celular» no muestra el último aviso por banco')
+    }
+    const texto = await panel.innerText()
+    for (const t of textos) if (!texto.includes(t)) problemas.push(`«${titulo}» no dice «${t}»`)
+    if (/Último aviso de [^:\n]+: \d{4}-\d{2}-\d{2}/.test(texto)) problemas.push('el último aviso se muestra con fecha ISO, no larga')
+    await panel.scrollIntoViewIfNeeded()
+    await panel.screenshot({ path: `${base}-${archivo}.png` }).catch((e) => problemas.push(`no se pudo capturar «${titulo}»: ` + String(e.message).split('\n')[0]))
+  }
+  await page.evaluate(() => window.scrollTo(0, 0))
+}
+
+// Con la lectura de avisos fallando: ninguna cifra de tarjetas (nunca «~$0.00»)
+// y el error con su texto en Inicio, Finanzas y Configuración.
+async function revisarFallas(vistasFalla) {
+  for (const [tam, viewport] of Object.entries(tamanos)) {
+    for (const vista of vistasFalla) {
+      const ctx = await navegador.newContext({ viewport, deviceScaleFactor: 1, colorScheme: 'light', locale: 'es-MX' })
+      const page = await ctx.newPage()
+      const problemas = []
+      page.on('console', (m) => {
+        // Los 500 de la lectura de avisos son a propósito.
+        if (m.type() === 'error' && !/status of 500/.test(m.text())) problemas.push(`console.error: ${m.text()}`)
+        else if (/content security policy/i.test(m.text())) problemas.push(`CSP: ${m.text()}`)
+      })
+      page.on('pageerror', (e) => problemas.push(`pageerror: ${e.message}`))
+      await simular(page, true, { fallarAvisos: true })
+      const archivo = join(salida, `fallas-${vista}-${tam}.png`)
+      try {
+        await abrir(page, vista)
+        const esperar = (loc) => loc.getByText(FALLA_AVISOS).first().waitFor({ timeout: 8000 }).then(() => true, () => false)
+        if (vista === 'finanzas') {
+          for (const [id, nombre] of [['fin-tarjetas', 'Tarjetas'], ['fin-sobres', 'Sobres'], ['fin-categorias', 'Gastos por categoría']]) {
+            const seccion = page.locator(`section[aria-labelledby="${id}"]`).first()
+            if (!(await esperar(seccion))) problemas.push(`${nombre} no muestra el error de los avisos`)
+          }
+          const tarjetas = await page.locator('section[aria-labelledby="fin-tarjetas"]').innerText()
+          if (/~\$|Estimado según/.test(tarjetas)) problemas.push('Tarjetas muestra un monto sin avisos: ' + tarjetas.replace(/\s+/g, ' '))
+          if (!/Pagar antes del/.test(tarjetas)) problemas.push('Tarjetas no muestra la fecha de pago sin avisos')
+        } else if (vista === 'inicio') {
+          const seccion = page.locator('section[aria-labelledby="inicio-tarjetas"]')
+          if (!(await esperar(seccion))) problemas.push('Inicio › Tarjetas por pagar no muestra el error de los avisos')
+          const texto = await seccion.innerText().catch(() => '')
+          // Ancho completo de la cuadrícula, no aplastada en una columna.
+          const anchos = await page.evaluate(() => {
+            const s = document.querySelector('section[aria-labelledby="inicio-tarjetas"]')
+            return s ? [s.getBoundingClientRect().width, s.parentElement.getBoundingClientRect().width] : null
+          })
+          if (anchos && anchos[0] < anchos[1] * 0.9) problemas.push(`Inicio › Tarjetas por pagar mide ${Math.round(anchos[0])}px de ${Math.round(anchos[1])}px`)
+          if (/~\$|Estimado según/.test(texto)) problemas.push('Inicio › Tarjetas por pagar muestra un monto sin avisos: ' + texto.replace(/\s+/g, ' '))
+        } else if (vista === 'configuracion') {
+          const panel = page.locator('section.panel').filter({ has: page.getByRole('heading', { name: 'Avisos del celular', exact: true }) })
+          if (!(await esperar(panel))) problemas.push('«Avisos del celular» no muestra el error con su texto')
+        }
+        await page.waitForTimeout(300)
+        await page.screenshot({ path: archivo, fullPage: true })
+      } catch (e) {
+        problemas.push('no se pudo revisar: ' + String(e.message).split('\n')[0])
+      }
+      if (problemas.length) {
+        fallos++
+        console.error(`FALLO fallas-${vista}-${tam}:\n  ${problemas.join('\n  ')}`)
+      } else console.log(`ok ${archivo}`)
+      await ctx.close()
+    }
   }
 }
 
@@ -470,14 +579,15 @@ try {
           }
         }
         const archivo = join(salida, `${vista}-${tema}-${tam}.png`)
-        // Finanzas y su diálogo van siempre en página completa.
-        await page.screenshot({ path: archivo, fullPage: process.env.COMPLETA === '1' || vista === 'finanzas' })
+        // Finanzas y Configuración van siempre en página completa (las secciones
+        // de token están al final de Configuración).
+        await page.screenshot({ path: archivo, fullPage: process.env.COMPLETA === '1' || vista === 'finanzas' || vista === 'configuracion' })
         if (vista === 'finanzas') {
           await revisarFinanzasAvisos(page, problemas)
           await revisarDesborde(page, problemas)
           await revisarCorreccion(page, estado, problemas)
         }
-        if (vista === 'configuracion') await revisarConfiguracion(page, problemas)
+        if (vista === 'configuracion') await revisarConfiguracion(page, problemas, join(salida, `configuracion-${tema}-${tam}`))
         if (vista !== 'finanzas') await revisarDesborde(page, problemas)
         if (vista === 'finanzas') await revisarSaldos(page, join(salida, `finanzas-saldos-${tema}-${tam}.png`), problemas)
         // Gráficas del mes: en móvil están plegadas; hay que abrirlas y esperar a Recharts.
@@ -506,6 +616,8 @@ try {
       }
     }
   }
+  const vistasFalla = elegidas.filter((v) => ['inicio', 'finanzas', 'configuracion'].includes(v))
+  if (vistasFalla.length) await revisarFallas(vistasFalla)
 } finally {
   await navegador.close()
   servidor.close()

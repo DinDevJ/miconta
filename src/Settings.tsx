@@ -1,7 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Copy, Info, KeyRound, Pencil, Plus, Trash2, X } from 'lucide-react'
-import { listMovimientos, saveSettings } from './api'
-import { ultimoAvisoPorBanco, type Aviso, type Banco } from './movimientos'
+import { listMovimientos, saveSettings, sessionMissing } from './api'
+import { fullDate } from './inicio'
+import { lineasUltimoAviso, type Aviso } from './movimientos'
+import { GUIA_PUESTA_EN_MARCHA, PASOS_TELEGRAM, partesPaso } from './pasosTelegram'
 import { TemaSelector } from './Tema'
 import {
   message,
@@ -39,30 +41,36 @@ const previousMonth = (m: string) => {
 
 // The latest notice per bank in the current and the previous month.
 function UltimosAvisos() {
-  const [bancos, setBancos] = useState<Map<Banco, string> | null>(null),
-    [error, setError] = useState(false)
+  const [lineas, setLineas] = useState<string[] | null>(null),
+    [error, setError] = useState('')
   useEffect(() => {
     let active = true
     const mes = today().slice(0, 7)
     Promise.all([listMovimientos(mes), listMovimientos(previousMonth(mes))])
       .then(([a, b]) => {
         const todos: Aviso[] = [...a, ...b]
-        if (active) setBancos(ultimoAvisoPorBanco(todos))
+        if (active) setLineas(lineasUltimoAviso(todos, fullDate))
       })
-      .catch(() => active && setError(true))
+      // Without a session the app goes back to the login screen on its own.
+      .catch((e) => {
+        if (active && !sessionMissing(e)) setError(message(e))
+      })
     return () => {
       active = false
     }
   }, [])
-  if (error) return <p className="hint">No pude leer los avisos recibidos.</p>
-  if (!bancos) return <p className="hint">Buscando avisos…</p>
-  if (bancos.size === 0) return <p className="hint">Aún no llegan avisos del celular.</p>
+  if (error)
+    return (
+      <p className="error" role="alert">
+        No pude leer los avisos recibidos. {error}
+      </p>
+    )
+  if (!lineas) return <p className="hint">Buscando avisos…</p>
+  if (lineas.length === 0) return <p className="hint">Aún no llegan avisos del celular.</p>
   return (
     <ul className="hint mov-ultimos">
-      {[...bancos].map(([banco, fecha]) => (
-        <li key={banco}>
-          Último aviso de {banco}: {fecha}
-        </li>
+      {lineas.map((l) => (
+        <li key={l}>{l}</li>
       ))}
     </ul>
   )
@@ -1002,6 +1010,21 @@ export function SettingsPanel({
         <p className="hint">
           En Claude: Configuración › Conectores › Agregar conector personalizado,
           autenticación «Authorization: Bearer».
+        </p>
+        <h3 id="pasos-telegram">Telegram</h3>
+        <p className="hint">
+          Para preguntarle al consejero desde Telegram y recibir sus avisos diarios:
+        </p>
+        <ol className="steps-list" aria-labelledby="pasos-telegram">
+          {PASOS_TELEGRAM.map((paso) => (
+            <li key={paso}>
+              {partesPaso(paso).map((p, i) => (p.codigo ? <code key={i}>{p.texto}</code> : p.texto))}
+            </li>
+          ))}
+        </ol>
+        <p className="hint">
+          El resto de las variables (Anthropic y Appwrite) y los detalles están en{' '}
+          <code>{GUIA_PUESTA_EN_MARCHA}</code>.
         </p>
       </TokenSection>
 

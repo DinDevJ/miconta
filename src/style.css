@@ -2953,7 +2953,9 @@ dialog .modal-head h2 {
   font-weight: 650;
   overflow-wrap: anywhere;
 }
+/* Sin span ocupaba una sola de las 12 columnas de .inicio-grid (aplastada). */
 .tarjetas-inicio {
+  grid-column: span 12;
   align-content: start;
 }
 @media (max-width: 899px) {
@@ -3052,6 +3054,19 @@ dialog .modal-head h2 {
   padding-left: 20px;
   display: grid;
   gap: 4px;
+}
+/* Pasos con código (URL, variables): que una URL larga no desborde en móvil. */
+.steps-list code,
+.panel .hint code {
+  overflow-wrap: anywhere;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  font-size: 0.9em;
+}
+#pasos-telegram {
+  margin: 18px 0 4px;
+  font-size: 1rem;
 }
 @media (max-width: 620px) {
   .mov-row {

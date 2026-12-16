@@ -209,6 +209,18 @@ export function sinCuenta(f: Finanzas, id: string): Finanzas {
   }
 }
 
+// El texto para confirmar el borrado: avisa si se quedan apartados sin cuenta
+// madre y si el reparto usa la cuenta (sinCuenta lo quita: ya no sumaría 100).
+export function avisoBorrar(f: Finanzas, c: Cuenta, apartados: number): string {
+  return (
+    `¿Borrar ${c.nombre}? También se borra su historial de saldos.` +
+    (apartados ? ' Sus apartados se quedan, sin cuenta madre.' : '') +
+    (f.reparto?.some((r) => r.cuentaId === c.id)
+      ? ' Tu reparto de ingresos usa esta cuenta: se quitará y tendrás que configurarlo de nuevo.'
+      : '')
+  )
+}
+
 // The latest balance up to `mes` (carried forward); null before the first one.
 // Balances of later months (a future month saved by another device's clock)
 // are kept when reading but never shown before their month.
@@ -255,6 +267,11 @@ export function conCuenta(f: Finanzas, id: string, datos: DatosCuenta): Finanzas
   const previa = f.cuentas.find((c) => c.id === id)
   const error = cuentaError(limpia, otras, previa?.nombre)
   if (error) throw new Error(error)
+  // Una tarjeta no recibe parte del reparto (ni aparece en su formulario).
+  if (limpia.tipo === 'tarjeta' && f.reparto?.some((r) => r.cuentaId === id))
+    throw new Error(
+      'Esta cuenta está en tu reparto de ingresos: quítala del reparto antes de convertirla en tarjeta.',
+    )
   if (limpia.tipo === 'apartado' && otras.some((c) => c.madre === id))
     throw new Error('Esta cuenta tiene apartados: cámbialos de cuenta madre antes de convertirla en apartado.')
   const cuenta: Cuenta = { id, ...limpia, saldos: previa ? previa.saldos : [] }

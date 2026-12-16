@@ -6,6 +6,7 @@ import { Modal } from './ImportDialog'
 import { message, money, monthLabel, today } from './model'
 import {
   CATEGORIAS,
+  correccionDe,
   filtrarMovimientos,
   normalizarTexto,
   reglaError,
@@ -79,12 +80,8 @@ function MovimientoDialog({
     const problema = nuevaRegla ? reglaError(nuevaRegla) : null
     if (problema) return setError(problema)
     // Only what the user changed (or had already corrected) is saved, so an
-    // untouched field keeps following the rules.
-    const c: Correccion = {
-      ...(tipo !== m.tipo || previa?.tipo ? { tipo } : {}),
-      ...(categoria && (categoria !== m.categoria || previa?.categoria) ? { categoria } : {}),
-      ...(nota.trim() ? { nota: nota.trim() } : {}),
-    }
+    // untouched field keeps following the rules; "Sin categoría" is saved too.
+    const c: Correccion = correccionDe(m, previa, { tipo, categoria, nota })
     setBusy(true)
     setError('')
     try {
@@ -198,13 +195,16 @@ function MovimientoDialog({
   )
 }
 
-// The month's bank notices from the phone, read as movements.
+// The month's bank notices from the phone, read as movements. `cambio` runs
+// after a correction so the page can reload what it derives from them.
 export function Movimientos({
   settings,
   saved,
+  cambio,
 }: {
   settings: Settings
   saved: (s: Settings) => void
+  cambio?: () => void
 }) {
   const [mes, setMes] = useState(today().slice(0, 7)),
     [filtro, setFiltro] = useState<FiltroMov>('todos'),
@@ -300,6 +300,7 @@ export function Movimientos({
           guardado={() => {
             setAbierto(null)
             recargar()
+            cambio?.()
           }}
           reglaGuardada={saved}
         />

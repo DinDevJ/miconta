@@ -205,3 +205,23 @@ test('F12: bancoTarjeta reconoce los nombres comunes de cada banco', () => {
   for (const nombre of ['Citibanamex', 'Citi Banamex', 'Banamex', 'Banco Nacional de México']) assert.equal(b(nombre), 'Banamex', nombre)
   for (const nombre of ['Santander', 'Nuevo Banco', '', 'Banorte']) assert.equal(b(nombre), null, nombre)
 })
+
+// ---- Revisión final (UI): F25
+import { ayudaTarjetas } from '../src/tarjetas.ts'
+
+test('ayudaTarjetas: pide agregar tarjeta solo si no hay; si falta corte o pago, pide completarlos', () => {
+  const cuenta = { id: 'c', nombre: 'Cuenta', institucion: 'BBVA', tipo: 'cuenta', saldos: [] }
+  const completa = { id: 'a', nombre: 'Nu Demo', institucion: 'Nu', tipo: 'tarjeta', corte: 20, limite: 10, saldos: [] }
+  const sinDias = { id: 'b', nombre: 'BBVA Azul', institucion: 'BBVA', tipo: 'tarjeta', terminacion: '0000', saldos: [] }
+  const sinPago = { id: 'd', nombre: 'MP', institucion: 'Mercado Pago', tipo: 'tarjeta', corte: 5, saldos: [] }
+  assert.match(ayudaTarjetas([cuenta]), /^Agrega tu tarjeta de crédito/)
+  assert.equal(ayudaTarjetas([cuenta, completa]), null)
+  assert.equal(
+    ayudaTarjetas([cuenta, sinDias]),
+    'Completa el día de corte y de pago de BBVA Azul para estimar cuánto pagar.',
+  )
+  assert.equal(
+    ayudaTarjetas([completa, sinDias, sinPago]),
+    'Completa el día de corte y de pago de BBVA Azul y MP para estimar cuánto pagar.',
+  )
+})

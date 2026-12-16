@@ -146,3 +146,42 @@ test('estadoAvisos: error gana, luego cargando, y solo listo muestra cifras', ()
   assert.equal(estadoAvisos('error', 'cargando'), 'error')
   assert.equal(estadoAvisos('listo', 'error'), 'error')
 })
+
+// ---- Revisión final (UI): F20 y F28
+import { pagosVisibles, mensajeAvisos, cargaSobres } from '../src/sobres.ts'
+
+const pagoDemo = { tarjeta: { id: 't', nombre: 'Nu', tipo: 'tarjeta', institucion: 'Nu', saldos: [] }, monto: 0n, fechaLimite: '2027-01-10', dias: 25, avisos: 0 }
+
+test('pagosVisibles: sin cifras mientras cargan o fallan los avisos (nunca ~$0.00)', () => {
+  for (const state of ['cargando', 'error']) {
+    const [p] = pagosVisibles([{ ...pagoDemo, monto: 155n * M, avisos: 1 }], state)
+    assert.equal(p.monto, null, state)
+    assert.equal(p.avisos, null, state)
+    assert.equal(p.fechaLimite, '2027-01-10')
+    assert.equal(p.tarjeta.nombre, 'Nu')
+  }
+  const [listo] = pagosVisibles([{ ...pagoDemo, monto: 155n * M, avisos: 1 }], 'listo')
+  assert.equal(listo.monto, 155n * M)
+  assert.equal(listo.avisos, 1)
+})
+
+test('mensajeAvisos: carga y error con el texto del error; nada en listo', () => {
+  assert.equal(mensajeAvisos('cargando', ''), 'Cargando avisos…')
+  assert.equal(mensajeAvisos('error', 'Sin conexión.'), 'No pude cargar los avisos. Sin conexión.')
+  assert.equal(mensajeAvisos('error', ''), 'No pude cargar los avisos.')
+  assert.equal(mensajeAvisos('listo', 'viejo'), null)
+})
+
+test('cargaSobres: si solo falla el pago al SAT, lo dice con su error (no culpa a los avisos)', () => {
+  const ok = { state: 'listo', error: '' }
+  assert.deepEqual(cargaSobres(ok, { state: 'error', error: 'Falla de facturas.' }), {
+    state: 'error',
+    mensaje: 'No pude calcular el próximo pago al SAT. Falla de facturas.',
+  })
+  assert.deepEqual(cargaSobres({ state: 'error', error: 'Sin red.' }, { state: 'error', error: 'x' }), {
+    state: 'error',
+    mensaje: 'No pude cargar los avisos. Sin red.',
+  })
+  assert.deepEqual(cargaSobres({ state: 'cargando', error: '' }, ok), { state: 'cargando', mensaje: 'Cargando…' })
+  assert.deepEqual(cargaSobres(ok, ok), { state: 'listo', mensaje: '' })
+})

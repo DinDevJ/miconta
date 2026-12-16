@@ -117,3 +117,42 @@ export function estadoAvisos(
 ): 'cargando' | 'listo' | 'error' {
   return estados.includes('error') ? 'error' : estados.includes('cargando') ? 'cargando' : 'listo'
 }
+
+type Carga = 'cargando' | 'listo' | 'error'
+
+const conError = (prefijo: string, error: string) => (error ? prefijo + ' ' + error : prefijo)
+
+// Lo que se muestra de cada tarjeta según la carga de avisos: el monto y el
+// número de avisos solo con todo cargado. Mientras carga o si falló alguna
+// consulta (una suma parcial sería engañosa) quedan en null: nunca "~$0.00".
+export function pagosVisibles<P extends { monto: bigint; avisos: number }>(
+  pagos: P[],
+  state: Carga,
+): (Omit<P, 'monto' | 'avisos'> & { monto: bigint | null; avisos: number | null })[] {
+  return pagos.map((p) => (state === 'listo' ? p : { ...p, monto: null, avisos: null }))
+}
+
+// La línea de estado de las tarjetas: null cuando ya cargó.
+export function mensajeAvisos(state: Carga, error: string): string | null {
+  if (state === 'cargando') return 'Cargando avisos…'
+  if (state === 'error') return conError('No pude cargar los avisos.', error)
+  return null
+}
+
+// Estado y mensaje de Sobres, que depende de los avisos y del próximo pago al
+// SAT: el mensaje dice cuál de las dos cargas falló, con su error.
+export function cargaSobres(
+  mov: { state: Carga; error: string },
+  pago: { state: Carga; error: string },
+): { state: Carga; mensaje: string } {
+  const state = estadoAvisos(mov.state, pago.state)
+  if (state === 'cargando') return { state, mensaje: 'Cargando…' }
+  if (state === 'listo') return { state, mensaje: '' }
+  return {
+    state,
+    mensaje:
+      mov.state === 'error'
+        ? conError('No pude cargar los avisos.', mov.error)
+        : conError('No pude calcular el próximo pago al SAT.', pago.error),
+  }
+}

@@ -339,7 +339,7 @@ function aplicar(m, a, reglas) {
   const c = a.payload.correccion;
   if (!c) return r;
   r.nota = c.nota ?? r.nota;
-  if (c.tipo || c.categoria) {
+  if (c.tipo || c.categoria !== void 0) {
     r = { ...r, tipo: c.tipo ?? r.tipo, categoria: c.categoria ?? r.categoria, origen: "correccion" };
   }
   return r;

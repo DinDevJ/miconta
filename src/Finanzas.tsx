@@ -25,6 +25,7 @@ import {
   resumen,
   saldoCuentaError,
   sinCuenta,
+  avisoBorrar,
   ultimoSaldo,
   type Cuenta,
   type DatosCuenta,
@@ -38,8 +39,8 @@ import { resumenMovimientos } from './movimientos'
 import { message, money, monthLabel, today, units } from './model'
 import { comparacionMotivo, esProvisional, moneyOr } from './saldo'
 import type { Settings } from './settings'
-import { chipVencimiento, estadoAvisos, sobresDelMes } from './sobres'
-import type { proximosPagos } from './tarjetas'
+import { cargaSobres, chipVencimiento, mensajeAvisos, pagosVisibles, sobresDelMes } from './sobres'
+import { ayudaTarjetas, type proximosPagos } from './tarjetas'
 import { useMovimientosRecientes } from './useMovimientos'
 import { useProximoPago } from './useProximoPago'
 
@@ -441,7 +442,10 @@ function SaldosDialog({
   )
 }
 
-type Pago = ReturnType<typeof proximosPagos>[number]
+type Pago = Omit<ReturnType<typeof proximosPagos>[number], 'monto' | 'avisos'> & {
+  monto: bigint | null
+  avisos: number | null
+}
 
 const diaMes = (f: string) =>
   new Date(f + 'T12:00:00Z').toLocaleDateString('es-MX', {
@@ -452,7 +456,8 @@ const diaMes = (f: string) =>
 const avisosTexto = (n: number) => (n === 1 ? '1 aviso' : n + ' avisos')
 
 // One line per card: what to pay (an estimate from the phone notices) and
-// when. Shared by Finanzas and Inicio.
+// when. Shared by Finanzas and Inicio. Pass the cards through `pagosVisibles`:
+// without loaded notices (monto null) only the due date is shown.
 export function TarjetasLista({ pagos }: { pagos: Pago[] }) {
   return (
     <ul className="tarjetas">
@@ -465,10 +470,16 @@ export function TarjetasLista({ pagos }: { pagos: Pago[] }) {
                 {p.tarjeta.nombre}
                 {p.tarjeta.terminacion && <small> ·· {p.tarjeta.terminacion}</small>}
               </b>
-              <span className="fin-line">
-                Pagar <b className="num">~{mxn(p.monto)}</b> antes del {diaMes(p.fechaLimite)}
-              </span>
-              <small className="help">Estimado según {avisosTexto(p.avisos)}</small>
+              {p.monto === null ? (
+                <span className="fin-line">Pagar antes del {diaMes(p.fechaLimite)}</span>
+              ) : (
+                <>
+                  <span className="fin-line">
+                    Pagar <b className="num">~{mxn(p.monto)}</b> antes del {diaMes(p.fechaLimite)}
+                  </span>
+                  <small className="help">Estimado según {avisosTexto(p.avisos ?? 0)}</small>
+                </>
+              )}
             </div>
             {chip && <span className={'chip ' + (p.dias < 0 ? 'bad' : 'warn')}>{chip}</span>}
           </li>
@@ -480,35 +491,37 @@ export function TarjetasLista({ pagos }: { pagos: Pago[] }) {
 
 function TarjetasCard({
   pagos,
+  ayuda,
   state,
   error,
+  recargar,
 }: {
-  pagos: Pago[]
+  pagos: ReturnType<typeof proximosPagos>
+  ayuda: string | null
   state: 'cargando' | 'listo' | 'error'
   error: string
+  recargar: () => void
 }) {
+  const estado = mensajeAvisos(state, error)
   return (
     <section className="card fin-card fin-wide" aria-labelledby="fin-tarjetas">
       <h2 id="fin-tarjetas">
         <CreditCard size={18} />
         Tarjetas
       </h2>
-      {pagos.length === 0 ? (
-        <p className="hint">
-          Agrega tu tarjeta de crédito con su día de corte y de pago para estimar
-          cuánto pagar.
-        </p>
-      ) : (
-        <TarjetasLista pagos={pagos} />
-      )}
-      {state === 'cargando' && (
+      {pagos.length > 0 && <TarjetasLista pagos={pagosVisibles(pagos, state)} />}
+      {ayuda && <p className="hint">{ayuda}</p>}
+      {pagos.length > 0 && state === 'cargando' && (
         <p className="hint" role="status">
-          Cargando avisos…
+          {estado}
         </p>
       )}
-      {state === 'error' && (
-        <p className="hint" role="alert">
-          No pude cargar los avisos: {error}
+      {pagos.length > 0 && state === 'error' && (
+        <p className="error" role="alert">
+          {estado}{' '}
+          <button className="secondary" onClick={recargar}>
+            Reintentar
+          </button>
         </p>
       )}
     </section>
@@ -614,14 +627,15 @@ function RepartoDialog({
   )
 }
 
-function EstadoAvisos({ state, error }: { state: 'cargando' | 'error'; error: string }) {
+// `mensaje` comes from `cargaSobres`: it names which load failed and why.
+function EstadoAvisos({ state, mensaje }: { state: 'cargando' | 'error'; mensaje: string }) {
   return state === 'cargando' ? (
     <p className="quiet" role="status">
-      Cargando…
+      {mensaje}
     </p>
   ) : (
     <p className="error" role="alert">
-      No pude cargar los avisos. {error}
+      {mensaje}
     </p>
   )
 }
@@ -630,15 +644,14 @@ function SobresCard({
   sobres,
   mes,
   configurar,
-  state,
-  error,
+  carga,
 }: {
   sobres: ReturnType<typeof sobresDelMes>
   mes: string
   configurar: () => void
-  state: 'cargando' | 'listo' | 'error'
-  error: string
+  carga: ReturnType<typeof cargaSobres>
 }) {
+  const { state } = carga
   const liq = state === 'listo' ? sobres.liquidez : null
   if (state !== 'listo')
     return (
@@ -647,7 +660,7 @@ function SobresCard({
           <PiggyBank size={18} />
           Sobres · {monthName(mes)}
         </h2>
-        <EstadoAvisos state={state} error={error} />
+        <EstadoAvisos state={state} mensaje={carga.mensaje} />
       </section>
     )
   return (
@@ -722,20 +735,19 @@ function SobresCard({
 function GastosCard({
   data,
   mes,
-  state,
-  error,
+  carga,
 }: {
   data: { categoria: string; monto: number }[]
   mes: string
-  state: 'cargando' | 'listo' | 'error'
-  error: string
+  carga: ReturnType<typeof cargaSobres>
 }) {
+  const { state } = carga
   return (
     <section className="card fin-wide" aria-labelledby="fin-categorias">
       <h2 id="fin-categorias">Gastos por categoría</h2>
       <p className="sub">{monthLabel(mes)} · de los avisos del celular</p>
       {state !== 'listo' ? (
-        <EstadoAvisos state={state} error={error} />
+        <EstadoAvisos state={state} mensaje={carga.mensaje} />
       ) : data.length ? (
         <Suspense fallback={<div className="g-skel tall" />}>
           <GastosCategoria data={data} />
@@ -773,7 +785,8 @@ export function Finanzas({
     hoy,
     impuestos: pago.summary.total,
   })
-  const estadoSobres = estadoAvisos(mov.state, pago.state)
+  const cargaDeSobres = cargaSobres(mov, pago)
+  const cargaDeGastos = cargaSobres(mov, { state: 'listo', error: '' })
   const gastos = resumenMovimientos(mov.movimientos, mes).porCategoria.map((c) => ({
     categoria: c.categoria,
     monto: pesos(c.monto),
@@ -797,10 +810,7 @@ export function Finanzas({
   }
   async function borrar(c: Cuenta, apartados: number) {
     if (
-      !window.confirm(
-        `¿Borrar ${c.nombre}? También se borra su historial de saldos.` +
-          (apartados ? ' Sus apartados se quedan, sin cuenta madre.' : ''),
-      )
+      !window.confirm(avisoBorrar(finanzas, c, apartados))
     )
       return
     setBusy(true)
@@ -919,15 +929,20 @@ export function Finanzas({
             <p className="fin-line">Cajitas y apartados, ya incluidos en el total</p>
           </section>
           <ImpuestosCard settings={settings} impuestos={r.impuestos} />
-          <TarjetasCard pagos={sobres.tarjetas} state={mov.state} error={mov.error} />
+          <TarjetasCard
+            pagos={sobres.tarjetas}
+            ayuda={ayudaTarjetas(finanzas.cuentas)}
+            state={mov.state}
+            error={mov.error}
+            recargar={mov.recargar}
+          />
           <SobresCard
             sobres={sobres}
             mes={mes}
             configurar={() => setRepartiendo(true)}
-            state={estadoSobres}
-            error={mov.error}
+            carga={cargaDeSobres}
           />
-          <GastosCard data={gastos} mes={mes} state={mov.state} error={mov.error} />
+          <GastosCard data={gastos} mes={mes} carga={cargaDeGastos} />
           <section className="card fin-wide" aria-labelledby="fin-evolucion">
             <h2 id="fin-evolucion">Evolución del total</h2>
             <p className="sub">Hasta 12 meses; en un mes sin saldo se usa el último de cada cuenta</p>
@@ -964,7 +979,8 @@ export function Finanzas({
           </section>
         </div>
       )}
-      <Movimientos settings={settings} saved={saved} />
+      {/* A correction also reloads the notices behind Sobres, Tarjetas and Gastos. */}
+      <Movimientos settings={settings} saved={saved} cambio={mov.recargar} />
       {editing && (
         <CuentaDialog
           finanzas={finanzas}
