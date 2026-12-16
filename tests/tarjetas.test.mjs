@@ -72,15 +72,25 @@ test('proximosPagos ordena por fecha límite y calcula los días', () => {
   const c = tarjeta('c', { institucion: 'Nu', terminacion: '3333' }) // sin corte: no entra
   const cuenta = { id: 'x', nombre: 'X', institucion: 'Nu', tipo: 'cuenta', saldos: [] }
   const movs = [
-    mov({ banco: 'BBVA', fecha: '2026-12-02', monto: 70n * M, terminacion: '2222' }),
+    mov({ banco: 'BBVA', fecha: '2026-11-02', monto: 70n * M, terminacion: '2222' }),
+    mov({ banco: 'BBVA', fecha: '2026-12-02', monto: 5n * M, terminacion: '2222' }), // estado siguiente: aún no vence
     mov({ fecha: '2026-12-02', terminacion: '1111' }),
   ]
   const p = proximosPagos([a, b, c, cuenta], movs, '2026-12-16')
   assert.deepEqual(p.map((x) => [x.tarjeta.id, x.fechaLimite, x.dias]), [
+    ['b', '2026-12-25', 9],
     ['a', '2027-01-03', 18],
-    ['b', '2027-01-25', 40],
   ])
-  assert.deepEqual(p.map((x) => x.monto), [100n * M, 70n * M])
+  assert.deepEqual(p.map((x) => x.monto), [70n * M, 100n * M])
+})
+
+test('aPagarEstimado toma el estado más antiguo cuyo límite no ha pasado', () => {
+  const t = tarjeta('a', { corte: 5, limite: 25, terminacion: '1234' })
+  const r = aPagarEstimado(t, [mov({ fecha: '2026-11-05', terminacion: '1234' })], '2026-12-16', false)
+  assert.deepEqual(r.periodo, { desde: '2026-10-06', hasta: '2026-11-05', fechaLimite: '2026-12-25' })
+  assert.equal(r.monto, 100n * M)
+  // Ya pasó el 25: ese estado quedó atrás y se estima el siguiente.
+  assert.equal(aPagarEstimado(t, [], '2026-12-26', false).periodo.hasta, '2026-12-05')
 })
 
 test('proximosPagos: una tarjeta única del banco recibe los avisos sin terminación', () => {

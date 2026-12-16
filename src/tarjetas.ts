@@ -59,15 +59,25 @@ export function periodoTarjeta(t: Cuenta, hoy: string): Periodo {
   return periodoQueTermina(t, hasta)
 }
 
-// El periodo por pagar: el primero cuya fecha límite no ha pasado (el último
-// cerrado si aún está a tiempo; si no, el que sigue abierto).
+// El periodo por pagar: el más antiguo cuya fecha límite aún no pasa. Parte
+// del último cerrado y retrocede mientras el anterior siga a tiempo (con
+// límite > corte puede haber un estado de cuenta más viejo sin pagar); si ni el
+// cerrado está a tiempo, es el que sigue abierto.
 function periodoPorPagar(t: Cuenta, hoy: string): Periodo {
-  const cerrado = periodoTarjeta(t, hoy)
-  if (cerrado.fechaLimite >= hoy) return cerrado
-  const { corte } = datosCorte(t)
-  const { y, m } = parte(cerrado.hasta)
-  const sig = mesMas(y, m, 1)
-  return periodoQueTermina(t, diaDelMes(sig.y, sig.m, corte))
+  let actual = periodoTarjeta(t, hoy)
+  if (actual.fechaLimite < hoy) {
+    const { corte } = datosCorte(t)
+    const { y, m } = parte(actual.hasta)
+    const sig = mesMas(y, m, 1)
+    return periodoQueTermina(t, diaDelMes(sig.y, sig.m, corte))
+  }
+  for (;;) {
+    const { y, m } = parte(actual.hasta)
+    const ant = mesMas(y, m, -1)
+    const previo = periodoQueTermina(t, diaDelMes(ant.y, ant.m, datosCorte(t).corte))
+    if (previo.fechaLimite < hoy) return actual
+    actual = previo
+  }
 }
 
 // Banco de la tarjeta según su institución, sin importar mayúsculas ni acentos.
