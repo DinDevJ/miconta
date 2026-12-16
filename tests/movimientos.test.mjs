@@ -60,6 +60,15 @@ test('leerMonto: formatos', () => {
   assert.equal(leerMonto('$ 1 234,56'), null)
   assert.equal(leerMonto('$1,23'), null)
   assert.equal(leerMonto('sin dinero'), null)
+  for (const raro of ['$1.234,56', '$1,234.567', '$1.234', '$1234.567']) {
+    assert.equal(leerMonto(raro), null, raro)
+  }
+  assert.equal(leerMonto('$155'), 155_000000n)
+  assert.equal(leerMonto('$0.50'), 500000n)
+  assert.equal(leerMonto('$1,000,000.00'), 1_000_000_000000n)
+  assert.equal(leerMonto('$12.5'), 12_500000n)
+  assert.equal(leerMonto('por $155.00.'), 155_000000n)
+  assert.equal(leerMonto('$276.00 15 mayo 02:19h'), 276_000000n)
 })
 
 test('Nu: compra con terminación', () => {

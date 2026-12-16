@@ -106,7 +106,7 @@ export function leerMonto(texto: string): bigint | null {
   const resto = texto.slice(m.index + m[0].length)
   // Coma o punto con más dígitos, o grupo de 3 dígitos tras un espacio
   // ("$ 1 234,56"): ambiguo. Una hora o fecha después del monto no lo es.
-  if (/^([,.]\d|\s\d{3}(?!\d))/.test(resto)) return null
+  if (/^([,.]?\d|\s\d{3}(?!\d))/.test(resto)) return null
   return units(m[1].replace(/,/g, '') + (m[2] ? '.' + m[2] : ''))
 }
 
