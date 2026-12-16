@@ -7,7 +7,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { manejarMcp } from '../server/mcp.ts'
 import { HERRAMIENTAS, ejecutarHerramienta } from '../server/consejero.ts'
 import { readSettings } from '../src/settings.ts'
-import { GET, POST } from '../api/mcp.ts'
+import { GET, POST } from '../api-src/mcp.ts'
 
 const USUARIO = 'usuarioPrueba1'
 const SECRETO = 'secreto-de-prueba_123'

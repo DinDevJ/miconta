@@ -2,8 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { enviarTelegram, trozos, manejarUpdate, recortarHistorial, secretoIgual, hoyMexico } from '../server/telegram.ts'
 import { readSettings } from '../src/settings.ts'
-import { POST } from '../api/consejero/telegram.ts'
-import { GET } from '../api/consejero/diario.ts'
+import { POST } from '../api-src/consejero/telegram.ts'
+import { GET } from '../api-src/consejero/diario.ts'
 
 const NU = 'com.nu.production'
 const datos = {

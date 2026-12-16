@@ -1,0 +1,1612 @@
+// Generado por scripts/empaquetar-api.mjs desde api-src/. No editar.
+
+// api-src/consejero/diario.ts
+import Anthropic from "@anthropic-ai/sdk";
+import { waitUntil } from "@vercel/functions";
+
+// src/model.ts
+var isCancelled = (e) => !!e.details.cancelada;
+var isForeign = (e) => e.direction === "compra" && e.details.extranjero === true;
+var lineaLabel = (e) => e.details.linea || "Sin l\xEDnea";
+var formaPagoOf = (f) => typeof f.formaPago === "string" && /^\d{2}$/.test(f.formaPago) ? { formaPago: f.formaPago } : {};
+var monthLabel = (m) => new Intl.DateTimeFormat("es-MX", { month: "long", year: "numeric" }).format(
+  /* @__PURE__ */ new Date(m + "-15T12:00:00")
+);
+function units(amount) {
+  const [whole, fraction = ""] = amount.split(".");
+  return BigInt(whole) * 1000000n + BigInt(fraction.padEnd(6, "0"));
+}
+function money(value, currency) {
+  const abs2 = value < 0n ? -value : value;
+  const fraction = String(abs2 % 1000000n).padStart(6, "0").replace(/0+$/, "").padEnd(2, "0");
+  return (value < 0n ? "\u2212" : "") + "$" + (abs2 / 1000000n).toLocaleString("es-MX") + "." + fraction + " " + currency;
+}
+function currencyTotals(rows, counts) {
+  const amounts = /* @__PURE__ */ new Map();
+  for (const row of rows) {
+    if (!counts(row)) continue;
+    const { currency, total, cfdiType } = row.details;
+    amounts.set(
+      currency,
+      (amounts.get(currency) ?? 0n) + units(total) * (cfdiType === "E" ? -1n : 1n)
+    );
+  }
+  return [...amounts].sort(([a], [b]) => a.localeCompare(b)).map(([code, value]) => money(value, code));
+}
+var totals = (rows) => currencyTotals(rows, (e) => !isCancelled(e) && !isForeign(e));
+var foreignTotals = (rows) => currencyTotals(rows, (e) => !isCancelled(e) && isForeign(e));
+var taxAmount = /^\d{1,18}(\.\d{1,6})?$/;
+var CASH_LIMIT = 2000n * 1000000n * 1000000n;
+function cleanDetails(d) {
+  const valid = (v) => v && taxAmount.test(v) ? v : void 0;
+  const isDate = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+  const method = d.paymentMethod;
+  const paidOn = d.paidOn;
+  const cancelada = d.cancelada;
+  const fecha = cancelada && typeof cancelada === "object" ? cancelada.fecha : void 0;
+  const {
+    paymentMethod,
+    exchangeRate,
+    paidOn: _paidOn,
+    noAcreditable,
+    cancelada: _cancelada,
+    formaPago,
+    linea,
+    ...rest
+  } = d;
+  void paymentMethod, void exchangeRate, void _paidOn, void noAcreditable;
+  void _cancelada;
+  return {
+    ...rest,
+    ...method === "" || method === "PUE" || method === "PPD" ? { paymentMethod: method } : {},
+    ...valid(d.exchangeRate) ? { exchangeRate: d.exchangeRate } : {},
+    ...isDate(paidOn) ? { paidOn } : {},
+    ...d.noAcreditable === true ? { noAcreditable: true } : {},
+    ...isDate(fecha) ? { cancelada: { fecha } } : {},
+    ...formaPagoOf({ formaPago }),
+    ...typeof linea === "string" && linea.trim() ? { linea: linea.trim() } : {},
+    total: valid(d.total) ?? "0",
+    vat: valid(d.vat),
+    vatWithheld: valid(d.vatWithheld),
+    isr: valid(d.isr),
+    lines: Array.isArray(d.lines) ? d.lines : [],
+    attachments: Array.isArray(d.attachments) ? d.attachments : []
+  };
+}
+
+// src/finanzas.ts
+var tipos = ["cuenta", "apartado", "tarjeta"];
+var terminacionValida = /^\d{4}$/;
+var diaValido = (n) => typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 31;
+var mesValido = /^\d{4}-(0[1-9]|1[0-2])$/;
+var saldoMonto = /^\d{1,15}(\.\d{1,2})?$/;
+function saldoError(monto) {
+  return saldoMonto.test(monto) ? null : "El saldo debe ser un n\xFAmero sin signo con hasta 2 decimales.";
+}
+function repartoError(r, cuentas) {
+  const vistas = /* @__PURE__ */ new Set();
+  let suma = 0;
+  for (const x of r) {
+    if (!cuentas.some((c) => c.id === x.cuentaId)) return "El reparto usa una cuenta que no existe.";
+    if (vistas.has(x.cuentaId)) return "Una cuenta aparece m\xE1s de una vez en el reparto.";
+    vistas.add(x.cuentaId);
+    if (!Number.isInteger(x.porcentaje) || x.porcentaje < 0 || x.porcentaje > 100)
+      return "Cada porcentaje debe ser un entero de 0 a 100.";
+    suma += x.porcentaje;
+  }
+  return suma === 100 ? null : "Los porcentajes deben sumar 100.";
+}
+function readReparto(value, cuentas) {
+  if (!Array.isArray(value)) return void 0;
+  const r = [];
+  for (const x of value) {
+    if (!x || typeof x !== "object") return void 0;
+    const o = x;
+    if (typeof o.cuentaId !== "string" || typeof o.porcentaje !== "number") return void 0;
+    r.push({ cuentaId: o.cuentaId, porcentaje: o.porcentaje });
+  }
+  return repartoError(r, cuentas) === null ? r : void 0;
+}
+function readSaldos(value) {
+  if (!Array.isArray(value)) return [];
+  const porMes = /* @__PURE__ */ new Map();
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw;
+    if (typeof r.mes !== "string" || !mesValido.test(r.mes)) continue;
+    if (typeof r.monto !== "string" || saldoError(r.monto) !== null) continue;
+    const fecha = readDate(r.fecha);
+    if (!fecha) continue;
+    const previo = porMes.get(r.mes);
+    if (!previo || fecha > previo.fecha) porMes.set(r.mes, { mes: r.mes, fecha, monto: r.monto });
+  }
+  return [...porMes.values()].sort((a, b) => a.mes.localeCompare(b.mes));
+}
+function readFinanzas(value) {
+  const v = value && typeof value === "object" ? value : {};
+  if (!Array.isArray(v.cuentas)) return { cuentas: [] };
+  const cuentas = [];
+  const madres = /* @__PURE__ */ new Map();
+  for (const raw of v.cuentas) {
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw;
+    if (typeof r.id !== "string" || !r.id || cuentas.some((c2) => c2.id === r.id)) continue;
+    if (typeof r.nombre !== "string" || typeof r.tipo !== "string" || !tipos.includes(r.tipo)) continue;
+    const corto = (t) => t.trim().slice(0, 60).trim();
+    const c = {
+      id: r.id,
+      nombre: corto(r.nombre),
+      institucion: typeof r.institucion === "string" ? corto(r.institucion) : "",
+      tipo: r.tipo,
+      saldos: readSaldos(r.saldos)
+    };
+    if (c.nombre.length < 1) continue;
+    if (r.impuestos === true) c.impuestos = true;
+    if (c.tipo === "tarjeta") {
+      if (typeof r.terminacion === "string" && terminacionValida.test(r.terminacion)) c.terminacion = r.terminacion;
+      if (diaValido(r.corte)) c.corte = r.corte;
+      if (diaValido(r.limite)) c.limite = r.limite;
+    }
+    if (r.operacion === true && !cuentas.some((o) => o.operacion)) c.operacion = true;
+    madres.set(c.id, r.madre);
+    cuentas.push(c);
+  }
+  for (const c of cuentas) {
+    const madre = madres.get(c.id);
+    if (c.tipo === "apartado" && cuentas.some((o) => o.id === madre && o.tipo === "cuenta"))
+      c.madre = madre;
+  }
+  const reparto2 = readReparto(v.reparto, cuentas);
+  return reparto2 ? { cuentas, reparto: reparto2 } : { cuentas };
+}
+
+// src/movimientos.ts
+var CATEGORIAS = [
+  "Comida",
+  "S\xFAper",
+  "Transporte",
+  "Suscripciones",
+  "Compras en l\xEDnea",
+  "Servicios",
+  "Salud",
+  "Negocio",
+  "Entretenimiento",
+  "Efectivo",
+  "Otros"
+];
+var TIPOS = ["gasto", "ingreso", "traspaso", "impuestos", "ignorado", "revisar"];
+function leerPayload(raw) {
+  if (typeof raw !== "string") return null;
+  try {
+    const v = JSON.parse(raw);
+    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+function avisoDeFila(row) {
+  const payload = leerPayload(row.payload);
+  if (!payload) return null;
+  return {
+    id: row.$id,
+    month: row.month,
+    fecha: row.fecha,
+    fuente: row.fuente,
+    estado: row.estado === "revisado" ? "revisado" : "nuevo",
+    payload
+  };
+}
+function normalizarTexto(s) {
+  return s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+}
+var PAQUETES = {
+  "com.nu.production": "Nu",
+  "com.bancomer.mbanking": "BBVA",
+  "com.mercadopago.wallet": "Mercado Pago",
+  "com.citibanamex.banamexmobile": "Banamex"
+};
+var DOMINIOS = [
+  ["nu.com.mx", "Nu"],
+  ["bbva.mx", "BBVA"],
+  ["mercadopago.com", "Mercado Pago"]
+];
+function bancoDe(fuente) {
+  const f = fuente.trim().toLowerCase();
+  if (PAQUETES[f]) return PAQUETES[f];
+  if (f.includes("@")) {
+    const dominio = f.slice(f.lastIndexOf("@") + 1).replace(/[^a-z0-9.-]/g, "");
+    for (const [d, banco] of DOMINIOS) {
+      if (dominio === d || dominio.endsWith("." + d)) return banco;
+    }
+    return "Correo";
+  }
+  return "Otro";
+}
+var MONTO = /\$\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?/;
+var TOKEN_MONTO = /\$\s*\d/;
+function leerMonto(texto2) {
+  const m = MONTO.exec(texto2);
+  if (!m) return null;
+  const resto = texto2.slice(m.index + m[0].length);
+  if (/^([,.]?\d|\s\d{3}(?!\d))/.test(resto)) return null;
+  return units(m[1].replace(/,/g, "") + (m[2] ? "." + m[2] : ""));
+}
+var LECTORES = [
+  // Nu
+  {
+    banco: "Nu",
+    texto: /^Compraste en (?<c>.+?)(?: con tu tarjeta(?: con terminaci[oó]n (?<t>\d{3,4}))?)? por \$/i,
+    tipo: "gasto"
+  },
+  { banco: "Nu", texto: /^Recibiste \$.* en tu Cuenta Nu/i, tipo: "ingreso" },
+  { banco: "Nu", texto: /^Enviaste \$\s?[\d,.]+ a (?<c>.+?)\.?$/i, tipo: "gasto" },
+  { banco: "Nu", texto: /^Recibimos tu pago por \$/i, tipo: "traspaso" },
+  { banco: "Nu", texto: /^El pago de \$\s?[\d,.]+ a (?<c>.+?) fue exitoso/i, tipo: "gasto" },
+  // BBVA
+  { banco: "BBVA", texto: /^COMPRA TDC EN (?<c>.+?) \$/i, tipo: "gasto" },
+  { banco: "BBVA", texto: /^Compra con TDD (?<t>\d{4}) en (?<c>.+?) \$/i, tipo: "gasto" },
+  { banco: "BBVA", texto: /abono a tu cuenta \*?(?<t>\d{4}) de \$/i, tipo: "ingreso" },
+  { banco: "BBVA", texto: /cargo a tu cuenta \*?(?<t>\d{4}) de \$/i, tipo: "gasto" },
+  // Mercado Pago: sin confirmar con avisos reales
+  { banco: "Mercado Pago", texto: /^Recibiste \$/i, tipo: "ingreso" },
+  // sin confirmar con avisos reales
+  { banco: "Mercado Pago", texto: /^Te enviaron \$/i, tipo: "ingreso" },
+  // sin confirmar con avisos reales
+  { banco: "Mercado Pago", texto: /^Pagaste \$\s?[\d,.]+ a (?<c>.+?)\.?$/i, tipo: "gasto" }
+  // sin confirmar con avisos reales
+];
+var OCULTO = /contenido sensible|contenido oculto|contenido de la notificaci[oó]n/i;
+var CLAVES = [
+  [/\b(uber eats|didi food|rappi)\b/, "Comida"],
+  [/\b(oxxo|walmart|soriana|chedraui)\b/, "S\xFAper"],
+  [/\b(uber|didi)\b/, "Transporte"],
+  [/\b(netflix|spotify|apple|google)\b/, "Suscripciones"],
+  [/\b(mercado libre|mercadolibre|amazon|aliexpress)\b/, "Compras en l\xEDnea"],
+  [/\b(cfe|telmex|totalplay)\b/, "Servicios"]
+];
+var EFECTIVO = /retiro (en|de) (cajero|efectivo)/;
+function categoriaDe(comercio, texto2) {
+  const c = normalizarTexto(comercio);
+  for (const [re, cat] of CLAVES) if (re.test(c)) return cat;
+  if (EFECTIVO.test(normalizarTexto(texto2))) return "Efectivo";
+  return "Otros";
+}
+function limpiar(s) {
+  return (s ?? "").trim().replace(/\.+$/, "").trim();
+}
+function leerAviso(a) {
+  const { titulo = "", texto: texto2 } = a.payload;
+  const banco = bancoDe(a.fuente);
+  const base = {
+    id: a.id,
+    fecha: a.fecha,
+    banco,
+    tipo: "ignorado",
+    monto: null,
+    comercio: "",
+    terminacion: "",
+    categoria: "",
+    origen: "lector",
+    texto: titulo && titulo !== texto2 ? `${titulo} \u2014 ${texto2}` : texto2,
+    nota: ""
+  };
+  const conocido = banco !== "Otro" && banco !== "Correo";
+  const cuerpo = texto2.trim();
+  if (conocido && (cuerpo === "" || OCULTO.test(cuerpo))) return { ...base, tipo: "revisar" };
+  const fuenteMonto = TOKEN_MONTO.test(cuerpo) ? cuerpo : titulo;
+  const hayMonto = TOKEN_MONTO.test(fuenteMonto);
+  if (!hayMonto) return base;
+  const monto = leerMonto(fuenteMonto);
+  for (const l of LECTORES) {
+    if (l.banco !== banco) continue;
+    const m = l.texto.exec(cuerpo);
+    if (!m) continue;
+    const comercio = limpiar(m.groups?.c);
+    const terminacion = m.groups?.t ?? "";
+    if (monto === null) return { ...base, tipo: "revisar", comercio, terminacion };
+    return {
+      ...base,
+      tipo: l.tipo,
+      monto,
+      comercio,
+      terminacion,
+      categoria: l.tipo === "gasto" ? categoriaDe(comercio, cuerpo) : ""
+    };
+  }
+  return { ...base, tipo: "revisar", monto };
+}
+function aplicar(m, a, reglas) {
+  let r = { ...m };
+  const t = normalizarTexto(`${a.payload.titulo ?? ""} ${a.payload.texto}`);
+  for (const x of reglas) {
+    const clave = normalizarTexto(x.texto);
+    if (clave && t.includes(clave)) {
+      r = { ...r, tipo: x.tipo ?? r.tipo, categoria: x.categoria ?? r.categoria, origen: "regla" };
+      break;
+    }
+  }
+  const c = a.payload.correccion;
+  if (!c) return r;
+  r.nota = c.nota ?? r.nota;
+  if (c.tipo || c.categoria) {
+    r = { ...r, tipo: c.tipo ?? r.tipo, categoria: c.categoria ?? r.categoria, origen: "correccion" };
+  }
+  return r;
+}
+function reglaError(r) {
+  const n = r.texto.trim().length;
+  if (n < 2 || n > 80) return "El texto de la regla debe tener entre 2 y 80 caracteres.";
+  if (r.categoria !== void 0 && !CATEGORIAS.includes(r.categoria)) {
+    return "Elige una categor\xEDa de la lista.";
+  }
+  if (r.tipo !== void 0 && !TIPOS.includes(r.tipo)) return "Elige un tipo v\xE1lido.";
+  return null;
+}
+function readReglas(v) {
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  for (const x of v) {
+    if (out.length >= 200) break;
+    if (!x || typeof x !== "object") continue;
+    const o = x;
+    if (typeof o.texto !== "string") continue;
+    const regla = { texto: o.texto.trim() };
+    if (typeof o.tipo === "string" && TIPOS.includes(o.tipo)) regla.tipo = o.tipo;
+    if (typeof o.categoria === "string") regla.categoria = o.categoria;
+    if (reglaError(regla)) continue;
+    out.push(regla);
+  }
+  return out;
+}
+function dias(a, b) {
+  const t = (s) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
+  return Math.abs(t(a) - t(b)) / 864e5;
+}
+function emparejarTraspasos(movs, acuses) {
+  const out = movs.map((m) => ({ ...m }));
+  const libre = (m) => m.origen !== "correccion" && m.monto !== null;
+  const pagos = acuses.filter((r) => /^\d+(\.\d+)?$/.test(r.amount) && /^\d{4}-\d{2}-\d{2}/.test(r.paidOn)).map((r) => ({ monto: units(r.amount), fecha: r.paidOn.slice(0, 10) }));
+  for (const m of out) {
+    if (m.tipo !== "gasto" || !libre(m)) continue;
+    if (pagos.some((p) => p.monto === m.monto && dias(p.fecha, m.fecha) <= 3)) m.tipo = "impuestos";
+  }
+  const usados = /* @__PURE__ */ new Set();
+  for (const g of out) {
+    if (g.tipo !== "gasto" || !libre(g)) continue;
+    let mejor = null;
+    let distancia = 3;
+    for (const i of out) {
+      if (i.tipo !== "ingreso" || !libre(i) || usados.has(i.id)) continue;
+      if (i.monto !== g.monto || i.banco === g.banco) continue;
+      const d = dias(i.fecha, g.fecha);
+      if (d <= 2 && d < distancia) {
+        mejor = i;
+        distancia = d;
+      }
+    }
+    if (!mejor) continue;
+    usados.add(mejor.id);
+    g.tipo = mejor.tipo = "traspaso";
+    g.origen = mejor.origen = "pareja";
+  }
+  return out;
+}
+function movimientosDe(avisos, reglas, acuses) {
+  const movs = avisos.map((a) => aplicar(leerAviso(a), a, reglas));
+  return emparejarTraspasos(movs, acuses).sort(
+    (a, b) => a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : a.id < b.id ? 1 : -1
+  );
+}
+function resumenMovimientos(movs, mes) {
+  let ingresos = 0n;
+  let gastos = 0n;
+  let revisar = 0;
+  let ignorados = 0;
+  const cats = /* @__PURE__ */ new Map();
+  const bancos = /* @__PURE__ */ new Map();
+  for (const m of movs) {
+    if (m.fecha.slice(0, 7) !== mes) continue;
+    if (m.tipo === "revisar") revisar++;
+    else if (m.tipo === "ignorado") ignorados++;
+    else if ((m.tipo === "gasto" || m.tipo === "ingreso") && m.monto !== null) {
+      const b = bancos.get(m.banco) ?? { banco: m.banco, gastos: 0n, ingresos: 0n };
+      if (m.tipo === "ingreso") {
+        ingresos += m.monto;
+        b.ingresos += m.monto;
+      } else {
+        gastos += m.monto;
+        b.gastos += m.monto;
+        const cat = m.categoria || "Otros";
+        cats.set(cat, (cats.get(cat) ?? 0n) + m.monto);
+      }
+      bancos.set(m.banco, b);
+    }
+  }
+  const desc = (a, b) => a < b ? 1 : a > b ? -1 : 0;
+  return {
+    ingresos,
+    gastos,
+    porCategoria: [...cats].map(([categoria, monto]) => ({ categoria, monto })).sort((a, b) => desc(a.monto, b.monto)),
+    porBanco: [...bancos.values()].sort((a, b) => desc(a.gastos, b.gastos)),
+    revisar,
+    ignorados
+  };
+}
+function ultimoAvisoPorBanco(avisos) {
+  const out = /* @__PURE__ */ new Map();
+  for (const a of avisos) {
+    const b = bancoDe(a.fuente);
+    const previo = out.get(b);
+    if (!previo || a.fecha > previo) out.set(b, a.fecha);
+  }
+  return out;
+}
+
+// src/settings.ts
+var tiposIngreso = ["Intereses", "Sueldos y salarios"];
+var defaultPlatforms = {
+  venta: ["Janua", "Tornofit", "Instalaci\xF3n general", "Desarrollo de software"],
+  compra: ["Mercado Libre", "Amazon", "Syscom", "Otra"]
+};
+function normalizeRFC(rfc) {
+  return rfc.trim().toUpperCase();
+}
+function rfcError(rfc) {
+  return /^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$/.test(normalizeRFC(rfc)) ? null : "El RFC debe tener 12 o 13 caracteres con el formato del SAT.";
+}
+function namesError(list, messages) {
+  const seen = /* @__PURE__ */ new Set();
+  for (const raw of list) {
+    const name = raw.trim();
+    if (name.length < 1 || name.length > 60) return messages.length;
+    const key = name.toLowerCase();
+    if (seen.has(key)) return messages.repeated;
+    seen.add(key);
+  }
+  return null;
+}
+function platformError(list) {
+  if (list.length === 0) return "Debe haber al menos una plataforma.";
+  return namesError(list, { length: "Cada plataforma debe tener de 1 a 60 caracteres.", repeated: "Hay plataformas repetidas." });
+}
+var esSinLinea = (name) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, "").toLowerCase() === "sinlinea";
+function lineasError(list) {
+  if (list.some(esSinLinea))
+    return "\xABSin l\xEDnea\xBB es el nombre de las facturas sin l\xEDnea; elige otro nombre.";
+  return namesError(list, { length: "Cada l\xEDnea debe tener de 1 a 60 caracteres.", repeated: "Hay l\xEDneas repetidas." });
+}
+function readLineas(value) {
+  if (!Array.isArray(value) || !value.every((v) => typeof v === "string")) return [];
+  const list = value.filter((v) => !esSinLinea(v));
+  return lineasError(list) === null ? list.map((v) => v.trim()) : [];
+}
+function readDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return "";
+  const d = /* @__PURE__ */ new Date(value + "T00:00:00Z");
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value ? value : "";
+}
+function ingresoError(i) {
+  if (!/^\d{4}$/.test(i.anio)) return "El a\xF1o debe tener 4 d\xEDgitos.";
+  if (!tiposIngreso.includes(i.tipo)) return "Elige el tipo de ingreso.";
+  if (!i.emisor.trim() || i.emisor.trim().length > 120)
+    return "Escribe qui\xE9n emite la constancia (hasta 120 caracteres).";
+  if (i.rfc && rfcError(i.rfc)) return rfcError(i.rfc);
+  if (!taxAmount.test(i.monto)) return "El monto debe ser un n\xFAmero positivo con hasta 6 decimales.";
+  if (i.isrRetenido && !taxAmount.test(i.isrRetenido))
+    return "El ISR retenido debe ser un n\xFAmero positivo con hasta 6 decimales, o quedar vac\xEDo.";
+  return null;
+}
+function readIngresos(value) {
+  if (!Array.isArray(value)) return [];
+  const list = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw;
+    const keys = ["id", "anio", "tipo", "emisor", "rfc", "monto", "isrRetenido"];
+    if (!keys.every((k) => typeof r[k] === "string") || !r.id) continue;
+    const i = {
+      id: r.id,
+      anio: r.anio,
+      tipo: r.tipo,
+      emisor: r.emisor.trim(),
+      rfc: normalizeRFC(r.rfc),
+      monto: r.monto,
+      isrRetenido: r.isrRetenido
+    };
+    if (ingresoError(i) === null) list.push(i);
+  }
+  return list;
+}
+function readList(value, fallback) {
+  if (!Array.isArray(value) || !value.every((v) => typeof v === "string")) return [...fallback];
+  const list = value;
+  return platformError(list) === null ? list.map((v) => v.trim()) : [...fallback];
+}
+function readToken(value) {
+  const t = value && typeof value === "object" ? value : null;
+  return t && typeof t.hash === "string" && typeof t.creado === "string" ? { hash: t.hash, creado: t.creado } : null;
+}
+function readSettings(prefs) {
+  const p = prefs && typeof prefs === "object" ? prefs : {};
+  const pl = p.plataformas && typeof p.plataformas === "object" ? p.plataformas : {};
+  const tok = p.apiToken && typeof p.apiToken === "object" ? p.apiToken : null;
+  const saldo = p.saldoInicial && typeof p.saldoInicial === "object" ? p.saldoInicial : null;
+  return {
+    rfc: typeof p.rfc === "string" ? normalizeRFC(p.rfc) : "",
+    regimen: p.regimen === "626" ? "626" : "",
+    plataformas: {
+      venta: readList(pl.venta, defaultPlatforms.venta),
+      compra: readList(pl.compra, defaultPlatforms.compra)
+    },
+    apiToken: tok && typeof tok.hash === "string" && typeof tok.creado === "string" ? { hash: tok.hash, creado: tok.creado } : null,
+    saldoInicial: saldo && typeof saldo.mes === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(saldo.mes) && typeof saldo.monto === "string" && taxAmount.test(saldo.monto) ? { mes: saldo.mes, monto: saldo.monto } : null,
+    fechaAlta: readDate(p.fechaAlta),
+    ingresosAdicionales: readIngresos(p.ingresosAdicionales),
+    lineas: readLineas(p.lineas),
+    finanzas: readFinanzas(p.finanzas),
+    notifToken: readToken(p.notifToken),
+    mcpToken: readToken(p.mcpToken),
+    reglas: readReglas(p.movimientos && typeof p.movimientos === "object" ? p.movimientos.reglas : void 0)
+  };
+}
+
+// server/appwrite.ts
+var PAGINA = 100;
+var BASE_DATOS = "miconta";
+var headers = (env, json2 = false) => ({
+  "X-Appwrite-Project": env.project,
+  "X-Appwrite-Key": env.key,
+  ...json2 ? { "Content-Type": "application/json" } : {}
+});
+var consulta = (method, attribute, values) => JSON.stringify({ method, ...attribute ? { attribute } : {}, ...values ? { values } : {} });
+async function leerJson(res, recurso) {
+  if (!res.ok) throw new Error(`No se pudo leer ${recurso} de Appwrite (HTTP ${res.status}).`);
+  try {
+    return await res.json();
+  } catch {
+    throw new Error(`Appwrite devolvi\xF3 una respuesta ilegible al leer ${recurso}.`);
+  }
+}
+async function filas(env, tabla, filtros, orden, fetchImpl) {
+  const todas = [];
+  let cursor = "";
+  for (; ; ) {
+    const queries = [...filtros, orden, consulta("limit", void 0, [PAGINA])];
+    if (cursor) queries.push(consulta("cursorAfter", void 0, [cursor]));
+    const params = new URLSearchParams();
+    for (const q of queries) params.append("queries[]", q);
+    params.set("total", "false");
+    const url = `${env.endpoint}/tablesdb/${BASE_DATOS}/tables/${tabla}/rows?${params}`;
+    const res = await fetchImpl(url, { headers: headers(env) });
+    const cuerpo = await leerJson(res, `la tabla ${tabla}`);
+    const rows = Array.isArray(cuerpo.rows) ? cuerpo.rows : [];
+    todas.push(...rows);
+    if (rows.length < PAGINA) return todas;
+    cursor = rows[rows.length - 1].$id;
+  }
+}
+var entrada = (row) => ({
+  id: row.$id,
+  issued: row.issued,
+  direction: row.direction,
+  payment: row.payment,
+  details: cleanDetails(JSON.parse(row.payload))
+});
+var acuse = (row) => ({
+  id: row.$id,
+  fileId: row.fileId,
+  filename: row.filename,
+  month: row.month,
+  amount: row.amount,
+  vat: row.vat || "",
+  favor: row.favor || "",
+  isr: row.isr || "",
+  paid: row.paid === true,
+  captureLine: row.captureLine || "",
+  dueDate: row.dueDate || "",
+  paidOn: row.paidOn || "",
+  folio: row.folio || ""
+});
+async function leerPrefs(env, fetchImpl = fetch) {
+  const res = await fetchImpl(`${env.endpoint}/users/${env.userId}/prefs`, { headers: headers(env) });
+  const prefs = await leerJson(res, "las preferencias del usuario");
+  return prefs && typeof prefs === "object" && !Array.isArray(prefs) ? prefs : {};
+}
+async function cargarDatos(env, desde, hasta, hoy, fetchImpl = fetch) {
+  const [prefs, facturas, acuses, avisos] = await Promise.all([
+    leerPrefs(env, fetchImpl),
+    filas(env, "facturas", [consulta("between", "month", ["0000-01", "9999-12"])], consulta("orderAsc", "$id"), fetchImpl),
+    filas(env, "acuses", [consulta("between", "month", ["0000-01", "9999-12"])], consulta("orderDesc", "$createdAt"), fetchImpl),
+    filas(env, "movimientos", [consulta("between", "month", [desde, hasta])], consulta("orderAsc", "$id"), fetchImpl)
+  ]);
+  return {
+    settings: readSettings(prefs),
+    facturas: facturas.map(entrada),
+    acuses: acuses.map(acuse),
+    avisos: avisos.map(avisoDeFila).filter((a) => a !== null),
+    hoy
+  };
+}
+
+// src/cierre.ts
+var ONE = 1000000n;
+function paidDate(e) {
+  if (e.payment === "abierta") return { date: null, assumed: false };
+  if (e.details.paidOn) return { date: e.details.paidOn, assumed: false };
+  const method = e.details.paymentMethod;
+  if (method === "PPD") return { date: null, assumed: false };
+  return { date: e.issued, assumed: !method };
+}
+function rate(e) {
+  if (e.details.currency === "MXN") return ONE;
+  return e.details.exchangeRate ? units(e.details.exchangeRate) : null;
+}
+function toMXN(amount, r) {
+  const product = units(amount) * r;
+  const abs2 = product < 0n ? -product : product;
+  const rounded = (abs2 + ONE / 2n) / ONE;
+  return product < 0n ? -rounded : rounded;
+}
+function monthClose(entries, month) {
+  const close = {
+    month,
+    salesVAT: 0n,
+    salesVATWithheld: 0n,
+    purchaseVAT: 0n,
+    purchaseVATWithheld: 0n,
+    result: 0n,
+    included: [],
+    pending: [],
+    missingRate: [],
+    missingTaxes: [],
+    noAcreditable: [],
+    assumed: [],
+    foreignPPD: []
+  };
+  for (const e of entries) {
+    if (isCancelled(e) || isForeign(e)) continue;
+    const paid = paidDate(e);
+    const paidMonth = paid.date?.slice(0, 7);
+    if (paidMonth !== month) {
+      if (e.issued.slice(0, 7) <= month && (!paidMonth || paidMonth > month))
+        close.pending.push(e);
+      continue;
+    }
+    close.included.push(e);
+    if (paid.assumed) close.assumed.push(e);
+    if (e.details.paymentMethod === "PPD" && e.details.currency !== "MXN")
+      close.foreignPPD.push(e);
+    const sale = e.direction === "venta";
+    if (!sale && e.details.noAcreditable) {
+      close.noAcreditable.push(e);
+      continue;
+    }
+    const { vat, vatWithheld, cfdiType } = e.details;
+    const r = rate(e);
+    if (!vat || !vatWithheld) close.missingTaxes.push(e);
+    if (r === null) close.missingRate.push(e);
+    if (!vat || !vatWithheld || r === null) continue;
+    const sign = cfdiType === "E" ? -1n : 1n;
+    close[sale ? "salesVAT" : "purchaseVAT"] += sign * toMXN(vat, r);
+    close[sale ? "salesVATWithheld" : "purchaseVATWithheld"] += sign * toMXN(vatWithheld, r);
+  }
+  close.result = close.salesVAT - close.salesVATWithheld - close.purchaseVAT + close.purchaseVATWithheld;
+  return close;
+}
+function latestByMonth(receiptsNewestFirst) {
+  const latest = /* @__PURE__ */ new Map();
+  for (const r of receiptsNewestFirst)
+    if (!latest.has(r.month)) latest.set(r.month, r);
+  return latest;
+}
+function declaredCarry(r) {
+  if (r.favor) return units(r.favor);
+  if (r.vat && units(r.vat) > 0n) return 0n;
+  return null;
+}
+function nextMonth(month) {
+  const year = Number(month.slice(0, 4));
+  const m = Number(month.slice(5, 7));
+  return m === 12 ? `${String(year + 1).padStart(4, "0")}-01` : `${month.slice(0, 4)}-${String(m + 1).padStart(2, "0")}`;
+}
+var max0 = (v) => v > 0n ? v : 0n;
+var abs = (v) => v < 0n ? -v : v;
+function carryChain(entries, receipts, opening, target) {
+  const valid = /^\d{4}-(0[1-9]|1[0-2])$/;
+  if (!valid.test(target) || opening && !valid.test(opening.mes))
+    return { steps: [], noOpening: !opening };
+  let month;
+  let carriedIn = 0n;
+  if (opening) {
+    month = nextMonth(opening.mes);
+    const receipt = receipts.get(opening.mes);
+    carriedIn = (receipt ? declaredCarry(receipt) : null) ?? units(opening.monto);
+  } else {
+    month = target;
+    for (const e of entries) {
+      if (isCancelled(e) || isForeign(e) || !/^\d{4}-\d{2}-\d{2}$/.test(e.issued))
+        continue;
+      const issued = e.issued.slice(0, 7);
+      if (valid.test(issued) && issued < month) month = issued;
+    }
+  }
+  let provisional = false;
+  const steps = [];
+  for (; month <= target && month.length === 7; month = nextMonth(month)) {
+    const close = monthClose(entries, month);
+    const payable = max0(close.result - carriedIn);
+    const computedFavorOut = max0(carriedIn - close.result);
+    const receipt = receipts.get(month);
+    const declared = receipt ? declaredCarry(receipt) : null;
+    let diff = declared !== null && abs(declared - computedFavorOut) > ONE;
+    if (receipt?.vat && units(receipt.vat) > 0n)
+      diff ||= abs(units(receipt.vat) - payable) > ONE;
+    const favorOut = declared ?? computedFavorOut;
+    steps.push({
+      month,
+      carriedIn,
+      provisional,
+      close,
+      payable,
+      favorOut,
+      computedFavorOut,
+      declared,
+      diff
+    });
+    carriedIn = favorOut;
+    provisional = declared === null;
+  }
+  return { steps, noOpening: !opening };
+}
+function roundPesos(v) {
+  const abs2 = v < 0n ? -v : v;
+  const rest = abs2 % ONE;
+  const pesos = abs2 - rest + (rest > ONE / 2n ? ONE : 0n);
+  return v < 0n ? -pesos : pesos;
+}
+function resicoLimit(year) {
+  return year >= 2027 ? 5000000000000n : 3500000000000n;
+}
+function resicoRate(base, year) {
+  const tiers = [
+    [25000000000n, 10000n],
+    [50000000000n, 11000n],
+    [83333330000n, 15000n],
+    [208333330000n, 20000n],
+    [resicoLimit(year), 25000n]
+  ];
+  for (const [limit, rate2] of tiers) if (base <= limit) return { rate: rate2, overLimit: false };
+  return { rate: 25000n, overLimit: true };
+}
+var mxn = (v, r) => {
+  const product = v * r;
+  const abs2 = product < 0n ? -product : product;
+  const rounded = (abs2 + ONE / 2n) / ONE;
+  return product < 0n ? -rounded : rounded;
+};
+function saleBase(e) {
+  const { total, vat, vatWithheld, isr, cfdiType } = e.details;
+  const r = rate(e);
+  if (!vat || !vatWithheld || !isr || r === null) return null;
+  const sign = cfdiType === "E" ? -1n : 1n;
+  return sign * mxn(units(total || "0") - units(vat) + units(vatWithheld) + units(isr), r);
+}
+function isrClose(entries, month) {
+  let base = 0n;
+  let withheld = 0n;
+  const missingRate = [];
+  const missingTaxes = [];
+  for (const e of entries) {
+    if (e.direction !== "venta" || isCancelled(e) || isForeign(e)) continue;
+    if (paidDate(e).date?.slice(0, 7) !== month) continue;
+    const { vat, vatWithheld, isr, cfdiType } = e.details;
+    const r = rate(e);
+    if (!vat || !vatWithheld || !isr) missingTaxes.push(e);
+    if (r === null) missingRate.push(e);
+    const amount = saleBase(e);
+    if (amount === null || r === null || !isr) continue;
+    base += amount;
+    withheld += (cfdiType === "E" ? -1n : 1n) * mxn(units(isr), r);
+  }
+  const { rate: tasa, overLimit } = resicoRate(base, Number(month.slice(0, 4)));
+  const product = base * tasa;
+  const abs2 = product < 0n ? -product : product;
+  const rounded = (abs2 + ONE / 2n) / ONE;
+  const computed = product < 0n ? -rounded : rounded;
+  const payable = computed - withheld;
+  return {
+    base,
+    rate: tasa,
+    overLimit,
+    computed,
+    withheld,
+    payable: payable > 0n ? payable : 0n,
+    missingRate,
+    missingTaxes
+  };
+}
+function declaredPayment(r) {
+  const vat = r.vat ? units(r.vat) : null;
+  const total = r.amount ? units(r.amount) : null;
+  if (r.isr) return { vat, isr: units(r.isr), isrDerived: false, total };
+  if (vat !== null && total !== null && total >= vat)
+    return { vat, isr: total - vat, isrDerived: true, total };
+  return { vat, isr: null, isrDerived: false, total };
+}
+
+// src/flujo.ts
+var satPagado = (r) => r.paid && !!r.paidOn && !!r.folio;
+function flujoEntre(rows, receipts, from, to) {
+  const f = {
+    cobrado: 0n,
+    proveedores: 0n,
+    extranjeros: 0n,
+    sat: 0n,
+    libre: 0n,
+    excluded: 0
+  };
+  for (const e of rows) {
+    if (isCancelled(e)) continue;
+    const month = paidDate(e).date?.slice(0, 7);
+    if (!month || month < from || month > to) continue;
+    const r = rate(e);
+    if (r === null) {
+      f.excluded++;
+      continue;
+    }
+    const sign = e.details.cfdiType === "E" ? -1n : 1n;
+    const amount = sign * toMXN(e.details.total || "0", r);
+    if (e.direction === "venta") f.cobrado += amount;
+    else if (isForeign(e)) f.extranjeros += amount;
+    else f.proveedores += amount;
+  }
+  for (const r of receipts) {
+    if (!satPagado(r)) continue;
+    const month = r.paidOn.slice(0, 7);
+    if (month < from || month > to) continue;
+    f.sat += units(r.amount || "0");
+  }
+  f.libre = f.cobrado - f.proveedores - f.extranjeros - f.sat;
+  return f;
+}
+function flujoLibre(rows, receipts, month) {
+  return flujoEntre(rows, receipts, month, month);
+}
+function aCentavos(v) {
+  const abs2 = v < 0n ? -v : v;
+  const cents = (abs2 + 5000n) / 10000n * 10000n;
+  return v < 0n ? -cents : cents;
+}
+function flujoTono(f) {
+  if (f.cobrado === 0n && f.proveedores === 0n && f.extranjeros === 0n && f.sat === 0n && f.excluded === 0)
+    return "sin";
+  return aCentavos(f.libre) < 0n ? "negativo" : "positivo";
+}
+
+// src/inicio.ts
+function dueMonth(today) {
+  const year = Number(today.slice(0, 4));
+  const m = Number(today.slice(5, 7));
+  if (Number(today.slice(8, 10)) >= 18) return today.slice(0, 7);
+  return m === 1 ? String(year - 1).padStart(4, "0") + "-12" : today.slice(0, 5) + String(m - 1).padStart(2, "0");
+}
+var longDate = new Intl.DateTimeFormat("es-MX", {
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: "UTC"
+});
+function defaultDue(month) {
+  const year = Number(month.slice(0, 4));
+  const m = Number(month.slice(5, 7));
+  return m === 12 ? String(year + 1).padStart(4, "0") + "-01-17" : month.slice(0, 5) + String(m + 1).padStart(2, "0") + "-17";
+}
+function daysLeft(today, due) {
+  const day = (d) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
+  return Math.round((day(due) - day(today)) / 864e5);
+}
+var antesDeAlta = (month, fechaAlta) => !!fechaAlta && month < fechaAlta.slice(0, 7);
+
+// src/saldo.ts
+function previousMonth(month) {
+  const year = Number(month.slice(0, 4));
+  const m = Number(month.slice(5, 7));
+  return m === 1 ? String(year - 1).padStart(4, "0") + "-12" : month.slice(0, 5) + String(m - 1).padStart(2, "0");
+}
+function satPayment(step, isr, receipt, resico) {
+  if (receipt) {
+    const declared = declaredPayment(receipt);
+    return {
+      vat: declared.vat,
+      isr: declared.isr,
+      total: declared.total,
+      declared
+    };
+  }
+  if (!step) return null;
+  const vat = roundPesos(step.payable);
+  const isrPayable = resico && isr ? roundPesos(isr.payable) : null;
+  return { vat, isr: isrPayable, total: vat + (isrPayable ?? 0n), declared: null };
+}
+function asksOpening(noOpening, step, receipts, month) {
+  return noOpening && (!step || step.provisional || !receipts.has(previousMonth(month)));
+}
+function blockingLists(step, isr, resico) {
+  const merge = (a, b) => {
+    const out = [...a];
+    for (const e of b) if (!out.some((m) => m.id === e.id)) out.push(e);
+    return out;
+  };
+  const isrLists = resico && isr ? isr : { missingRate: [], missingTaxes: [] };
+  return {
+    missingRate: merge(step?.close.missingRate ?? [], isrLists.missingRate),
+    missingTaxes: merge(step?.close.missingTaxes ?? [], isrLists.missingTaxes)
+  };
+}
+var moneyOr = (v, empty) => v === null ? empty : money(v, "MXN");
+function saldoSummary(input) {
+  const { month, step, isr, receipt, resico, noOpening, receipts } = input;
+  const name = (m) => monthLabel(m).split(" de ")[0];
+  const pay = satPayment(step, isr, receipt, resico);
+  const declaredFavor = receipt ? declaredCarry(receipt) : null;
+  const favor = pay?.declared ? declaredFavor !== null && !(pay.vat !== null && pay.vat > 0n) ? declaredFavor : 0n : step && step.payable === 0n ? step.computedFavorOut : 0n;
+  const parts = [];
+  if (pay) {
+    parts.push(
+      favor > 0n ? "IVA a favor para " + name(nextMonth(month)) + " " + money(favor, "MXN") : pay.vat === null ? "IVA pendiente" : "IVA " + money(pay.vat, "MXN")
+    );
+    if (pay.declared)
+      parts.push(
+        "ISR " + moneyOr(pay.isr, "\u2014") + (pay.declared.isrDerived ? " (derivado del total)" : "")
+      );
+    else if (resico) parts.push("ISR " + money(pay.isr ?? 0n, "MXN"));
+    else parts.push("ISR sin calcular");
+    if (pay.declared) parts.push("declarado");
+    if (pay.declared && pay.vat === 0n && declaredFavor === null)
+      parts.push("completa el saldo a favor del acuse");
+  }
+  if (step && step.carriedIn > 0n)
+    parts.push(
+      "saldo a favor de " + name(previousMonth(month)) + " " + money(step.carriedIn, "MXN")
+    );
+  if (step?.provisional && !pay?.declared) parts.push("provisional");
+  if (pay && !pay.declared) {
+    const blocking = blockingLists(step, isr, resico);
+    if (blocking.missingRate.length > 0 || blocking.missingTaxes.length > 0)
+      parts.push("faltan datos");
+  }
+  if (step && asksOpening(noOpening, step, receipts, month))
+    parts.push("Captura tu saldo a favor inicial");
+  const paid = receipt?.paid === true && !!receipt.paidOn && !!receipt.folio;
+  const paidIncomplete = receipt?.paid === true && !paid;
+  return {
+    total: pay ? pay.total : null,
+    vat: pay ? pay.vat : null,
+    isr: pay ? pay.isr : null,
+    declared: !!pay?.declared,
+    paid,
+    paidOn: paid ? receipt.paidOn : "",
+    paidIncomplete,
+    parts,
+    empty: !step && !pay ? noOpening ? "Captura tu saldo a favor inicial" : "No hay datos para este mes." : null
+  };
+}
+function pagoDelMes(entries, receipts, settings, month) {
+  const opening = settings.saldoInicial;
+  const desde = opening?.mes ?? "0000-01";
+  const rows = entries.filter((e) => e.issued.slice(0, 7) <= month);
+  const latest = latestByMonth(
+    receipts.filter((r) => r.month >= desde && r.month <= month)
+  );
+  const chain = carryChain(rows, latest, opening, month);
+  return saldoSummary({
+    month,
+    step: chain.steps.find((s) => s.month === month) ?? null,
+    isr: isrClose(rows, month),
+    receipt: latest.get(month),
+    resico: settings.regimen === "626",
+    noOpening: !opening,
+    receipts: latest
+  });
+}
+
+// src/tarjetas.ts
+var MS_DIA = 864e5;
+var pad = (n) => String(n).padStart(2, "0");
+var fechaDe = (y, m, d) => `${y}-${pad(m)}-${pad(d)}`;
+var diasDelMes = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+var parte = (f) => ({ y: +f.slice(0, 4), m: +f.slice(5, 7), d: +f.slice(8, 10) });
+var utc = (f) => Date.UTC(+f.slice(0, 4), +f.slice(5, 7) - 1, +f.slice(8, 10));
+function sumaDias(f, n) {
+  return new Date(utc(f) + n * MS_DIA).toISOString().slice(0, 10);
+}
+function mesMas(y, m, n) {
+  const i = y * 12 + (m - 1) + n;
+  return { y: Math.floor(i / 12), m: i % 12 + 1 };
+}
+var diaDelMes = (y, m, dia) => fechaDe(y, m, Math.min(dia, diasDelMes(y, m)));
+function datosCorte(t) {
+  if (t.corte === void 0 || t.limite === void 0)
+    throw new Error("La tarjeta necesita d\xEDa de corte y d\xEDa l\xEDmite de pago.");
+  return { corte: t.corte, limite: t.limite };
+}
+function periodoQueTermina(t, hasta) {
+  const { corte, limite } = datosCorte(t);
+  const { y, m } = parte(hasta);
+  const ant = mesMas(y, m, -1);
+  const sig = mesMas(y, m, 1);
+  return {
+    desde: sumaDias(diaDelMes(ant.y, ant.m, corte), 1),
+    hasta,
+    fechaLimite: diaDelMes(sig.y, sig.m, limite)
+  };
+}
+function periodoTarjeta(t, hoy) {
+  const { corte } = datosCorte(t);
+  const { y, m } = parte(hoy);
+  let hasta = diaDelMes(y, m, corte);
+  if (hasta > hoy) {
+    const ant = mesMas(y, m, -1);
+    hasta = diaDelMes(ant.y, ant.m, corte);
+  }
+  return periodoQueTermina(t, hasta);
+}
+function periodoPorPagar(t, hoy) {
+  let actual = periodoTarjeta(t, hoy);
+  if (actual.fechaLimite < hoy) {
+    const { corte } = datosCorte(t);
+    const { y, m } = parte(actual.hasta);
+    const sig = mesMas(y, m, 1);
+    return periodoQueTermina(t, diaDelMes(sig.y, sig.m, corte));
+  }
+  for (; ; ) {
+    const { y, m } = parte(actual.hasta);
+    const ant = mesMas(y, m, -1);
+    const previo = periodoQueTermina(t, diaDelMes(ant.y, ant.m, datosCorte(t).corte));
+    if (previo.fechaLimite < hoy) return actual;
+    actual = previo;
+  }
+}
+function bancoTarjeta(t) {
+  const i = ` ${normalizarTexto(t.institucion).replace(/[^a-z0-9]+/g, " ")} `;
+  if (i.includes(" nu ")) return "Nu";
+  if (i.includes(" bbva ")) return "BBVA";
+  if (i.includes(" mercado pago ") || i.includes(" mercadopago ")) return "Mercado Pago";
+  if (i.includes(" banamex ") || i.includes(" citibanamex ")) return "Banamex";
+  return null;
+}
+function aPagarEstimado(t, movs, hoy, unicaDelBanco) {
+  const periodo = periodoPorPagar(t, hoy);
+  const banco = bancoTarjeta(t);
+  let monto = 0n;
+  let avisos = 0;
+  for (const m of movs) {
+    if (m.tipo !== "gasto" || m.monto === null || banco === null || m.banco !== banco) continue;
+    if (m.fecha < periodo.desde || m.fecha > periodo.hasta) continue;
+    if (m.terminacion ? m.terminacion !== t.terminacion : !unicaDelBanco) continue;
+    monto += m.monto;
+    avisos++;
+  }
+  return { monto, periodo, avisos };
+}
+function proximosPagos(cuentas, movs, hoy) {
+  const tarjetas = cuentas.filter((c) => c.tipo === "tarjeta" && c.corte !== void 0 && c.limite !== void 0);
+  return tarjetas.map((tarjeta) => {
+    const banco = bancoTarjeta(tarjeta);
+    const unica = banco !== null && tarjetas.filter((o) => bancoTarjeta(o) === banco).length === 1;
+    const { monto, periodo, avisos } = aPagarEstimado(tarjeta, movs, hoy, unica);
+    return {
+      tarjeta,
+      monto,
+      avisos,
+      fechaLimite: periodo.fechaLimite,
+      dias: Math.round((utc(periodo.fechaLimite) - utc(hoy)) / MS_DIA)
+    };
+  }).sort((a, b) => a.fechaLimite.localeCompare(b.fechaLimite));
+}
+
+// src/sobres.ts
+var CENTAVO = 10000n;
+function reparto(base, impuestos, regla) {
+  const aRepartir = base > impuestos ? base - impuestos : 0n;
+  let repartido = 0n;
+  const porCuenta = regla.map((r, i) => {
+    const ultima = i === regla.length - 1;
+    const monto = ultima ? aRepartir - repartido : aRepartir * BigInt(r.porcentaje) / 100n / CENTAVO * CENTAVO;
+    repartido += monto;
+    return { cuentaId: r.cuentaId, monto };
+  });
+  return { aRepartir, porCuenta };
+}
+function liquidez(asignado, gastosTarjeta) {
+  const monto = asignado - gastosTarjeta;
+  return { monto, tono: monto < 0n ? "Falta dinero" : monto === 0n ? "En ceros" : "Sobra dinero" };
+}
+function sobresDelMes(a) {
+  const ingresos = a.movs.filter((m) => m.fecha.slice(0, 7) === a.mes && m.tipo === "ingreso" && m.monto !== null).reduce((s, m) => s + m.monto, 0n);
+  const impuestos = a.impuestos ?? 0n;
+  const regla = a.reparto ?? [];
+  const { aRepartir, porCuenta } = reparto(ingresos, impuestos, regla);
+  const nombre = (id) => a.cuentas.find((c) => c.id === id)?.nombre ?? "Cuenta borrada";
+  let pareja = 0n;
+  let sinIdentificar = 0n;
+  for (const m of a.movs) {
+    if (m.fecha.slice(0, 7) !== a.mes || m.tipo !== "traspaso" || m.monto === null) continue;
+    if (m.origen === "pareja") pareja += m.monto;
+    else sinIdentificar += m.monto;
+  }
+  sinIdentificar += pareja / 2n;
+  const tarjetas = proximosPagos(a.cuentas, a.movs, a.hoy);
+  const gastosTarjeta = tarjetas.reduce((s, t) => s + t.monto, 0n);
+  const avisosTarjeta = tarjetas.reduce((s, t) => s + t.avisos, 0);
+  const operacion = a.cuentas.find((c) => c.operacion);
+  let liq = null;
+  let liquidezAyuda = "";
+  if (!operacion) liquidezAyuda = "Marca una cuenta como \xABde operaci\xF3n\xBB para ver tu liquidez.";
+  else if (regla.length === 0) liquidezAyuda = "Configura tu reparto para ver tu liquidez.";
+  else {
+    const asignado = porCuenta.find((p) => p.cuentaId === operacion.id)?.monto ?? 0n;
+    liq = { asignado, ...liquidez(asignado, gastosTarjeta) };
+  }
+  return {
+    ingresos,
+    impuestos,
+    impuestosSinCalcular: a.impuestos === null,
+    aRepartir,
+    sinRegla: regla.length === 0,
+    porCuenta: porCuenta.map((p) => ({ cuentaId: p.cuentaId, nombre: nombre(p.cuentaId), debioIr: p.monto })),
+    sinIdentificar,
+    tarjetas,
+    gastosTarjeta,
+    avisosTarjeta,
+    liquidez: liq,
+    liquidezAyuda
+  };
+}
+
+// server/panorama.ts
+var MXN = (v) => money(v, "MXN").replace(/ MXN$/, "");
+var TOP_COMERCIOS = 5;
+var DIAS_SIN_AVISOS = 3;
+var DIAS_ACTIVO = 30;
+function panorama(d, mes) {
+  const movs = movimientosDe(d.avisos, d.settings.reglas, d.acuses);
+  const resumen = resumenMovimientos(movs, mes);
+  const notas = [];
+  const delMes = movs.filter((m) => m.fecha.slice(0, 7) === mes);
+  if (delMes.length === 0) notas.push("No hay movimientos registrados en el mes.");
+  if (resumen.revisar > 0)
+    notas.push(
+      resumen.revisar === 1 ? "1 movimiento por revisar." : `${resumen.revisar} movimientos por revisar.`
+    );
+  const comercios = /* @__PURE__ */ new Map();
+  for (const m of delMes) {
+    if (m.tipo !== "gasto" || m.monto === null || !m.comercio) continue;
+    const c = comercios.get(m.comercio) ?? { monto: 0n, veces: 0 };
+    c.monto += m.monto;
+    c.veces++;
+    comercios.set(m.comercio, c);
+  }
+  const topComercios = [...comercios].map(([comercio, c]) => ({ comercio, ...c })).sort((a, b) => a.monto < b.monto ? 1 : a.monto > b.monto ? -1 : a.comercio.localeCompare(b.comercio)).slice(0, TOP_COMERCIOS).map((c) => ({ comercio: c.comercio, monto: MXN(c.monto), veces: c.veces }));
+  const flujo = flujoLibre(d.facturas, d.acuses, mes);
+  const hayFlujo = flujoTono(flujo) !== "sin";
+  if (flujo.excluded > 0)
+    notas.push(
+      `${flujo.excluded} ${flujo.excluded === 1 ? "factura" : "facturas"} sin tipo de cambio no ${flujo.excluded === 1 ? "cuenta" : "cuentan"} en el flujo libre.`
+    );
+  const mesPago = dueMonth(d.hoy);
+  const pago = pagoDelMes(d.facturas, d.acuses, d.settings, mesPago);
+  const sinPago = d.settings.regimen !== "626" || antesDeAlta(mesPago, d.settings.fechaAlta);
+  const total = sinPago ? null : pago.total;
+  const recibo = d.acuses.find((r) => r.month === mesPago);
+  if (sinPago && d.settings.regimen !== "626")
+    notas.push("Sin r\xE9gimen RESICO (626) no se calcula el pago al SAT.");
+  const tarjetas = proximosPagos(d.settings.finanzas.cuentas, movs, d.hoy).map((t) => ({
+    nombre: t.tarjeta.nombre,
+    monto: MXN(t.monto),
+    fechaLimite: t.fechaLimite,
+    dias: t.dias
+  }));
+  const s = sobresDelMes({
+    cuentas: d.settings.finanzas.cuentas,
+    reparto: d.settings.finanzas.reparto,
+    movs,
+    mes,
+    hoy: d.hoy,
+    impuestos: total
+  });
+  const sobres = s.sinRegla ? null : [
+    ...s.porCuenta.map((c) => ({ cuenta: c.nombre, debio: MXN(c.debioIr), movido: "Sin identificar" })),
+    { cuenta: "Traspasos sin identificar", debio: "\u2014", movido: MXN(s.sinIdentificar) }
+  ];
+  if (!s.sinRegla && s.impuestosSinCalcular) notas.push("El pago al SAT no est\xE1 calculado: el reparto no lo descuenta.");
+  const sinAvisos = [];
+  for (const [banco, fecha] of ultimoAvisoPorBanco(d.avisos)) {
+    if (banco === "Correo" || banco === "Otro") continue;
+    const desde = fecha.slice(0, 10);
+    const dias2 = daysLeft(desde, d.hoy);
+    if (dias2 >= DIAS_SIN_AVISOS && dias2 <= DIAS_ACTIVO) sinAvisos.push({ banco, desde });
+  }
+  sinAvisos.sort((a, b) => a.banco.localeCompare(b.banco));
+  return {
+    mes,
+    ingresos: MXN(resumen.ingresos),
+    gastos: MXN(resumen.gastos),
+    porCategoria: resumen.porCategoria.map((c) => ({ categoria: c.categoria, monto: MXN(c.monto) })),
+    topComercios,
+    flujoLibre: hayFlujo ? MXN(aCentavos(flujo.libre)) : null,
+    pagoSat: {
+      total: total === null ? null : MXN(total),
+      vence: recibo?.dueDate || defaultDue(mesPago)
+    },
+    tarjetas,
+    sobres,
+    liquidez: s.liquidez ? { monto: MXN(s.liquidez.monto), tono: s.liquidez.tono } : null,
+    revisar: resumen.revisar,
+    sinAvisos,
+    avisos: notas
+  };
+}
+
+// server/alertas.ts
+var DIAS_AVISO = 3;
+var diasTexto = (d) => d <= 0 ? "hoy" : d === 1 ? "ma\xF1ana" : `en ${d} d\xEDas`;
+function alertasDelDia(datos, hoy) {
+  const p = panorama({ ...datos, hoy }, hoy.slice(0, 7));
+  const alertas = [];
+  for (const t of p.tarjetas)
+    if (t.dias <= DIAS_AVISO)
+      alertas.push(`Tarjeta ${t.nombre}: vence ${diasTexto(t.dias)} (${t.fechaLimite}), a pagar ${t.monto}.`);
+  const dias2 = daysLeft(hoy, p.pagoSat.vence);
+  if (p.pagoSat.total !== null && dias2 >= 0 && dias2 <= DIAS_AVISO)
+    alertas.push(`Pago al SAT: vence ${diasTexto(dias2)} (${p.pagoSat.vence}), estimado ${p.pagoSat.total}.`);
+  for (const s of p.sinAvisos)
+    alertas.push(`${s.banco} no manda avisos desde el ${s.desde}. Revisa que las notificaciones sigan activas.`);
+  if (p.liquidez?.tono === "Falta dinero")
+    alertas.push(`Liquidez negativa: te faltan ${p.liquidez.monto.replace(/[-−]/, "")} entre tus cuentas y lo que debes pagar.`);
+  if (p.revisar > 0)
+    alertas.push(p.revisar === 1 ? "Tienes 1 movimiento por revisar." : `Tienes ${p.revisar} movimientos por revisar.`);
+  return alertas;
+}
+function ventanaAvisos(hoy) {
+  const y = +hoy.slice(0, 4);
+  const m = +hoy.slice(5, 7) - 3;
+  const d = new Date(Date.UTC(y, m, 1));
+  return { desde: d.toISOString().slice(0, 7), hasta: hoy.slice(0, 7) };
+}
+var mesAnterior = (hoy) => new Date(Date.UTC(+hoy.slice(0, 4), +hoy.slice(5, 7) - 2, 1)).toISOString().slice(0, 7);
+async function correrDiario(hoy, deps) {
+  const datos = await deps.cargarDatos(hoy);
+  const mensajes = [];
+  const alertas = alertasDelDia(datos, hoy);
+  if (alertas.length) mensajes.push(["Alertas de hoy", ...alertas.map((a) => `- ${a}`)].join("\n"));
+  if (hoy.slice(8, 10) === "02") mensajes.push(await deps.informe(datos, mesAnterior(hoy)));
+  for (const m of mensajes) await deps.enviar(m);
+  return mensajes;
+}
+
+// server/consejero.ts
+var MODELO = "claude-opus-5-5";
+var MAX_VUELTAS = 8;
+var MAX_FILAS = 100;
+var SISTEMA = `Eres el consejero financiero personal del due\xF1o de miconta, una app de contabilidad para una persona en el RESICO en M\xE9xico. Hablas en espa\xF1ol de M\xE9xico, directo y honesto: si la est\xE1 regando, d\xEDselo con respeto, y si va bien, tambi\xE9n.
+
+Cifras:
+- Toda cifra que digas debe venir de una herramienta. Consulta las herramientas antes de responder cualquier pregunta sobre su dinero, aunque creas saber la respuesta.
+- Copia cada monto tal como lo da la herramienta, con signo de pesos y centavos (por ejemplo $1,234.50). No sumes, no restes, no promedies ni redondees por tu cuenta: si necesitas un total o una diferencia, usa la herramienta que ya lo trae (panorama trae totalTarjetas; movimientos trae suma; comparar trae la diferencia entre meses). Si ninguna lo trae, da las partes sin sumarlas.
+- Si no hay datos para lo que te preguntan (por ejemplo, un mes sin movimientos ni facturas), dilo claramente y no inventes cifras ni supongas. En un mes sin movimientos no saques conclusiones de sus sobres ni de su liquidez.
+- El pago al SAT y las tarjetas por pagar del panorama son los de hoy, sin importar el mes que consultes.
+- "Este mes" es el mes de la fecha de hoy que te doy. Los meses van en formato AAAA-MM.
+
+Criterios:
+- Los traspasos entre cuentas propias y los pagos al SAT no son gastos; no los cuentes ni los critiques como gasto.
+- El efectivo cobrado sin factura debe ir en la factura global (LISR 113-G); si aparece, recu\xE9rdalo y recomienda confirmarlo con su contador. No des asesor\xEDa legal ni fiscal definitiva.
+- Los movimientos "por revisar" no cuentan en las cifras hasta que el due\xF1o los corrija; si hay, menci\xF3nalo.
+
+Formato: respuestas cortas para Telegram, de m\xE1ximo 1500 caracteres, en texto plano: sin tablas Markdown, sin encabezados y sin asteriscos para negritas. Puedes usar guiones para listas.`;
+var MES = { type: "string", description: "Mes en formato AAAA-MM, por ejemplo 2026-12." };
+var TIPOS2 = ["gasto", "ingreso", "traspaso", "impuestos", "ignorado", "revisar"];
+var HERRAMIENTAS = [
+  {
+    name: "panorama",
+    description: "Foto del mes: ingresos y gastos de los avisos bancarios, gastos por categor\xEDa, comercios con m\xE1s gasto, flujo libre, pr\xF3ximo pago al SAT con su fecha, tarjetas por pagar con fecha l\xEDmite y su total, sobres, liquidez, movimientos por revisar, bancos sin avisos y avisos. \xDAsala primero para casi cualquier pregunta.",
+    input_schema: {
+      type: "object",
+      properties: { mes: MES },
+      required: ["mes"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "movimientos",
+    description: `Movimientos bancarios del mes, del m\xE1s reciente al m\xE1s antiguo, con filtros opcionales (m\xE1ximo ${MAX_FILAS} filas). Trae cu\xE1ntos se encontraron y la suma por tipo de todos los encontrados.`,
+    input_schema: {
+      type: "object",
+      properties: {
+        mes: MES,
+        tipo: { type: "string", enum: TIPOS2, description: "Tipo de movimiento." },
+        categoria: { type: "string", description: `Categor\xEDa de gasto: ${CATEGORIAS.join(", ")}.` },
+        texto: { type: "string", description: "Texto a buscar en el comercio o en el aviso." }
+      },
+      required: ["mes"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "facturas",
+    description: "Facturas (CFDI) emitidas en el mes: totales de ventas y compras por moneda (sin canceladas ni gastos del extranjero) y una fila por factura con fecha, tipo, total, IVA y estado de pago. No incluye RFC ni nombres.",
+    input_schema: {
+      type: "object",
+      properties: { mes: MES },
+      required: ["mes"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "comparar",
+    description: "Compara dos meses: ingresos, gastos, flujo libre y gastos por categor\xEDa de cada uno, y la diferencia ya calculada (mesB \u2212 mesA).",
+    input_schema: {
+      type: "object",
+      properties: { mesA: MES, mesB: MES },
+      required: ["mesA", "mesB"],
+      additionalProperties: false
+    }
+  }
+];
+var MXN2 = (v) => money(v, "MXN").replace(/ MXN$/, "");
+var enMoneda = (v, moneda) => moneda === "MXN" ? MXN2(v) : money(v, moneda);
+var mesValido2 = (v) => typeof v === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
+var texto = (v) => typeof v === "string" ? v.trim() : "";
+function herramientaMovimientos(movs, input, mes) {
+  const tipo = texto(input.tipo);
+  if (tipo && !TIPOS2.includes(tipo)) return { error: "Tipo inv\xE1lido" };
+  const categoria = normalizarTexto(texto(input.categoria));
+  const buscar = normalizarTexto(texto(input.texto));
+  const encontrados = movs.filter(
+    (m) => m.fecha.slice(0, 7) === mes && (!tipo || m.tipo === tipo) && (!categoria || normalizarTexto(m.categoria) === categoria) && (!buscar || normalizarTexto(`${m.comercio} ${m.texto}`).includes(buscar))
+  );
+  const sumas = /* @__PURE__ */ new Map();
+  for (const m of encontrados) if (m.monto !== null) sumas.set(m.tipo, (sumas.get(m.tipo) ?? 0n) + m.monto);
+  return {
+    mes,
+    encontrados: encontrados.length,
+    recortado: encontrados.length > MAX_FILAS,
+    suma: Object.fromEntries([...sumas].map(([t, v]) => [t, MXN2(v)])),
+    filas: encontrados.slice(0, MAX_FILAS).map((m) => ({
+      fecha: m.fecha,
+      banco: m.banco,
+      tipo: m.tipo,
+      monto: m.monto === null ? null : MXN2(m.monto),
+      comercio: m.comercio,
+      categoria: m.categoria
+    }))
+  };
+}
+function herramientaFacturas(facturas, mes) {
+  const delMes = facturas.filter((e) => e.issued.slice(0, 7) === mes).sort((a, b) => a.issued < b.issued ? -1 : a.issued > b.issued ? 1 : 0);
+  const cuentan = (e) => !isCancelled(e) && !isForeign(e);
+  const ventas = delMes.filter((e) => e.direction === "venta");
+  const compras = delMes.filter((e) => e.direction === "compra");
+  return {
+    mes,
+    ventas: { facturas: ventas.filter(cuentan).length, total: totals(ventas) },
+    compras: { facturas: compras.filter(cuentan).length, total: totals(compras) },
+    canceladas: delMes.filter(isCancelled).length,
+    extranjero: foreignTotals(compras),
+    recortado: delMes.length > MAX_FILAS,
+    // Sin emisor, receptor ni conceptos: nada de RFC ni nombres de personas.
+    filas: delMes.slice(0, MAX_FILAS).map((e) => {
+      const d = e.details;
+      return {
+        fecha: e.issued,
+        tipo: e.direction,
+        documento: d.cfdiType === "E" ? "Nota de cr\xE9dito" : "Factura",
+        total: enMoneda(units(d.total), d.currency),
+        iva: d.vat ? enMoneda(units(d.vat), d.currency) : "pendiente",
+        pago: e.payment,
+        cancelada: isCancelled(e),
+        extranjero: isForeign(e),
+        linea: lineaLabel(e)
+      };
+    })
+  };
+}
+function resumenDe(d, movs, mes) {
+  const r = resumenMovimientos(movs, mes);
+  const f = flujoLibre(d.facturas, d.acuses, mes);
+  const libre = flujoTono(f) === "sin" ? null : aCentavos(f.libre);
+  return { mes, r, libre };
+}
+function herramientaComparar(d, movs, mesA, mesB) {
+  const a = resumenDe(d, movs, mesA);
+  const b = resumenDe(d, movs, mesB);
+  const vista = (x) => ({
+    mes: x.mes,
+    ingresos: MXN2(x.r.ingresos),
+    gastos: MXN2(x.r.gastos),
+    flujoLibre: x.libre === null ? null : MXN2(x.libre),
+    porCategoria: x.r.porCategoria.map((c) => ({ categoria: c.categoria, monto: MXN2(c.monto) }))
+  });
+  const catA = new Map(a.r.porCategoria.map((c) => [c.categoria, c.monto]));
+  const catB = new Map(b.r.porCategoria.map((c) => [c.categoria, c.monto]));
+  const categorias = [.../* @__PURE__ */ new Set([...catA.keys(), ...catB.keys()])].sort((x, y) => x.localeCompare(y));
+  return {
+    mesA: vista(a),
+    mesB: vista(b),
+    diferencia: {
+      nota: "mesB \u2212 mesA",
+      ingresos: MXN2(b.r.ingresos - a.r.ingresos),
+      gastos: MXN2(b.r.gastos - a.r.gastos),
+      flujoLibre: a.libre === null || b.libre === null ? null : MXN2(b.libre - a.libre),
+      porCategoria: categorias.map((categoria) => {
+        const x = catA.get(categoria) ?? 0n;
+        const y = catB.get(categoria) ?? 0n;
+        return { categoria, mesA: MXN2(x), mesB: MXN2(y), diferencia: MXN2(y - x) };
+      })
+    }
+  };
+}
+function ejecutarHerramienta(nombre, input, datos) {
+  const i = input && typeof input === "object" ? input : {};
+  const movs = () => movimientosDe(datos.avisos, datos.settings.reglas, datos.acuses);
+  switch (nombre) {
+    case "panorama": {
+      if (!mesValido2(i.mes)) return { error: "Mes inv\xE1lido" };
+      const tarjetas = proximosPagos(datos.settings.finanzas.cuentas, movs(), datos.hoy);
+      return { ...panorama(datos, i.mes), totalTarjetas: MXN2(tarjetas.reduce((s, t) => s + t.monto, 0n)) };
+    }
+    case "movimientos":
+      if (!mesValido2(i.mes)) return { error: "Mes inv\xE1lido" };
+      return herramientaMovimientos(movs(), i, i.mes);
+    case "facturas":
+      if (!mesValido2(i.mes)) return { error: "Mes inv\xE1lido" };
+      return herramientaFacturas(datos.facturas, i.mes);
+    case "comparar":
+      if (!mesValido2(i.mesA) || !mesValido2(i.mesB)) return { error: "Mes inv\xE1lido" };
+      return herramientaComparar(datos, movs(), i.mesA, i.mesB);
+    default:
+      return { error: "Herramienta desconocida" };
+  }
+}
+var NO_TERMINE = "No pude terminar el an\xE1lisis; intenta una pregunta m\xE1s concreta.";
+var INCOMPLETA = "La respuesta qued\xF3 incompleta; intenta una pregunta m\xE1s concreta.";
+var RECHAZO = "No puedo ayudarte con eso. Intenta preguntarlo de otra forma, sobre tus gastos, ingresos, tarjetas o impuestos.";
+var VACIA = "No tengo una respuesta para eso; intenta preguntarlo de otra forma.";
+var esError = (v) => !!v && typeof v === "object" && "error" in v;
+async function responder(pregunta, historial, datos, cliente) {
+  const inicio = historial.findIndex((t) => t.rol === "usuario");
+  const previos = inicio < 0 ? [] : historial.slice(inicio);
+  const messages = [
+    ...previos.map(
+      (t) => ({
+        role: t.rol === "usuario" ? "user" : "assistant",
+        content: t.texto
+      })
+    ),
+    { role: "user", content: pregunta }
+  ];
+  const herramientas = [];
+  for (let vuelta = 0; vuelta < MAX_VUELTAS; vuelta++) {
+    const r = await cliente.beta.messages.create({
+      model: MODELO,
+      max_tokens: 16e3,
+      thinking: { type: "adaptive" },
+      output_config: { effort: "medium" },
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      system: [
+        { type: "text", text: SISTEMA },
+        { type: "text", text: `Hoy es ${datos.hoy}.` }
+      ],
+      tools: HERRAMIENTAS,
+      messages
+    });
+    if (r.stop_reason === "refusal") return { texto: RECHAZO, herramientas };
+    if (r.stop_reason === "max_tokens") return { texto: INCOMPLETA, herramientas };
+    const usos = r.content.filter((b) => b.type === "tool_use");
+    if (r.stop_reason !== "tool_use" || usos.length === 0) {
+      const t = r.content.flatMap((b) => b.type === "text" ? [b.text] : []).join("").trim();
+      return { texto: t || VACIA, herramientas };
+    }
+    messages.push({ role: "assistant", content: r.content });
+    messages.push({
+      role: "user",
+      content: usos.map((u) => {
+        herramientas.push(u.name);
+        const salida = ejecutarHerramienta(u.name, u.input, datos);
+        return {
+          type: "tool_result",
+          tool_use_id: u.id,
+          content: JSON.stringify(salida),
+          ...esError(salida) ? { is_error: true } : {}
+        };
+      })
+    });
+  }
+  return { texto: NO_TERMINE, herramientas };
+}
+async function informeMensual(datos, mes, cliente) {
+  const pregunta = `Escribe mi informe del mes ${mes}. Usa la herramienta panorama de ${mes} y comp\xE1ralo con el mes anterior usando comparar. Dime c\xF3mo me fue, en qu\xE9 se me fue el dinero, qu\xE9 tengo por pagar (tarjetas y SAT) y uno o dos consejos concretos. Si no hay datos del mes, dilo.`;
+  return (await responder(pregunta, [], datos, cliente)).texto;
+}
+
+// server/telegram.ts
+import { timingSafeEqual } from "node:crypto";
+var TROZO = 4e3;
+var MAX_HISTORIAL = 8 * 1024;
+function secretoIgual(recibido, esperado) {
+  const a = Buffer.from(recibido ?? "");
+  const b = Buffer.from(esperado);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+function faltante(env, nombres) {
+  return nombres.find((n) => !env[n]) ?? null;
+}
+function hoyMexico(ahora = /* @__PURE__ */ new Date()) {
+  return new Date(ahora.getTime() - 6 * 36e5).toISOString().slice(0, 10);
+}
+function trozos(texto2) {
+  const r = [];
+  let i = 0;
+  while (i < texto2.length) {
+    let fin = Math.min(i + TROZO, texto2.length);
+    if (fin < texto2.length) {
+      const u = texto2.charCodeAt(fin - 1);
+      if (u >= 55296 && u <= 56319) fin--;
+    }
+    r.push(texto2.slice(i, fin));
+    i = fin;
+  }
+  return r.length ? r : [""];
+}
+async function enviarTelegram(token, chatId, texto2, fetchImpl = fetch) {
+  for (const parte2 of trozos(texto2)) {
+    const res = await fetchImpl(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, text: parte2 })
+    });
+    if (!res.ok) throw new Error(`Telegram rechaz\xF3 el mensaje (HTTP ${res.status}).`);
+  }
+}
+
+// api-src/consejero/diario.ts
+var VARIABLES = [
+  "CRON_SECRET",
+  "TELEGRAM_BOT_TOKEN",
+  "TELEGRAM_CHAT_ID",
+  "ANTHROPIC_API_KEY",
+  "APPWRITE_ENDPOINT",
+  "APPWRITE_PROJECT_ID",
+  "APPWRITE_API_KEY",
+  "MICONTA_USER_ID"
+];
+var json = (cuerpo, status) => new Response(JSON.stringify(cuerpo), { status, headers: { "Content-Type": "application/json" } });
+async function GET(req) {
+  const falta = faltante(process.env, VARIABLES);
+  if (falta) return json({ error: `Falta configurar ${falta}.` }, 500);
+  const e = process.env;
+  const auth = req.headers.get("authorization") ?? "";
+  if (!secretoIgual(auth, `Bearer ${e.CRON_SECRET}`)) return json({ error: "No autorizado." }, 401);
+  const env = {
+    endpoint: e.APPWRITE_ENDPOINT,
+    project: e.APPWRITE_PROJECT_ID,
+    key: e.APPWRITE_API_KEY,
+    userId: e.MICONTA_USER_ID
+  };
+  const cliente = new Anthropic({ apiKey: e.ANTHROPIC_API_KEY });
+  waitUntil(
+    correrDiario(hoyMexico(), {
+      cargarDatos: (hoy) => {
+        const { desde, hasta } = ventanaAvisos(hoy);
+        return cargarDatos(env, desde, hasta, hoy);
+      },
+      informe: (datos, mes) => informeMensual(datos, mes, cliente),
+      enviar: (texto2) => enviarTelegram(e.TELEGRAM_BOT_TOKEN, e.TELEGRAM_CHAT_ID, texto2)
+    }).catch((err) => console.error("Diario:", err instanceof Error ? err.message : "error desconocido"))
+  );
+  return json({ ok: true }, 200);
+}
+export {
+  GET
+};
