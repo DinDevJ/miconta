@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Copy, Info, KeyRound, Pencil, Plus, Trash2, X } from 'lucide-react'
-import { saveSettings } from './api'
+import { listMovimientos, saveSettings } from './api'
+import { ultimoAvisoPorBanco, type Aviso, type Banco } from './movimientos'
 import { TemaSelector } from './Tema'
 import {
   message,
@@ -27,6 +28,163 @@ import {
 } from './settings'
 
 const API_URL = 'https://miconta.danaus.dev/api/v1/facturas'
+const AVISOS_URL = 'https://miconta.danaus.dev/api/v1/movimientos'
+const MCP_URL = 'https://miconta.danaus.dev/api/mcp'
+
+const previousMonth = (m: string) => {
+  const d = new Date(m + '-15T12:00:00')
+  d.setMonth(d.getMonth() - 1)
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')
+}
+
+// The latest notice per bank in the current and the previous month.
+function UltimosAvisos() {
+  const [bancos, setBancos] = useState<Map<Banco, string> | null>(null),
+    [error, setError] = useState(false)
+  useEffect(() => {
+    let active = true
+    const mes = today().slice(0, 7)
+    Promise.all([listMovimientos(mes), listMovimientos(previousMonth(mes))])
+      .then(([a, b]) => {
+        const todos: Aviso[] = [...a, ...b]
+        if (active) setBancos(ultimoAvisoPorBanco(todos))
+      })
+      .catch(() => active && setError(true))
+    return () => {
+      active = false
+    }
+  }, [])
+  if (error) return <p className="hint">No pude leer los avisos recibidos.</p>
+  if (!bancos) return <p className="hint">Buscando avisos…</p>
+  if (bancos.size === 0) return <p className="hint">Aún no llegan avisos del celular.</p>
+  return (
+    <ul className="hint mov-ultimos">
+      {[...bancos].map(([banco, fecha]) => (
+        <li key={banco}>
+          Último aviso de {banco}: {fecha}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+// A token that is shown once and then only as "active since": the same
+// pattern as the Muse token, for the phone notices and the Claude connector.
+function TokenSection({
+  title,
+  help,
+  field,
+  userId,
+  settings,
+  saved,
+  url,
+  revokeText,
+  children,
+}: {
+  title: string
+  help: string
+  field: 'notifToken' | 'mcpToken'
+  userId: string
+  settings: Settings
+  saved: (s: Settings) => void
+  url: string
+  revokeText: string
+  children: ReactNode
+}) {
+  const [shown, setShown] = useState(''),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState(''),
+    [copied, setCopied] = useState('')
+  const current = settings[field]
+  async function generate() {
+    if (current && !confirm('Al generar uno nuevo, el token anterior dejará de funcionar. ¿Continuar?'))
+      return
+    setBusy(true)
+    setError('')
+    setCopied('')
+    try {
+      const { token, hash } = await createToken(userId)
+      saved(await saveSettings({ [field]: { hash, creado: today() } }))
+      setShown(token)
+    } catch (e) {
+      setError(message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function revoke() {
+    if (!confirm(revokeText)) return
+    setBusy(true)
+    setError('')
+    try {
+      saved(await saveSettings({ [field]: null }))
+      setShown('')
+    } catch (e) {
+      setError(message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function copy(key: string, text: string) {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(key)
+    } catch {
+      setError('No se pudo copiar; selecciónalo y cópialo a mano.')
+    }
+  }
+  return (
+    <section className="panel">
+      <h2>{title}</h2>
+      <p className="help">{help}</p>
+      {current ? (
+        <>
+          <p>Token activo desde {current.creado}</p>
+          <div className="platform-actions">
+            <button className="secondary" disabled={busy} onClick={revoke}>
+              Revocar
+            </button>
+            <button className="secondary" disabled={busy} onClick={generate}>
+              <KeyRound size={15} />
+              Generar uno nuevo
+            </button>
+          </div>
+        </>
+      ) : (
+        <button className="primary" disabled={busy} onClick={generate}>
+          <KeyRound size={15} />
+          Generar token
+        </button>
+      )}
+      {shown && (
+        <div className="token-box">
+          <p className="notice" role="status">
+            Guárdalo ahora; no se volverá a mostrar
+          </p>
+          <code>{shown}</code>
+          <button className="secondary" onClick={() => copy('token', shown)}>
+            <Copy size={15} />
+            {copied === 'token' ? 'Copiado' : 'Copiar'}
+          </button>
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <div className="token-box">
+        <h3>Datos de conexión</h3>
+        <code>{url}</code>
+        <button className="secondary" onClick={() => copy('url', url)}>
+          <Copy size={15} />
+          {copied === 'url' ? 'Copiado' : 'Copiar URL'}
+        </button>
+      </div>
+      {children}
+    </section>
+  )
+}
 
 // An ordered list of names edited in place and saved as a whole (platforms,
 // business lines).
@@ -809,6 +967,44 @@ export function SettingsPanel({
           </button>
         </div>
       </section>
+      <TokenSection
+        title="Avisos del celular"
+        help="Sirve para que la app Message487 de tu Android envíe a miconta los avisos de tus bancos. Solo se muestra una vez: pégalo en Message487 en cuanto lo generes."
+        field="notifToken"
+        userId={userId}
+        settings={settings}
+        saved={saved}
+        url={AVISOS_URL}
+        revokeText="¿Revocar el token? El celular dejará de poder enviar avisos."
+      >
+        <ol className="steps-list">
+          <li>Instala Message487 en el celular por ADB.</li>
+          <li>
+            Elige las apps de tus bancos: Nu (com.nu.production), BBVA México
+            (com.bancomer.mbanking) y Mercado Pago (com.mercadopago.wallet).
+          </li>
+          <li>Pega la URL y el token de arriba.</li>
+          <li>Pon en 0 la ventana de duplicados.</li>
+        </ol>
+        <UltimosAvisos />
+      </TokenSection>
+
+      <TokenSection
+        title="Consejero (Claude)"
+        help="Sirve para que Claude consulte tus finanzas y te aconseje. Solo se muestra una vez: pégalo en Claude en cuanto lo generes."
+        field="mcpToken"
+        userId={userId}
+        settings={settings}
+        saved={saved}
+        url={MCP_URL}
+        revokeText="¿Revocar el token? Claude dejará de poder consultar tus finanzas."
+      >
+        <p className="hint">
+          En Claude: Configuración › Conectores › Agregar conector personalizado,
+          autenticación «Authorization: Bearer».
+        </p>
+      </TokenSection>
+
       <section className="panel">
         <h2>Apariencia</h2>
         <p className="hint">

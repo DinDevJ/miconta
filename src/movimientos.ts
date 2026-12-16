@@ -355,3 +355,32 @@ export function ultimoAvisoPorBanco(avisos: Aviso[]): Map<Banco, string> {
   }
   return out
 }
+
+// ---------------------------------------------------------------- pantalla
+
+// Las reglas viven en `prefs.movimientos.reglas`. El cambio se aplica a lo
+// guardado ahora (no a la copia en memoria) y el resto de las llaves se queda.
+export function prefsConReglas(
+  prefs: unknown,
+  cambio: (r: Regla[]) => Regla[],
+): Record<string, unknown> {
+  const guardado = prefs && typeof prefs === 'object' ? (prefs as Record<string, unknown>) : {}
+  const mov =
+    guardado.movimientos && typeof guardado.movimientos === 'object'
+      ? (guardado.movimientos as Record<string, unknown>)
+      : {}
+  return { ...guardado, movimientos: { ...mov, reglas: cambio(readReglas(mov.reglas)) } }
+}
+
+export type FiltroMov = 'todos' | 'revisar' | 'gastos' | 'ingresos' | 'traspasos'
+
+const TIPO_FILTRO: Record<Exclude<FiltroMov, 'todos'>, TipoMov> = {
+  revisar: 'revisar',
+  gastos: 'gasto',
+  ingresos: 'ingreso',
+  traspasos: 'traspaso',
+}
+
+export function filtrarMovimientos<T extends { tipo: TipoMov }>(movs: T[], filtro: FiltroMov): T[] {
+  return filtro === 'todos' ? movs : movs.filter((m) => m.tipo === TIPO_FILTRO[filtro])
+}

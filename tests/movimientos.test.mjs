@@ -13,6 +13,8 @@ import {
   reglaError,
   normalizarTexto,
   CATEGORIAS,
+  prefsConReglas,
+  filtrarMovimientos,
 } from '../src/movimientos.ts'
 
 const NU = 'com.nu.production'
@@ -298,4 +300,29 @@ test('readReglas y reglaError', () => {
 
 test('normalizarTexto', () => {
   assert.equal(normalizarTexto('  ÚBER   Eats\tMX '), 'uber eats mx')
+})
+
+test('prefsConReglas aplica el cambio a lo guardado y conserva el resto', () => {
+  const guardado = {
+    rfc: 'X',
+    movimientos: { reglas: [{ texto: 'oxxo', categoria: 'Comida' }], otro: 1 },
+  }
+  const r = prefsConReglas(guardado, (l) => [...l, { texto: 'uber', tipo: 'gasto' }])
+  assert.equal(r.rfc, 'X')
+  assert.equal(r.movimientos.otro, 1)
+  assert.deepEqual(r.movimientos.reglas, [
+    { texto: 'oxxo', categoria: 'Comida' },
+    { texto: 'uber', tipo: 'gasto' },
+  ])
+  assert.deepEqual(prefsConReglas(null, (l) => l).movimientos.reglas, [])
+})
+
+test('filtrarMovimientos reparte por tipo', () => {
+  const m = (tipo) => ({ tipo })
+  const lista = [m('gasto'), m('ingreso'), m('traspaso'), m('revisar'), m('ignorado')]
+  assert.equal(filtrarMovimientos(lista, 'todos').length, 5)
+  assert.deepEqual(filtrarMovimientos(lista, 'revisar').map((x) => x.tipo), ['revisar'])
+  assert.deepEqual(filtrarMovimientos(lista, 'gastos').map((x) => x.tipo), ['gasto'])
+  assert.deepEqual(filtrarMovimientos(lista, 'ingresos').map((x) => x.tipo), ['ingreso'])
+  assert.deepEqual(filtrarMovimientos(lista, 'traspasos').map((x) => x.tipo), ['traspaso'])
 })

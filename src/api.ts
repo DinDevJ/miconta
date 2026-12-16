@@ -31,6 +31,7 @@ import {
 import { paymentDefaults, paymentPatch, recoveredPayment } from './cierre'
 import { readSettings, type Settings } from './settings'
 import { prefsConFinanzas, type Finanzas } from './finanzas'
+import { prefsConReglas, type Aviso, type Correccion, type Regla } from './movimientos'
 import { importZip, zipInvoice, type ZipSummary } from './masivo'
 import {
   complementName,
@@ -475,6 +476,8 @@ export async function saveSettings(patch: Partial<Settings>): Promise<Settings> 
   const merged: Record<string, unknown> = { ...stored, ...patch }
   if (patch.apiToken === null) delete merged.apiToken
   if (patch.saldoInicial === null) delete merged.saldoInicial
+  if (patch.notifToken === null) delete merged.notifToken
+  if (patch.mcpToken === null) delete merged.mcpToken
   await account.updatePrefs({ prefs: merged })
   return readSettings(merged)
 }
@@ -484,6 +487,14 @@ export async function saveFinanzas(
   cambio: (f: Finanzas) => Finanzas,
 ): Promise<Settings> {
   const merged = prefsConFinanzas(await account.getPrefs(), cambio)
+  await account.updatePrefs({ prefs: merged })
+  return readSettings(merged)
+}
+// Same as `saveFinanzas`, for the movement rules (`prefs.movimientos.reglas`).
+export async function saveReglas(
+  cambio: (r: Regla[]) => Regla[],
+): Promise<Settings> {
+  const merged = prefsConReglas(await account.getPrefs(), cambio)
   await account.updatePrefs({ prefs: merged })
   return readSettings(merged)
 }
@@ -703,4 +714,54 @@ export async function setReceiptPayment(
   p: { paid: boolean; paidOn: string; folio: string },
 ) {
   await db.updateRow({ ...receiptTable, rowId, data: { ...p } })
+}
+
+// Bank notices posted by the phone (table `movimientos`). The rows belong to
+// their owner through row security; only `payload` and `estado` are edited.
+const movimientosTable = { databaseId: table.databaseId, tableId: 'movimientos' }
+function rowAviso(row: Models.DefaultRow): Aviso {
+  return {
+    id: row.$id,
+    month: row.month,
+    fecha: row.fecha,
+    fuente: row.fuente,
+    estado: row.estado === 'revisado' ? 'revisado' : 'nuevo',
+    payload: JSON.parse(row.payload),
+  }
+}
+export async function listMovimientos(month: string): Promise<Aviso[]> {
+  const result: Aviso[] = []
+  let cursor = ''
+  for (;;) {
+    const queries = [
+      Query.equal('month', month),
+      Query.orderAsc('$id'),
+      Query.limit(100),
+    ]
+    if (cursor) queries.push(Query.cursorAfter(cursor))
+    const { rows } = await db.listRows({ ...movimientosTable, queries, total: false })
+    for (const row of rows) result.push(rowAviso(row))
+    if (rows.length < 100) break
+    cursor = rows[rows.length - 1].$id
+  }
+  return result.sort(
+    (a, b) => b.fecha.localeCompare(a.fecha) || a.id.localeCompare(b.id),
+  )
+}
+// Saves (or, with null, removes) the user's correction and marks the notice
+// as reviewed. Applied to the stored payload, not to this tab's copy.
+export async function corregirMovimiento(
+  a: Aviso,
+  c: Correccion | null,
+): Promise<Aviso> {
+  const stored = await db.getRow({ ...movimientosTable, rowId: a.id })
+  const payload = JSON.parse(stored.payload)
+  if (c) payload.correccion = c
+  else delete payload.correccion
+  const row = await db.updateRow({
+    ...movimientosTable,
+    rowId: a.id,
+    data: { payload: JSON.stringify(payload), estado: 'revisado' },
+  })
+  return rowAviso(row)
 }

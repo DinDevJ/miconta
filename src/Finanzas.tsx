@@ -29,6 +29,7 @@ import {
 } from './finanzas'
 import { fullDate, lastMonths, pesos } from './inicio'
 import { Modal } from './ImportDialog'
+import { Movimientos } from './Movimientos'
 import { message, money, monthLabel, today, units } from './model'
 import { comparacionMotivo, esProvisional, moneyOr } from './saldo'
 import type { Settings } from './settings'
@@ -542,6 +543,7 @@ export function Finanzas({
           </section>
         </div>
       )}
+      <Movimientos settings={settings} saved={saved} />
       {editing && (
         <CuentaDialog
           finanzas={finanzas}
