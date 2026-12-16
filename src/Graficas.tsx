@@ -485,3 +485,43 @@ export function Evolucion({ data }: { data: Total[] }) {
     </div>
   )
 }
+
+type Categoria = { categoria: string; monto: number }
+
+// Gastos del mes por categoría, de los avisos del celular (horizontal: los
+// nombres pueden ser largos).
+export function GastosCategoria({ data }: { data: Categoria[] }) {
+  return (
+    <div className="g-plot">
+      <Leyenda items={[{ name: 'Gastos', color: 'var(--s2)' }]} />
+      <ResponsiveContainer width="100%" height={40 + data.length * 36}>
+        <BarChart data={data} layout="vertical" margin={{ top: 0, right: 8, bottom: 0, left: 0 }}>
+          <CartesianGrid horizontal={false} stroke="var(--line)" />
+          <XAxis type="number" {...axis} tickFormatter={axisPesos} />
+          <YAxis
+            type="category"
+            dataKey="categoria"
+            {...axis}
+            axisLine={false}
+            width={112}
+            tickFormatter={shortName}
+          />
+          <Tooltip
+            cursor={{ fill: 'var(--surface-2)' }}
+            content={({ active, payload }) => {
+              const d = payload?.[0]?.payload as Categoria | undefined
+              if (!active || !d) return null
+              return (
+                <Tip
+                  title={d.categoria}
+                  rows={[{ name: 'Gastos', value: pesos.format(d.monto), color: 'var(--s2)' }]}
+                />
+              )
+            }}
+          />
+          <Bar dataKey="monto" name="Gastos" fill="var(--s2)" radius={[0, 4, 4, 0]} maxBarSize={18} />
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  )
+}

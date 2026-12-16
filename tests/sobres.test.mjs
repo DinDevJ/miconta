@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { reparto, liquidez } from '../src/sobres.ts'
+import { reparto, liquidez, sobresDelMes, chipVencimiento } from '../src/sobres.ts'
+import { conReparto } from '../src/finanzas.ts'
 
 const M = 1000000n
 const regla = [
@@ -43,4 +44,95 @@ test('liquidez compara lo asignado con las tarjetas', () => {
   assert.deepEqual(liquidez(5000n * M, 5000n * M), { monto: 0n, tono: 'En ceros' })
   assert.deepEqual(liquidez(5000n * M, 6000n * M), { monto: -1000n * M, tono: 'Falta dinero' })
   assert.deepEqual(liquidez(6000n * M, 5000n * M), { monto: 1000n * M, tono: 'Sobra dinero' })
+})
+
+const cta = (id, o = {}) => ({ id, nombre: 'Cuenta ' + id, institucion: '', tipo: 'cuenta', saldos: [], ...o })
+const tarj = (id, o = {}) => cta(id, { tipo: 'tarjeta', institucion: 'Nu', terminacion: '1234', corte: 13, limite: 3, ...o })
+const mov = (o) => ({
+  id: 'm' + Math.random(), fecha: '2026-12-05', banco: 'Nu', tipo: 'gasto', monto: 100n * M,
+  comercio: 'X', terminacion: '1234', categoria: 'Otros', origen: 'lector', texto: '', nota: '', ...o,
+})
+const base = {
+  cuentas: [cta('op', { operacion: true }), cta('ah')],
+  reparto: [{ cuentaId: 'op', porcentaje: 60 }, { cuentaId: 'ah', porcentaje: 40 }],
+  mes: '2026-12',
+  hoy: '2026-12-16',
+}
+
+test('sobresDelMes reparte los ingresos del mes menos impuestos y calcula la liquidez', () => {
+  const movs = [
+    mov({ tipo: 'ingreso', monto: 10000n * M, terminacion: '' }),
+    mov({ tipo: 'ingreso', monto: 5000n * M, fecha: '2026-11-30' }), // otro mes
+    mov({ tipo: 'gasto', monto: 300n * M, fecha: '2026-12-01' }), // tarjeta Nu
+  ]
+  const r = sobresDelMes({ ...base, cuentas: [...base.cuentas, tarj('t')], movs, impuestos: 1000n * M })
+  assert.equal(r.ingresos, 10000n * M)
+  assert.equal(r.aRepartir, 9000n * M)
+  assert.deepEqual(r.porCuenta.map((p) => [p.nombre, p.debioIr]), [['Cuenta op', 5400n * M], ['Cuenta ah', 3600n * M]])
+  assert.equal(r.gastosTarjeta, 300n * M)
+  assert.equal(r.avisosTarjeta, 1)
+  assert.equal(r.tarjetas.length, 1)
+  assert.equal(r.liquidez.asignado, 5400n * M)
+  assert.equal(r.liquidez.monto, 5100n * M)
+  assert.equal(r.liquidez.tono, 'Sobra dinero')
+  assert.equal(r.impuestosSinCalcular, false)
+  assert.equal(r.sinRegla, false)
+})
+
+test('sobresDelMes: impuestos sin calcular cuentan 0 y se avisa', () => {
+  const r = sobresDelMes({ ...base, movs: [mov({ tipo: 'ingreso', monto: 1000n * M })], impuestos: null })
+  assert.equal(r.impuestos, 0n)
+  assert.equal(r.impuestosSinCalcular, true)
+  assert.equal(r.aRepartir, 1000n * M)
+})
+
+test('sobresDelMes: sin cuenta de operación no hay liquidez y se explica', () => {
+  const r = sobresDelMes({ ...base, cuentas: [cta('op'), cta('ah')], movs: [], impuestos: 0n })
+  assert.equal(r.liquidez, null)
+  assert.match(r.liquidezAyuda, /operación/)
+})
+
+test('sobresDelMes: sin regla no reparte ni calcula liquidez', () => {
+  const r = sobresDelMes({ ...base, reparto: undefined, movs: [mov({ tipo: 'ingreso' })], impuestos: 0n })
+  assert.equal(r.sinRegla, true)
+  assert.deepEqual(r.porCuenta, [])
+  assert.equal(r.liquidez, null)
+  assert.match(r.liquidezAyuda, /reparto/)
+})
+
+test('sobresDelMes: la liquidez dice Falta dinero cuando las tarjetas superan lo asignado', () => {
+  const movs = [mov({ tipo: 'ingreso', monto: 1000n * M, terminacion: '' }), mov({ monto: 900n * M })]
+  const r = sobresDelMes({ ...base, cuentas: [...base.cuentas, tarj('t')], movs, impuestos: 0n })
+  assert.equal(r.liquidez.tono, 'Falta dinero')
+})
+
+test('sobresDelMes: traspasos del mes en una sola fila, el par emparejado cuenta una vez', () => {
+  const movs = [
+    mov({ tipo: 'traspaso', origen: 'pareja', monto: 500n * M }),
+    mov({ tipo: 'traspaso', origen: 'pareja', monto: 500n * M, banco: 'BBVA' }),
+    mov({ tipo: 'traspaso', origen: 'correccion', monto: 70n * M }),
+    mov({ tipo: 'traspaso', origen: 'regla', monto: 900n * M, fecha: '2026-11-01' }),
+  ]
+  assert.equal(sobresDelMes({ ...base, movs, impuestos: 0n }).sinIdentificar, 570n * M)
+})
+
+test('sobresDelMes: una cuenta borrada del reparto no truena', () => {
+  const r = sobresDelMes({ ...base, cuentas: [cta('op', { operacion: true })], movs: [], impuestos: 0n })
+  assert.equal(r.porCuenta[1].nombre, 'Cuenta borrada')
+})
+
+test('chipVencimiento', () => {
+  assert.equal(chipVencimiento(-1), 'Vencida')
+  assert.equal(chipVencimiento(0), 'Vence hoy')
+  assert.equal(chipVencimiento(1), 'Vence en 1 día')
+  assert.equal(chipVencimiento(3), 'Vence en 3 días')
+  assert.equal(chipVencimiento(4), null)
+})
+
+test('conReparto guarda, valida y quita el reparto', () => {
+  const f = { cuentas: [cta('a'), cta('b')] }
+  const g = conReparto(f, [{ cuentaId: 'a', porcentaje: 70 }, { cuentaId: 'b', porcentaje: 30 }])
+  assert.equal(g.reparto.length, 2)
+  assert.throws(() => conReparto(f, [{ cuentaId: 'a', porcentaje: 50 }]), /sumar 100/)
+  assert.equal('reparto' in conReparto(g, null), false)
 })

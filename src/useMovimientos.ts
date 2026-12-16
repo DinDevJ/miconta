@@ -57,3 +57,32 @@ export function useMovimientos(
     recargar: () => setAttempt((n) => n + 1),
   }
 }
+
+const mesAnterior = (month: string, n: number) => {
+  const i = +month.slice(0, 4) * 12 + (+month.slice(5, 7) - 1) - n
+  return Math.floor(i / 12) + '-' + String((i % 12) + 1).padStart(2, '0')
+}
+
+// Los movimientos de `month` y los dos meses anteriores juntos: el periodo de
+// corte de una tarjeta puede empezar hasta dos meses antes.
+export function useMovimientosRecientes(month: string, settings: Settings) {
+  const a = useMovimientos(month, settings)
+  const b = useMovimientos(mesAnterior(month, 1), settings)
+  const c = useMovimientos(mesAnterior(month, 2), settings)
+  const movimientos = useMemo(
+    () => [...a.movimientos, ...b.movimientos, ...c.movimientos],
+    [a.movimientos, b.movimientos, c.movimientos],
+  )
+  const todos = [a, b, c]
+  const state = todos.some((x) => x.state === 'error')
+    ? 'error'
+    : todos.some((x) => x.state === 'cargando')
+      ? 'cargando'
+      : 'listo'
+  return {
+    state: state as 'cargando' | 'listo' | 'error',
+    error: todos.find((x) => x.error)?.error ?? '',
+    movimientos,
+    recargar: () => todos.forEach((x) => x.recargar()),
+  }
+}

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState, type FormEvent } from 'react'
 import {
+  CreditCard,
   Landmark,
   Pencil,
   PiggyBank,
@@ -14,11 +15,13 @@ import {
   agrupar,
   alcance,
   conCuenta,
+  conReparto,
   conSaldos,
   CuentaBorrada,
   desdePrimerSaldo,
   editarCuenta,
   evolucion,
+  repartoError,
   resumen,
   saldoCuentaError,
   sinCuenta,
@@ -26,17 +29,26 @@ import {
   type Cuenta,
   type DatosCuenta,
   type Finanzas as Datos,
+  type Reparto,
 } from './finanzas'
 import { fullDate, lastMonths, pesos } from './inicio'
 import { Modal } from './ImportDialog'
 import { Movimientos } from './Movimientos'
+import { resumenMovimientos } from './movimientos'
 import { message, money, monthLabel, today, units } from './model'
 import { comparacionMotivo, esProvisional, moneyOr } from './saldo'
 import type { Settings } from './settings'
+import { chipVencimiento, sobresDelMes } from './sobres'
+import type { proximosPagos } from './tarjetas'
+import { useMovimientosRecientes } from './useMovimientos'
 import { useProximoPago } from './useProximoPago'
 
 const Evolucion = lazy(() =>
   import('./Graficas').then((m) => ({ default: m.Evolucion })),
+)
+
+const GastosCategoria = lazy(() =>
+  import('./Graficas').then((m) => ({ default: m.GastosCategoria })),
 )
 
 const mxn = (v: bigint) => money(v, 'MXN')
@@ -125,6 +137,10 @@ function CuentaDialog({
           tipo: cuenta.tipo,
           madre: cuenta.madre,
           impuestos: cuenta.impuestos,
+          terminacion: cuenta.terminacion,
+          corte: cuenta.corte,
+          limite: cuenta.limite,
+          operacion: cuenta.operacion,
         }
       : nueva(),
   )
@@ -178,11 +194,21 @@ function CuentaDialog({
                 value={datos.tipo}
                 onChange={(e) => {
                   const tipo = e.target.value as DatosCuenta['tipo']
-                  change({ tipo, madre: tipo === 'apartado' ? datos.madre : undefined })
+                  const tarjeta = tipo === 'tarjeta'
+                  change({
+                    tipo,
+                    madre: tipo === 'apartado' ? datos.madre : undefined,
+                    terminacion: tarjeta ? datos.terminacion : undefined,
+                    corte: tarjeta ? datos.corte : undefined,
+                    limite: tarjeta ? datos.limite : undefined,
+                    impuestos: tarjeta ? undefined : datos.impuestos,
+                    operacion: tarjeta ? undefined : datos.operacion,
+                  })
                 }}
               >
                 <option value="cuenta">Cuenta</option>
                 <option value="apartado">Apartado o cajita</option>
+                <option value="tarjeta">Tarjeta de crédito</option>
               </select>
             </label>
             {datos.tipo === 'apartado' && (
@@ -202,19 +228,74 @@ function CuentaDialog({
               </label>
             )}
           </div>
-          <label className="check fin-check">
-            <input
-              type="checkbox"
-              checked={!!datos.impuestos}
-              onChange={(e) => change({ impuestos: e.target.checked || undefined })}
-            />
-            <span>
-              Apartado para impuestos
+          {datos.tipo === 'tarjeta' && (
+            <div className="fin-tarjeta">
+              <label>
+                Terminación
+                <input
+                  inputMode="numeric"
+                  maxLength={4}
+                  placeholder="1234"
+                  value={datos.terminacion ?? ''}
+                  onChange={(e) => change({ terminacion: e.target.value || undefined })}
+                />
+              </label>
+              <label>
+                Día de corte
+                <input
+                  type="number"
+                  min={1}
+                  max={31}
+                  value={datos.corte ?? ''}
+                  onChange={(e) => change({ corte: e.target.value ? Number(e.target.value) : undefined })}
+                />
+              </label>
+              <label>
+                Día límite de pago
+                <input
+                  type="number"
+                  min={1}
+                  max={31}
+                  value={datos.limite ?? ''}
+                  onChange={(e) => change({ limite: e.target.value ? Number(e.target.value) : undefined })}
+                />
+              </label>
               <small className="help">
-                Lo que tienes aquí se compara con tu próximo pago al SAT.
+                El día límite cae en el mes siguiente al corte. Con la terminación
+                se reconocen los avisos de esta tarjeta.
               </small>
-            </span>
-          </label>
+            </div>
+          )}
+          {datos.tipo !== 'tarjeta' && (
+            <>
+              <label className="check fin-check">
+                <input
+                  type="checkbox"
+                  checked={!!datos.impuestos}
+                  onChange={(e) => change({ impuestos: e.target.checked || undefined })}
+                />
+                <span>
+                  Apartado para impuestos
+                  <small className="help">
+                    Lo que tienes aquí se compara con tu próximo pago al SAT.
+                  </small>
+                </span>
+              </label>
+              <label className="check fin-check">
+                <input
+                  type="checkbox"
+                  checked={!!datos.operacion}
+                  onChange={(e) => change({ operacion: e.target.checked || undefined })}
+                />
+                <span>
+                  Es mi cuenta de operación
+                  <small className="help">
+                    La cuenta donde cae el dinero del negocio; con ella se calcula tu liquidez.
+                  </small>
+                </span>
+              </label>
+            </>
+          )}
           {error && (
             <p role="alert" className="error">
               {error}
@@ -250,19 +331,21 @@ function SaldosDialog({
     [errores, setErrores] = useState<Record<string, string>>({}),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
-  const grupos = agrupar(finanzas.cuentas)
+  // Una tarjeta no lleva saldo: lo que debes sale de los avisos.
+  const sinTarjetas = finanzas.cuentas.filter((c) => c.tipo !== 'tarjeta')
+  const grupos = agrupar(sinTarjetas)
   const campoId = (c: Cuenta) => 'saldo-' + c.id
   async function submit(e: FormEvent) {
     e.preventDefault()
     // Each wrong amount is shown under its own field, naming the account,
     // and the first one gets the focus.
     const malos: Record<string, string> = {}
-    for (const c of finanzas.cuentas) {
+    for (const c of sinTarjetas) {
       const problema = saldoCuentaError(c.nombre, montos[c.id] ?? '')
       if (problema) malos[c.id] = problema
     }
     setErrores(malos)
-    const primera = finanzas.cuentas.find((c) => malos[c.id])
+    const primera = sinTarjetas.find((c) => malos[c.id])
     if (primera) {
       const input = document.getElementById(campoId(primera))
       input?.focus()
@@ -358,6 +441,274 @@ function SaldosDialog({
   )
 }
 
+type Pago = ReturnType<typeof proximosPagos>[number]
+
+const diaMes = (f: string) =>
+  new Date(f + 'T12:00:00Z').toLocaleDateString('es-MX', {
+    day: 'numeric',
+    month: 'long',
+    timeZone: 'UTC',
+  })
+const avisosTexto = (n: number) => (n === 1 ? '1 aviso' : n + ' avisos')
+
+// One line per card: what to pay (an estimate from the phone notices) and
+// when. Shared by Finanzas and Inicio.
+export function TarjetasLista({ pagos }: { pagos: Pago[] }) {
+  return (
+    <ul className="tarjetas">
+      {pagos.map((p) => {
+        const chip = chipVencimiento(p.dias)
+        return (
+          <li key={p.tarjeta.id}>
+            <div>
+              <b>
+                {p.tarjeta.nombre}
+                {p.tarjeta.terminacion && <small> ·· {p.tarjeta.terminacion}</small>}
+              </b>
+              <span className="fin-line">
+                Pagar <b className="num">~{mxn(p.monto)}</b> antes del {diaMes(p.fechaLimite)}
+              </span>
+              <small className="help">Estimado según {avisosTexto(p.avisos)}</small>
+            </div>
+            {chip && <span className={'chip ' + (p.dias < 0 ? 'bad' : 'warn')}>{chip}</span>}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+function TarjetasCard({
+  pagos,
+  state,
+  error,
+}: {
+  pagos: Pago[]
+  state: 'cargando' | 'listo' | 'error'
+  error: string
+}) {
+  return (
+    <section className="card fin-card fin-wide" aria-labelledby="fin-tarjetas">
+      <h2 id="fin-tarjetas">
+        <CreditCard size={18} />
+        Tarjetas
+      </h2>
+      {pagos.length === 0 ? (
+        <p className="hint">
+          Agrega tu tarjeta de crédito con su día de corte y de pago para estimar
+          cuánto pagar.
+        </p>
+      ) : (
+        <TarjetasLista pagos={pagos} />
+      )}
+      {state === 'cargando' && (
+        <p className="hint" role="status">
+          Cargando avisos…
+        </p>
+      )}
+      {state === 'error' && (
+        <p className="hint" role="alert">
+          No pude cargar los avisos: {error}
+        </p>
+      )}
+    </section>
+  )
+}
+
+function RepartoDialog({
+  finanzas,
+  store,
+  close,
+}: {
+  finanzas: Datos
+  store: (cambio: Cambio) => Promise<void>
+  close: () => void
+}) {
+  const destinos = finanzas.cuentas.filter((c) => c.tipo !== 'tarjeta')
+  const [textos, setTextos] = useState<Record<string, string>>(() =>
+    Object.fromEntries((finanzas.reparto ?? []).map((r) => [r.cuentaId, String(r.porcentaje)])),
+  )
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState('')
+  const reparto: Reparto = destinos
+    .filter((c) => (textos[c.id] ?? '').trim() !== '')
+    .map((c) => ({ cuentaId: c.id, porcentaje: Number(textos[c.id]) }))
+  const suma = reparto.reduce((n, r) => n + (Number.isFinite(r.porcentaje) ? r.porcentaje : 0), 0)
+  async function guardar(e: FormEvent) {
+    e.preventDefault()
+    const problema = repartoError(reparto, finanzas.cuentas)
+    if (problema) return setError(problema)
+    setBusy(true)
+    setError('')
+    try {
+      await store((f) => conReparto(f, reparto))
+      close()
+    } catch (err) {
+      setError(message(err))
+      setBusy(false)
+    }
+  }
+  async function quitar() {
+    setBusy(true)
+    setError('')
+    try {
+      await store((f) => conReparto(f, null))
+      close()
+    } catch (err) {
+      setError(message(err))
+      setBusy(false)
+    }
+  }
+  return (
+    <Modal title="Reparto de tus ingresos" close={close} locked={busy}>
+      <form onSubmit={guardar}>
+        <fieldset disabled={busy} className="fin-form">
+          <p className="hint">
+            Del dinero que entra cada mes, después de impuestos, ¿qué porcentaje
+            va a cada cuenta o apartado? Deja vacío lo que no recibe nada. Debe
+            sumar 100.
+          </p>
+          {destinos.map((c) => (
+            <label key={c.id}>
+              <span>
+                {c.nombre}
+                {c.institucion && <small className="fin-inst"> · {c.institucion}</small>}
+              </span>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step={1}
+                inputMode="numeric"
+                placeholder="0"
+                value={textos[c.id] ?? ''}
+                onChange={(e) => {
+                  setTextos((t) => ({ ...t, [c.id]: e.target.value }))
+                  setError('')
+                }}
+              />
+            </label>
+          ))}
+          <p className="fin-line" aria-live="polite">
+            Suma: <b className="num">{suma} %</b>
+          </p>
+          {error && (
+            <p role="alert" className="error">
+              {error}
+            </p>
+          )}
+          <div className="actions">
+            {finanzas.reparto && (
+              <button type="button" className="secondary" onClick={() => void quitar()}>
+                Quitar reparto
+              </button>
+            )}
+            <button type="button" className="secondary" onClick={close}>
+              Cancelar
+            </button>
+            <button className="primary">Guardar reparto</button>
+          </div>
+        </fieldset>
+      </form>
+    </Modal>
+  )
+}
+
+function SobresCard({
+  sobres,
+  mes,
+  configurar,
+}: {
+  sobres: ReturnType<typeof sobresDelMes>
+  mes: string
+  configurar: () => void
+}) {
+  const liq = sobres.liquidez
+  return (
+    <section className="card fin-card fin-wide" aria-labelledby="fin-sobres">
+      <h2 id="fin-sobres">
+        <PiggyBank size={18} />
+        Sobres · {monthName(mes)}
+      </h2>
+      <dl className="sobres-resumen">
+        <div>
+          <dt>Entró</dt>
+          <dd className="num">{mxn(sobres.ingresos)}</dd>
+        </div>
+        <div>
+          <dt>Impuestos</dt>
+          <dd className="num">
+            {sobres.impuestosSinCalcular ? 'Impuestos sin calcular' : mxn(sobres.impuestos)}
+          </dd>
+        </div>
+        <div>
+          <dt>A repartir</dt>
+          <dd className="num">{mxn(sobres.aRepartir)}</dd>
+        </div>
+      </dl>
+      {sobres.sinRegla ? (
+        <button className="secondary" onClick={configurar}>
+          Configura tu reparto
+        </button>
+      ) : (
+        <>
+          <ul className="sobres-cuentas">
+            {sobres.porCuenta.map((p) => (
+              <li key={p.cuentaId}>
+                <span>{p.nombre}</span>
+                <span>
+                  Debió ir <b className="num">{mxn(p.debioIr)}</b>
+                </span>
+              </li>
+            ))}
+            <li>
+              <span>Sin identificar</span>
+              <span>
+                Traspasos del mes <b className="num">{mxn(sobres.sinIdentificar)}</b>
+              </span>
+            </li>
+          </ul>
+          <button className="secondary" onClick={configurar}>
+            Editar reparto
+          </button>
+        </>
+      )}
+      {liq ? (
+        <p className="fin-line">
+          Liquidez:{' '}
+          <span className={'chip ' + (liq.tono === 'Falta dinero' ? 'bad' : liq.tono === 'Sobra dinero' ? 'good' : 'plain')}>
+            {liq.tono}
+          </span>{' '}
+          <b className="num">{mxn(liq.monto)}</b>
+          <small className="help">
+            {' '}
+            Lo asignado a tu cuenta de operación ({mxn(liq.asignado)}) menos ~{mxn(sobres.gastosTarjeta)} de
+            tarjetas, estimado según {avisosTexto(sobres.avisosTarjeta)}.
+          </small>
+        </p>
+      ) : (
+        <p className="hint">{sobres.liquidezAyuda}</p>
+      )}
+    </section>
+  )
+}
+
+function GastosCard({ data, mes }: { data: { categoria: string; monto: number }[]; mes: string }) {
+  return (
+    <section className="card fin-wide" aria-labelledby="fin-categorias">
+      <h2 id="fin-categorias">Gastos por categoría</h2>
+      <p className="sub">{monthLabel(mes)} · de los avisos del celular</p>
+      {data.length ? (
+        <Suspense fallback={<div className="g-skel tall" />}>
+          <GastosCategoria data={data} />
+        </Suspense>
+      ) : (
+        <p className="quiet">Sin gastos en los avisos de este mes.</p>
+      )}
+    </section>
+  )
+}
+
 export function Finanzas({
   settings,
   saved,
@@ -369,9 +720,25 @@ export function Finanzas({
   const mes = today().slice(0, 7)
   const [editing, setEditing] = useState<Cuenta | 'nueva' | null>(null),
     [saldos, setSaldos] = useState(false),
+    [repartiendo, setRepartiendo] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   const r = resumen(finanzas, mes)
+  const hoy = today()
+  const mov = useMovimientosRecientes(mes, settings)
+  const pago = useProximoPago(settings)
+  const sobres = sobresDelMes({
+    cuentas: finanzas.cuentas,
+    reparto: finanzas.reparto,
+    movs: mov.movimientos,
+    mes,
+    hoy,
+    impuestos: pago.summary.total,
+  })
+  const gastos = resumenMovimientos(mov.movimientos, mes).porCategoria.map((c) => ({
+    categoria: c.categoria,
+    monto: pesos(c.monto),
+  }))
   const serie = evolucion(finanzas, desdePrimerSaldo(finanzas, lastMonths(mes, 12)))
   // Each change is applied to the finanzas stored now (see `saveFinanzas`).
   async function store(cambio: Cambio) {
@@ -415,18 +782,24 @@ export function Finanzas({
           <b>{c.nombre}</b>
           <small>
             {c.institucion && c.institucion + ' · '}
-            {ultimo
-              ? monthLabel(ultimo.mes) + ', capturado el ' + fullDate(ultimo.fecha)
-              : 'Sin saldo todavía'}
+            {c.tipo === 'tarjeta'
+              ? 'Corte día ' + (c.corte ?? '—') + ' · pago día ' + (c.limite ?? '—')
+              : ultimo
+                ? monthLabel(ultimo.mes) + ', capturado el ' + fullDate(ultimo.fecha)
+                : 'Sin saldo todavía'}
           </small>
-          {(c.tipo === 'apartado' || c.impuestos) && (
+          {(c.tipo !== 'cuenta' || c.impuestos || c.operacion) && (
             <span className="fin-chips">
               {c.tipo === 'apartado' && <span className="chip brand">Apartado</span>}
+              {c.tipo === 'tarjeta' && <span className="chip brand">Tarjeta</span>}
               {c.impuestos && <span className="chip good">Para impuestos</span>}
+              {c.operacion && <span className="chip good">De operación</span>}
             </span>
           )}
         </div>
-        <b className="fin-saldo num">{ultimo ? mxn(units(ultimo.monto)) : '—'}</b>
+        <b className="fin-saldo num">
+          {c.tipo === 'tarjeta' ? '' : ultimo ? mxn(units(ultimo.monto)) : '—'}
+        </b>
         <div className="fin-actions">
           <button
             className="icon"
@@ -507,6 +880,9 @@ export function Finanzas({
             <p className="fin-line">Cajitas y apartados, ya incluidos en el total</p>
           </section>
           <ImpuestosCard settings={settings} impuestos={r.impuestos} />
+          <TarjetasCard pagos={sobres.tarjetas} state={mov.state} error={mov.error} />
+          <SobresCard sobres={sobres} mes={mes} configurar={() => setRepartiendo(true)} />
+          <GastosCard data={gastos} mes={mes} />
           <section className="card fin-wide" aria-labelledby="fin-evolucion">
             <h2 id="fin-evolucion">Evolución del total</h2>
             <p className="sub">Hasta 12 meses; en un mes sin saldo se usa el último de cada cuenta</p>
@@ -552,6 +928,9 @@ export function Finanzas({
           close={() => setEditing(null)}
           borrada={borrada}
         />
+      )}
+      {repartiendo && (
+        <RepartoDialog finanzas={finanzas} store={store} close={() => setRepartiendo(false)} />
       )}
       {saldos && (
         <SaldosDialog finanzas={finanzas} store={store} close={() => setSaldos(false)} />

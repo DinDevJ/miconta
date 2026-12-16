@@ -42,6 +42,7 @@ import {
   money,
   monthLabel,
   partyName,
+  today,
   totals,
   units,
   type Entry,
@@ -51,6 +52,9 @@ import type { Settings } from './settings'
 import { initials, type View } from './Shell'
 import { useFlujo } from './useFlujo'
 import { useProximoPago } from './useProximoPago'
+import { useMovimientosRecientes } from './useMovimientos'
+import { TarjetasLista } from './Finanzas'
+import { proximosPagos } from './tarjetas'
 
 const VentasCompras = lazy(() =>
   import('./Graficas').then((m) => ({ default: m.VentasCompras })),
@@ -153,6 +157,36 @@ function PagoCard({
       ) : (
         <button className="hero-btn" onClick={() => openCierre(month)}>
           Ver cierre
+        </button>
+      )}
+    </section>
+  )
+}
+
+// Cards to pay soon, from the phone notices; only when there is a card.
+function TarjetasInicio({ settings }: { settings: Settings }) {
+  const hay = settings.finanzas.cuentas.some(
+    (c) => c.tipo === 'tarjeta' && c.corte !== undefined && c.limite !== undefined,
+  )
+  return hay ? <TarjetasPagos settings={settings} /> : null
+}
+
+function TarjetasPagos({ settings }: { settings: Settings }) {
+  const hoy = today()
+  const { state, movimientos, recargar } = useMovimientosRecientes(hoy.slice(0, 7), settings)
+  const pagos = proximosPagos(settings.finanzas.cuentas, movimientos, hoy)
+  return (
+    <section className="card fin-card tarjetas-inicio" aria-labelledby="inicio-tarjetas">
+      <h2 id="inicio-tarjetas">Tarjetas por pagar</h2>
+      <TarjetasLista pagos={pagos} />
+      {state === 'cargando' && (
+        <p className="hint" role="status">
+          Cargando avisos…
+        </p>
+      )}
+      {state === 'error' && (
+        <button className="secondary" onClick={recargar}>
+          No pude cargar los avisos. Reintentar
         </button>
       )}
     </section>
@@ -414,6 +448,7 @@ export function Inicio({
           <>
             <PagoCard settings={settings} openCierre={openCierre} />
             <SetupCard settings={settings} openSettings={openSettings} />
+            <TarjetasInicio settings={settings} />
           </>
         ) : (
           <section className="card hero-pago">

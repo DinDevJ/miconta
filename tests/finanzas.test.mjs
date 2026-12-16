@@ -428,3 +428,12 @@ test('sinCuenta descarta el reparto que usaba la cuenta borrada', () => {
   assert.equal(sinCuenta(f, 'b').reparto.length, 1)
   assert.equal(sinCuenta(f, 'a').reparto, undefined)
 })
+
+test('resumen no cuenta las tarjetas ni como saldo ni como cuenta sin saldo', async () => {
+  const { resumen } = await import('../src/finanzas.ts')
+  const f = { cuentas: [
+    { id: 'a', nombre: 'A', institucion: '', tipo: 'cuenta', saldos: [{ mes: '2026-12', fecha: '2026-12-01', monto: '100' }] },
+    { id: 't', nombre: 'T', institucion: '', tipo: 'tarjeta', saldos: [] },
+  ] }
+  assert.deepEqual(resumen(f, '2026-12'), { total: 100000000n, apartados: 0n, impuestos: 0n, sinSaldo: 0 })
+})

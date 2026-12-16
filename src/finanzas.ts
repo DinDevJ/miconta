@@ -261,6 +261,16 @@ export function conCuenta(f: Finanzas, id: string, datos: DatosCuenta): Finanzas
   return { ...f, cuentas: previa ? f.cuentas.map((c) => (c.id === id ? cuenta : c)) : [...f.cuentas, cuenta] }
 }
 
+// Guarda el reparto por apartado; `null` lo quita. Lanza el error del
+// formulario en español si no es válido.
+export function conReparto(f: Finanzas, r: Reparto | null): Finanzas {
+  const { reparto: _, ...resto } = f
+  if (r === null) return resto
+  const error = repartoError(r, f.cuentas)
+  if (error) throw new Error(error)
+  return { ...resto, reparto: r }
+}
+
 // Thrown by `editarCuenta` when another session deleted the account: the view
 // reloads the preferences and then shows this message.
 export class CuentaBorrada extends Error {
@@ -299,6 +309,8 @@ export function resumen(
   let impuestos = 0n
   let sinSaldo = 0
   for (const c of f.cuentas) {
+    // Una tarjeta es deuda por pagar (ver `proximosPagos`), no dinero en cuenta.
+    if (c.tipo === 'tarjeta') continue
     const s = saldoEn(c, mes)
     if (s === null) {
       sinSaldo++

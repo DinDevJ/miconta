@@ -117,16 +117,17 @@ export function proximosPagos(
   cuentas: Cuenta[],
   movs: Movimiento[],
   hoy: string,
-): { tarjeta: Cuenta; monto: bigint; fechaLimite: string; dias: number }[] {
+): { tarjeta: Cuenta; monto: bigint; fechaLimite: string; dias: number; avisos: number }[] {
   const tarjetas = cuentas.filter((c) => c.tipo === 'tarjeta' && c.corte !== undefined && c.limite !== undefined)
   return tarjetas
     .map((tarjeta) => {
       const banco = bancoTarjeta(tarjeta)
       const unica = banco !== null && tarjetas.filter((o) => bancoTarjeta(o) === banco).length === 1
-      const { monto, periodo } = aPagarEstimado(tarjeta, movs, hoy, unica)
+      const { monto, periodo, avisos } = aPagarEstimado(tarjeta, movs, hoy, unica)
       return {
         tarjeta,
         monto,
+        avisos,
         fechaLimite: periodo.fechaLimite,
         dias: Math.round((utc(periodo.fechaLimite) - utc(hoy)) / MS_DIA),
       }
