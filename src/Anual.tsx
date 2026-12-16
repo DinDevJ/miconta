@@ -9,6 +9,7 @@ import {
 import { listReceiptsSince, listSince, type Receipt } from './api'
 import {
   annualMonths,
+  limiteTexto,
   annualSummary,
   balanceKind,
   type AnnualMonth,
@@ -120,7 +121,7 @@ function Simulator({ summary, year }: { summary: AnnualSummary; year: number }) 
         </div>
         <div>
           <small>
-            Límite de RESICO {money(limit, 'MXN').replace(/\.00$/, '')} ·{' '}
+            Límite de RESICO {limiteTexto(year)} ·{' '}
             {share(summary.income, limit).toFixed(1)} %
           </small>
           <div className="bar-track" aria-hidden="true">

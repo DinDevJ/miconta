@@ -24,6 +24,11 @@ export function personKind(rfc: string): 'PF' | 'PM' {
   return rfc.trim().length === 12 ? 'PM' : 'PF'
 }
 
+// Whole-pesos text of the RESICO cap for the year, e.g. "$5,000,000".
+export function limiteTexto(year: number): string {
+  return '$' + (resicoLimit(year) / 1_000_000n).toLocaleString('en-US')
+}
+
 // Annual RESICO rate (millionths: 1% = 10000n) applied to the whole year's
 // income, not by brackets.
 export function annualRate(base: bigint, year: number): { rate: bigint; overLimit: boolean } {

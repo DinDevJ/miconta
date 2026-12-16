@@ -5,6 +5,7 @@ import {
   annualRate,
   annualSummary,
   balanceKind,
+  limiteTexto,
   personKind,
 } from '../src/anual.ts'
 
@@ -378,4 +379,20 @@ test('annualMonths da lo mismo con gastos extranjeros', () => {
     annualMonths([...rows, ...ext], receipts, '2026', '', new Map()),
     annualMonths(rows, receipts, '2026', '', new Map()),
   )
+})
+
+test('annualSummary usa el tope RESICO del año de los meses', () => {
+  const venta = (issued) => entry({ total: '4000000', issued })
+  const m26 = annualMonths([venta('2026-06-10')], [], '2026', '2026-01-01', new Map())
+  const m27 = annualMonths([venta('2027-06-10')], [], '2027', '2027-01-01', new Map())
+  const s26 = annualSummary(m26, '2026-12')
+  const s27 = annualSummary(m27, '2027-12')
+  assert.equal(s26.income, 4_000_000_000000n)
+  assert.equal(s26.overLimit, true)
+  assert.equal(s27.overLimit, false)
+})
+
+test('limiteTexto da pesos enteros por año', () => {
+  assert.equal(limiteTexto(2026), '$3,500,000')
+  assert.equal(limiteTexto(2027), '$5,000,000')
 })
