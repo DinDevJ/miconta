@@ -67,6 +67,10 @@ Estas herramientas responden si el negocio va bien, no cuánto pagas al SAT. Nin
   - Borrar una cuenta borra su historial; sus apartados se quedan, sin cuenta madre. Todo se guarda en las preferencias de tu cuenta de Appwrite (`prefs.finanzas`).
   - Cada cambio se aplica sobre lo último guardado, así que una pestaña abierta desde antes no borra los saldos o cuentas que capturaste en otro dispositivo.
 
+## Movimientos, sobres y consejero
+
+Los avisos bancarios del celular (Message487) entran como movimientos clasificados en Finanzas, con tarjetas, sobres y un consejero con Claude (Telegram, informe diario y conector MCP). Los pasos de instalación, variables y tokens están en [docs/paso5-puesta-en-marcha.md](docs/paso5-puesta-en-marcha.md). Las funciones de Vercel se escriben en `api-src/` y `npm run build` las empaqueta en `api/` (versionado).
+
 ## Apariencia
 
 La app sigue el diseño de una app de banco y tiene modo claro y oscuro. La preferencia de tema (`Sistema`, `Claro` u `Oscuro`) se guarda solo en el dispositivo (`localStorage['miconta-tema']`), se cambia con el botón de la barra superior o en **Configuración › Apariencia**, y se aplica antes de que cargue React para evitar parpadeos.
