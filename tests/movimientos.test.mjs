@@ -326,3 +326,13 @@ test('filtrarMovimientos reparte por tipo', () => {
   assert.deepEqual(filtrarMovimientos(lista, 'ingresos').map((x) => x.tipo), ['ingreso'])
   assert.deepEqual(filtrarMovimientos(lista, 'traspasos').map((x) => x.tipo), ['traspaso'])
 })
+
+test('leerPayload tolera payload vacío, dañado o que no es objeto', async () => {
+  const { leerPayload } = await import('../src/movimientos.ts')
+  assert.equal(leerPayload(''), null)
+  assert.equal(leerPayload(undefined), null)
+  assert.equal(leerPayload('{no es json'), null)
+  assert.equal(leerPayload('null'), null)
+  assert.equal(leerPayload('[1]'), null)
+  assert.deepEqual(leerPayload('{"texto":"x"}'), { texto: 'x' })
+})

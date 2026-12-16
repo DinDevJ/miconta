@@ -41,6 +41,17 @@ export type Aviso = {
     correccion?: Correccion
   }
 }
+// Tolerant parse of a stored payload: null when it is empty, corrupt or not an
+// object, so one bad row cannot break a whole month.
+export function leerPayload(raw: unknown): Aviso['payload'] | null {
+  if (typeof raw !== 'string') return null
+  try {
+    const v = JSON.parse(raw)
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : null
+  } catch {
+    return null
+  }
+}
 export type Movimiento = {
   id: string
   fecha: string

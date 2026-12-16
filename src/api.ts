@@ -31,7 +31,7 @@ import {
 import { paymentDefaults, paymentPatch, recoveredPayment } from './cierre'
 import { readSettings, type Settings } from './settings'
 import { prefsConFinanzas, type Finanzas } from './finanzas'
-import { prefsConReglas, type Aviso, type Correccion, type Regla } from './movimientos'
+import { leerPayload, prefsConReglas, type Aviso, type Correccion, type Regla } from './movimientos'
 import { importZip, zipInvoice, type ZipSummary } from './masivo'
 import {
   complementName,
@@ -719,14 +719,16 @@ export async function setReceiptPayment(
 // Bank notices posted by the phone (table `movimientos`). The rows belong to
 // their owner through row security; only `payload` and `estado` are edited.
 const movimientosTable = { databaseId: table.databaseId, tableId: 'movimientos' }
-function rowAviso(row: Models.DefaultRow): Aviso {
+function rowAviso(row: Models.DefaultRow): Aviso | null {
+  const payload = leerPayload(row.payload)
+  if (!payload) return null
   return {
     id: row.$id,
     month: row.month,
     fecha: row.fecha,
     fuente: row.fuente,
     estado: row.estado === 'revisado' ? 'revisado' : 'nuevo',
-    payload: JSON.parse(row.payload),
+    payload,
   }
 }
 export async function listMovimientos(month: string): Promise<Aviso[]> {
@@ -740,7 +742,10 @@ export async function listMovimientos(month: string): Promise<Aviso[]> {
     ]
     if (cursor) queries.push(Query.cursorAfter(cursor))
     const { rows } = await db.listRows({ ...movimientosTable, queries, total: false })
-    for (const row of rows) result.push(rowAviso(row))
+    for (const row of rows) {
+      const aviso = rowAviso(row)
+      if (aviso) result.push(aviso)
+    }
     if (rows.length < 100) break
     cursor = rows[rows.length - 1].$id
   }
@@ -755,7 +760,9 @@ export async function corregirMovimiento(
   c: Correccion | null,
 ): Promise<Aviso> {
   const stored = await db.getRow({ ...movimientosTable, rowId: a.id })
-  const payload = JSON.parse(stored.payload)
+  const payload = leerPayload(stored.payload)
+  if (!payload)
+    throw new Error('No pude leer este aviso: su contenido guardado está dañado.')
   if (c) payload.correccion = c
   else delete payload.correccion
   const row = await db.updateRow({
@@ -763,5 +770,7 @@ export async function corregirMovimiento(
     rowId: a.id,
     data: { payload: JSON.stringify(payload), estado: 'revisado' },
   })
-  return rowAviso(row)
+  const aviso = rowAviso(row)
+  if (!aviso) throw new Error('No pude leer este aviso tras guardarlo.')
+  return aviso
 }
