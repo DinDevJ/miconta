@@ -57,6 +57,8 @@ export type Panorama = {
   revisar: number
   sinAvisos: { banco: string; desde: string }[]
   avisos: string[]
+  /** De dónde sale cada cifra: avisos bancarios y facturas pueden no coincidir. */
+  fuentes: string
 }
 
 // Todo es MXN: el texto lleva el signo $ y no repite la moneda ('$5,000.00').
@@ -64,6 +66,8 @@ export const MXN = (v: bigint) => money(v, 'MXN').replace(/ MXN$/, '')
 const TOP_COMERCIOS = 5
 const DIAS_SIN_AVISOS = 3
 const DIAS_ACTIVO = 30
+export const FUENTES =
+  'Ingresos, gastos, porCategoria y topComercios salen de los avisos bancarios del mes. flujoLibre sale de las facturas por fecha de pago: cobradas − pagadas a proveedores − gastos del extranjero − pagos al SAT. Pueden no coincidir (efectivo sin aviso, facturas cobradas en un banco sin avisos, anticipos) y eso no es un error.'
 export const SOLO_MES_EN_CURSO = 'Las tarjetas, el pago al SAT y los sobres solo se calculan para el mes en curso.'
 
 // '(provisional, faltan datos)' o '' para acompañar un total del SAT.
@@ -189,5 +193,6 @@ export function panorama(d: Datos, mes: string): Panorama {
     revisar: resumen.revisar,
     sinAvisos,
     avisos: notas,
+    fuentes: FUENTES,
   }
 }

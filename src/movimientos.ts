@@ -363,7 +363,9 @@ export function emparejarTraspasos(movs: Movimiento[], acuses: Receipt[]): Movim
     }
     if (!mejor) continue
     usados.add(mejor.id)
+    // Un traspaso no es gasto: sin categoría, para que nunca se vea como tal.
     g.tipo = mejor.tipo = 'traspaso'
+    g.categoria = mejor.categoria = ''
     g.origen = mejor.origen = 'pareja'
   }
 
@@ -392,6 +394,7 @@ export function emparejarTraspasos(movs: Movimiento[], acuses: Receipt[]): Movim
     if (!mejor) continue
     marcados.add(mejor.id)
     mejor.tipo = 'impuestos'
+    mejor.categoria = ''
   }
   return out
 }

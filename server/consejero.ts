@@ -22,7 +22,7 @@ import {
   type TipoMov,
 } from '../src/movimientos.ts'
 import { proximosPagos } from '../src/tarjetas.ts'
-import { panorama, type Datos } from './panorama.ts'
+import { FUENTES, panorama, type Datos } from './panorama.ts'
 
 const MODELO = 'claude-opus-5-5'
 const MAX_VUELTAS = 8
@@ -36,7 +36,7 @@ Cifras:
 - Si no hay datos para lo que te preguntan (por ejemplo, un mes sin movimientos ni facturas), dilo claramente y no inventes cifras ni supongas. En un mes sin movimientos no saques conclusiones de sus sobres ni de su liquidez.
 - Las tarjetas por pagar, el pago al SAT, los sobres y la liquidez solo vienen en el panorama del mes en curso; en otro mes vienen en null: no los inventes ni uses los de hoy para ese mes.
 - Si pagoSat dice pagado, ya está pagado: no digas que lo debe. Si dice provisional o incompleto, dilo junto con la cifra; no la presentes como final.
-- Si una herramienta responde "Sin datos cargados para ese mes", di que no tienes los avisos de ese mes; no digas que gastó $0.
+- Si una herramienta responde "Sin datos cargados para ese mes" o no trae datos, di que no tienes datos de ese mes, sin citar ninguna cifra.
 - "Este mes" es el mes de la fecha de hoy que te doy. Los meses van en formato AAAA-MM.
 
 Criterios:
@@ -55,7 +55,9 @@ export const HERRAMIENTAS: Anthropic.Beta.BetaTool[] = [
   {
     name: 'panorama',
     description:
-      'Foto del mes: ingresos y gastos de los avisos bancarios, gastos por categoría, comercios con más gasto, flujo libre, movimientos por revisar, bancos sin avisos y avisos. Solo en el mes en curso trae además, con cifras de hoy, el próximo pago al SAT (con su fecha y si ya está pagado, es provisional o le faltan datos), las tarjetas por pagar con fecha límite y su total, los sobres y la liquidez; en otro mes esos campos vienen en null. Úsala primero para casi cualquier pregunta.',
+      'Foto del mes: ingresos y gastos de los avisos bancarios, gastos por categoría, comercios con más gasto, flujo libre, movimientos por revisar, bancos sin avisos y avisos. ' +
+      FUENTES +
+      ' Solo en el mes en curso trae además, con cifras de hoy, el próximo pago al SAT (con su fecha y si ya está pagado, es provisional o le faltan datos), las tarjetas por pagar con fecha límite y su total, los sobres y la liquidez; en otro mes esos campos vienen en null. Úsala primero para casi cualquier pregunta.',
     input_schema: {
       type: 'object',
       properties: { mes: MES },
@@ -92,7 +94,7 @@ export const HERRAMIENTAS: Anthropic.Beta.BetaTool[] = [
   {
     name: 'comparar',
     description:
-      'Compara dos meses: ingresos, gastos, flujo libre y gastos por categoría de cada uno, y la diferencia ya calculada (mesB − mesA).',
+      'Compara dos meses: ingresos, gastos, flujo libre y gastos por categoría de cada uno, y la diferencia ya calculada (mesB − mesA). Como en panorama, ingresos y gastos salen de los avisos bancarios y el flujo libre de las facturas.',
     input_schema: {
       type: 'object',
       properties: { mesA: MES, mesB: MES },

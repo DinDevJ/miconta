@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { SOLO_MES_EN_CURSO, panorama } from '../server/panorama.ts'
+import { FUENTES, SOLO_MES_EN_CURSO, panorama } from '../server/panorama.ts'
 import { cargarDatos, guardarPrefs } from '../server/appwrite.ts'
 import { movimientosDe, resumenMovimientos } from '../src/movimientos.ts'
 import { flujoLibre } from '../src/flujo.ts'
@@ -386,4 +386,16 @@ test('los hooks de la app usan pagoDelMes (una sola regla del pago al SAT)', asy
   assert.match(cierre, /pagoDelMes\(\[\.\.\.slot\.entries\]/)
   assert.match(proximo, /summary\b.*useCierre|useCierre\(month, settings\)/s)
   assert.doesNotMatch(proximo, /saldoSummary\(/)
+})
+
+test('E2E: el panorama dice de dónde sale cada cifra (avisos contra facturas)', () => {
+  for (const mes of ['2026-12', '2026-11', '2020-03']) {
+    const p = panorama(datos(), mes)
+    assert.equal(p.fuentes, FUENTES)
+  }
+  assert.match(FUENTES, /avisos bancarios/)
+  assert.match(FUENTES, /flujoLibre sale de las facturas/)
+  assert.match(FUENTES, /no es un error/)
+  // Es una nota para Claude, no un aviso del mes: no sale en /resumen ni en las alertas.
+  assert.ok(!panorama(datos(), '2026-12').avisos.includes(FUENTES))
 })

@@ -93,7 +93,7 @@ export function textoResumen(d: Datos): string {
   if (p.pagoSat) l.push(textoPagoSat(p.pagoSat))
   if (p.liquidez) l.push(`Liquidez: ${p.liquidez.monto} (${p.liquidez.tono})`)
   if (p.porCategoria.length) l.push('Por categoría:', ...p.porCategoria.map((c) => `- ${c.categoria}: ${c.monto}`))
-  if (p.revisar > 0) l.push(`Por revisar: ${p.revisar}`)
+  // El panorama ya avisa «N movimientos por revisar.»: no se repite.
   l.push(...p.avisos)
   return l.join('\n')
 }

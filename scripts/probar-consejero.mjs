@@ -2,11 +2,13 @@
 // No corre en `npm test`: gasta tokens. Uso:
 //   ANTHROPIC_API_KEY=... node scripts/probar-consejero.mjs
 // Verifica que cada monto de las respuestas exista en lo que devolvieron las
-// herramientas en esa misma respuesta. Un monto ajeno hace fallar la prueba.
+// herramientas en esa misma respuesta. Un monto ajeno hace fallar la prueba;
+// un cero ($0, $0.00) no cuenta como cifra (scripts/montos.mjs).
 import Anthropic from '@anthropic-ai/sdk'
 import { informeMensual, responder } from '../server/consejero.ts'
 import { ventanaAvisos } from '../server/alertas.ts'
 import { readSettings } from '../src/settings.ts'
+import { montos, montosAjenos } from './montos.mjs'
 
 const NU = 'com.nu.production'
 const BBVA = 'com.bancomer.mbanking'
@@ -105,17 +107,6 @@ const datos = {
   hoy: HOY,
 }
 
-// ---------------------------------------------------------------- montos
-
-const CON_SIGNO = /\$\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?/g
-const CON_PALABRA = /(?<![\d,.])(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?\s*(?:pesos|MXN)\b/gi
-const normal = (entero, decimales = '') => `${BigInt(entero.replace(/,/g, ''))}.${decimales.padEnd(2, '0')}`
-function montos(texto) {
-  const out = new Set()
-  for (const re of [CON_SIGNO, CON_PALABRA]) for (const m of texto.matchAll(re)) out.add(normal(m[1], m[2]))
-  return out
-}
-
 // Envuelve al cliente real para guardar lo que devolvieron las herramientas.
 function clienteQueGuarda(real) {
   // Cada petición repite los resultados anteriores: se guardan por id.
@@ -176,9 +167,8 @@ for (const caso of PREGUNTAS) {
   console.log(`Herramientas: ${caso.informe ? `${llamadas} resultados` : herramientas.join(', ') || 'ninguna'} (${segundos} s)`)
   console.log(`--- respuesta (${texto.length} caracteres)\n${texto}\n---`)
 
-  const permitidos = new Set([...cliente.salidas.values()].flatMap((s) => [...montos(s)]))
   const dichos = [...montos(texto)]
-  const ajenos = dichos.filter((m) => !permitidos.has(m))
+  const ajenos = montosAjenos(texto, [...cliente.salidas.values()])
   const problemas = []
   if (llamadas === 0) problemas.push('no consultó ninguna herramienta')
   if (FALLA_DEL_LAZO.test(texto)) problemas.push('el lazo no terminó con una respuesta')

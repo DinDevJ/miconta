@@ -391,6 +391,7 @@ function emparejarTraspasos(movs, acuses) {
     if (!mejor) continue;
     usados.add(mejor.id);
     g.tipo = mejor.tipo = "traspaso";
+    g.categoria = mejor.categoria = "";
     g.origen = mejor.origen = "pareja";
   }
   const pagos = acuses.filter((r) => /^\d+(\.\d+)?$/.test(r.amount) && /^\d{4}-\d{2}-\d{2}/.test(r.paidOn)).map((r) => ({ monto: units(r.amount), fecha: r.paidOn.slice(0, 10) }));
@@ -412,6 +413,7 @@ function emparejarTraspasos(movs, acuses) {
     if (!mejor) continue;
     marcados.add(mejor.id);
     mejor.tipo = "impuestos";
+    mejor.categoria = "";
   }
   return out;
 }
@@ -1229,6 +1231,7 @@ var MXN = (v) => money(v, "MXN").replace(/ MXN$/, "");
 var TOP_COMERCIOS = 5;
 var DIAS_SIN_AVISOS = 3;
 var DIAS_ACTIVO = 30;
+var FUENTES = "Ingresos, gastos, porCategoria y topComercios salen de los avisos bancarios del mes. flujoLibre sale de las facturas por fecha de pago: cobradas \u2212 pagadas a proveedores \u2212 gastos del extranjero \u2212 pagos al SAT. Pueden no coincidir (efectivo sin aviso, facturas cobradas en un banco sin avisos, anticipos) y eso no es un error.";
 var SOLO_MES_EN_CURSO = "Las tarjetas, el pago al SAT y los sobres solo se calculan para el mes en curso.";
 function pagoSatDe(d) {
   const mesPago = dueMonth(d.hoy);
@@ -1330,7 +1333,8 @@ function panorama(d, mes) {
     liquidez: liquidez2,
     revisar: resumen.revisar,
     sinAvisos,
-    avisos: notas
+    avisos: notas,
+    fuentes: FUENTES
   };
 }
 
@@ -1350,7 +1354,7 @@ var TIPOS2 = ["gasto", "ingreso", "traspaso", "impuestos", "ignorado", "revisar"
 var HERRAMIENTAS = [
   {
     name: "panorama",
-    description: "Foto del mes: ingresos y gastos de los avisos bancarios, gastos por categor\xEDa, comercios con m\xE1s gasto, flujo libre, movimientos por revisar, bancos sin avisos y avisos. Solo en el mes en curso trae adem\xE1s, con cifras de hoy, el pr\xF3ximo pago al SAT (con su fecha y si ya est\xE1 pagado, es provisional o le faltan datos), las tarjetas por pagar con fecha l\xEDmite y su total, los sobres y la liquidez; en otro mes esos campos vienen en null. \xDAsala primero para casi cualquier pregunta.",
+    description: "Foto del mes: ingresos y gastos de los avisos bancarios, gastos por categor\xEDa, comercios con m\xE1s gasto, flujo libre, movimientos por revisar, bancos sin avisos y avisos. " + FUENTES + " Solo en el mes en curso trae adem\xE1s, con cifras de hoy, el pr\xF3ximo pago al SAT (con su fecha y si ya est\xE1 pagado, es provisional o le faltan datos), las tarjetas por pagar con fecha l\xEDmite y su total, los sobres y la liquidez; en otro mes esos campos vienen en null. \xDAsala primero para casi cualquier pregunta.",
     input_schema: {
       type: "object",
       properties: { mes: MES },
@@ -1385,7 +1389,7 @@ var HERRAMIENTAS = [
   },
   {
     name: "comparar",
-    description: "Compara dos meses: ingresos, gastos, flujo libre y gastos por categor\xEDa de cada uno, y la diferencia ya calculada (mesB \u2212 mesA).",
+    description: "Compara dos meses: ingresos, gastos, flujo libre y gastos por categor\xEDa de cada uno, y la diferencia ya calculada (mesB \u2212 mesA). Como en panorama, ingresos y gastos salen de los avisos bancarios y el flujo libre de las facturas.",
     input_schema: {
       type: "object",
       properties: { mesA: MES, mesB: MES },

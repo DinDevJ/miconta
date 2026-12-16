@@ -491,3 +491,25 @@ test('lineasUltimoAviso usa la fecha larga, no la ISO', () => {
   ])
   assert.doesNotMatch(lineasUltimoAviso(avisos, fullDate).join(' '), /2026-12-15/)
 })
+
+test('E2E: un traspaso emparejado o un pago al SAT no conserva la categoría de gasto', () => {
+  const avisos = [
+    aviso(NU, 'Transferencia exitosa', 'Enviaste $2,000.00 a JUAN PEREZ.', '2026-12-10'),
+    aviso(BBVA, 'BBVA', 'Tienes un abono a tu cuenta *5678 de $2,000.00.', '2026-12-10'),
+    aviso(BBVA, 'BBVA', 'COMPRA TDC EN SAT $1,250.00 15 dic', '2026-12-15'),
+    aviso(BBVA, 'BBVA', 'COMPRA TDC EN OXXO $50.00 15 dic', '2026-12-15'),
+  ]
+  // Antes de emparejar, el envío y la compra al SAT eran gastos con categoría.
+  const sueltos = movimientosDe(avisos, [], [])
+  assert.ok(sueltos.filter((m) => m.tipo === 'gasto').every((m) => m.categoria !== ''))
+  const ms = movimientosDe(avisos, [], [{ amount: '1250.00', paidOn: '2026-12-15' }])
+  const por = (id) => ms.find((m) => m.id === id)
+  assert.deepEqual([por(avisos[0].id).tipo, por(avisos[0].id).categoria], ['traspaso', ''])
+  assert.deepEqual([por(avisos[1].id).tipo, por(avisos[1].id).categoria], ['traspaso', ''])
+  assert.deepEqual([por(avisos[2].id).tipo, por(avisos[2].id).categoria], ['impuestos', ''])
+  // El resumen solo cuenta el gasto real.
+  const r = resumenMovimientos(ms, '2026-12')
+  assert.equal(r.gastos, 50_000_000n)
+  assert.equal(r.ingresos, 0n)
+  assert.deepEqual(r.porCategoria.map((c) => c.categoria), [por(avisos[3].id).categoria])
+})

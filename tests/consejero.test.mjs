@@ -7,7 +7,7 @@ import {
   informeMensual,
   responder,
 } from '../server/consejero.ts'
-import { panorama } from '../server/panorama.ts'
+import { FUENTES, panorama } from '../server/panorama.ts'
 import { readSettings } from '../src/settings.ts'
 
 const NU = 'com.nu.production'
@@ -369,4 +369,14 @@ test('las herramientas declaradas son las cuatro de solo lectura', () => {
   assert.match(SISTEMA, /pagado/)
   assert.match(SISTEMA, /provisional/)
   assert.match(HERRAMIENTAS[0].description, /Solo en el mes en curso/)
+})
+
+test('E2E: el prompt no ceba «$0» y las herramientas explican las fuentes', () => {
+  assert.ok(!/\$\s?0\b/.test(SISTEMA), 'SISTEMA no debe citar $0')
+  assert.match(SISTEMA, /sin citar ninguna cifra/)
+  const desc = (n) => HERRAMIENTAS.find((h) => h.name === n).description
+  assert.ok(desc('panorama').includes(FUENTES))
+  assert.match(desc('comparar'), /avisos bancarios/)
+  assert.match(desc('comparar'), /facturas/)
+  assert.equal(ejecutarHerramienta('panorama', { mes: '2026-12' }, datos()).fuentes, FUENTES)
 })

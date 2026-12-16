@@ -173,3 +173,11 @@ test('cron: sin Bearer correcto 401; variable faltante 500', async () => {
     assert.equal((await GET(new Request('http://x/', { headers: { authorization: 'Bearer otro' } }))).status, 401)
   })
 })
+
+test('E2E: /resumen dice una sola vez cuántos movimientos hay por revisar', () => {
+  const raro = { ...datos.avisos[1], id: 'a3', payload: { ...datos.avisos[1].payload, eventId: 'e3', texto: 'texto que no entiendo $99.00' } }
+  const t = textoResumen({ ...datos, avisos: [...datos.avisos, raro] })
+  assert.equal(t.split('\n').filter((l) => /por revisar/i.test(l)).length, 1, t)
+  assert.ok(t.includes('1 movimiento por revisar.'))
+  assert.ok(!t.includes('Por revisar:'))
+})
