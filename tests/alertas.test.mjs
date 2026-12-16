@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { alertasDelDia, correrDiario, mesAnterior, ventanaAvisos } from '../server/alertas.ts'
+import { FALLO_DIARIO, alertasDelDia, correrDiario, falloInforme, mesAnterior, ventanaAvisos } from '../server/alertas.ts'
 import { readSettings } from '../src/settings.ts'
 
 const NU = 'com.nu.production'
@@ -84,8 +84,9 @@ test('liquidez negativa avisa con el faltante sin signo', () => {
   assert.deepEqual(a, ['Liquidez negativa: te faltan $400.00 entre tus cuentas y lo que debes pagar.'])
 })
 
-test('ventana de avisos y mes anterior cruzan el año', () => {
-  assert.deepEqual(ventanaAvisos('2027-01-02'), { desde: '2026-11', hasta: '2027-01' })
+test('ventana de avisos: los últimos 13 meses; mes anterior cruza el año', () => {
+  assert.deepEqual(ventanaAvisos('2027-01-02'), { desde: '2026-01', hasta: '2027-01' })
+  assert.deepEqual(ventanaAvisos('2026-12-16'), { desde: '2025-12', hasta: '2026-12' })
   assert.equal(mesAnterior('2027-01-02'), '2026-12')
   assert.equal(mesAnterior('2026-12-02'), '2026-11')
 })
@@ -112,4 +113,81 @@ test('F10: una tarjeta ya pagada no avisa que vence', () => {
   assert.ok(!alertasDelDia(pagada, '2026-12-25').some((a) => a.includes('Nu crédito')))
   const parcial = datos({ cuentas: [cuentaTarjeta], avisos: [compra, aviso('Recibimos tu pago por $40.00', '2026-12-20')] })
   assert.ok(alertasDelDia(parcial, '2026-12-25').some((a) => a.includes('Nu crédito') && a.includes('$60.00')))
+})
+
+// ------------------------------------------------------------ F14 y F16
+
+const venta = (issued, vat = '1600') => ({
+  id: 'f' + issued + vat, issued, direction: 'venta', payment: 'cobrada',
+  details: {
+    uuid: 'U' + issued, issued, total: '11600', currency: 'MXN', cfdiType: 'I',
+    issuer: { name: '', rfc: '' }, receiver: { name: '', rfc: '' }, lines: [], platform: '', category: '',
+    general: false, attachments: [], vat, vatWithheld: '0', isr: '0', paymentMethod: 'PUE', paidOn: issued,
+  },
+})
+const conSat = (facturas, acuses = [], inicial = '2026-10') => ({
+  settings: readSettings({ regimen: '626', saldoInicial: { mes: inicial, monto: '0' }, finanzas: { cuentas: [] } }),
+  facturas, acuses, avisos: [], hoy: '2026-12-15',
+})
+const satDe = (d) => alertasDelDia(d, '2026-12-15').filter((a) => a.startsWith('Pago al SAT'))
+
+test('F14: un mes con acuse pagado (pago, fecha y folio) no avisa del pago al SAT', () => {
+  const acuse = { month: '2026-11', dueDate: '2026-12-17', amount: '1500', vat: '1500', paid: true, paidOn: '2026-12-10', folio: 'ABC' }
+  assert.deepEqual(satDe(conSat([venta('2026-11-05')], [acuse])), [])
+  // Marcado pagado sin folio no cuenta como pagado: sigue avisando.
+  assert.equal(satDe(conSat([venta('2026-11-05')], [{ ...acuse, folio: '' }])).length, 1)
+})
+
+test('F14: el pago al SAT dice provisional o faltan datos y nunca lo da como final', () => {
+  assert.deepEqual(satDe(conSat([venta('2026-11-05')])), ['Pago al SAT: vence en 2 días (2026-12-17), estimado $1,700.00.'])
+  // Octubre sin acuse: el saldo a favor que llega a noviembre es provisional.
+  assert.deepEqual(satDe(conSat([venta('2026-10-05'), venta('2026-11-05')], [], '2026-09')), [
+    'Pago al SAT: vence en 2 días (2026-12-17), estimado $1,700.00 (provisional).',
+  ])
+  // IVA pendiente: el total está incompleto.
+  assert.deepEqual(satDe(conSat([venta('2026-11-05', '')])), ['Pago al SAT: vence en 2 días (2026-12-17), estimado $0.00 (faltan datos).'])
+})
+
+test('F16: si el informe falla el día 2, las alertas igual salen y el dueño recibe una nota', async () => {
+  const enviados = []
+  const errores = []
+  const compra = aviso('Compraste en Tienda con tu tarjeta con terminación 1234 por $100.00', '2026-12-05')
+  const d = datos({ cuentas: [{ ...cuentaTarjeta, limite: 3 }], avisos: [compra], hoy: '2027-01-02' })
+  const r = await correrDiario('2027-01-02', {
+    cargarDatos: async () => d,
+    informe: async () => { throw new Error('529 overloaded') },
+    enviar: async (t) => { enviados.push(t) },
+    registrarError: (e) => errores.push(e.message),
+  })
+  assert.equal(enviados.length, 2, enviados.join('|'))
+  assert.match(enviados[0], /^Alertas de hoy\n- Tarjeta Nu crédito: vence mañana \(2027-01-03\)/)
+  assert.equal(enviados[1], falloInforme('2026-12'))
+  assert.deepEqual(r, enviados)
+  assert.deepEqual(errores, ['529 overloaded'])
+})
+
+test('F16: si no se pueden leer los datos el dueño recibe una nota corta sin el error', async () => {
+  const enviados = []
+  const errores = []
+  await correrDiario('2026-12-20', {
+    cargarDatos: async () => { throw new Error('No se pudo leer la tabla facturas de Appwrite (HTTP 401).') },
+    informe: async () => 'no se llama',
+    enviar: async (t) => { enviados.push(t) },
+    registrarError: (e) => errores.push(e.message),
+  })
+  assert.deepEqual(enviados, [FALLO_DIARIO])
+  assert.ok(!FALLO_DIARIO.includes('401'))
+  assert.equal(errores.length, 1)
+})
+
+test('F16: si Telegram falla al mandar la nota, se registra y no truena', async () => {
+  const errores = []
+  const r = await correrDiario('2026-12-20', {
+    cargarDatos: async () => { throw new Error('a') },
+    informe: async () => '',
+    enviar: async () => { throw new Error('Telegram rechazó el mensaje (HTTP 500).') },
+    registrarError: (e) => errores.push(e.message),
+  })
+  assert.deepEqual(r, [])
+  assert.deepEqual(errores, ['a', 'Telegram rechazó el mensaje (HTTP 500).'])
 })

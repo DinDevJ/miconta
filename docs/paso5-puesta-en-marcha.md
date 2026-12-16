@@ -19,7 +19,7 @@ Crea la tabla `movimientos` desde `infra/resources.json` y vuelve a desplegar `l
 
 ## 2. Llave de Appwrite para el consejero
 
-En la consola de Appwrite, Overview, API keys, crea una llave con los scopes `users.read`, `users.write` y `rows.read`. Guarda el secreto: lo usarás en el paso 3. Tu id de usuario (`<TU_USER_ID>`) está en Auth, Users.
+En la consola de Appwrite, Overview, API keys, crea una llave con los scopes `users.read` y `users.write`. La llave no lee filas: con `users.write` crea un JWT de corta duración de tu usuario y el consejero lee tus facturas, acuses y avisos como tú, así que la seguridad por fila deja fuera los de otros usuarios. Guarda el secreto: lo usarás en el paso 3. Tu id de usuario (`<TU_USER_ID>`) está en Auth, Users.
 
 ## 3. Variables de entorno en Vercel
 

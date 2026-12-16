@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { panorama } from '../server/panorama.ts'
+import { SOLO_MES_EN_CURSO, panorama } from '../server/panorama.ts'
 import { cargarDatos, guardarPrefs } from '../server/appwrite.ts'
 import { movimientosDe, resumenMovimientos } from '../src/movimientos.ts'
 import { flujoLibre } from '../src/flujo.ts'
@@ -128,6 +128,46 @@ test('pago al SAT: mismo total que pagoDelMes y vence el 17 del mes siguiente', 
   assert.equal(p.pagoSat.total, esperado === null ? null : money(esperado))
   assert.notEqual(p.pagoSat.total, null)
   assert.equal(p.pagoSat.vence, '2026-12-17')
+  assert.equal(p.pagoSat.mes, '2026-11')
+  assert.equal(p.pagoSat.pagado, false)
+  assert.equal(p.pagoSat.pagadoEl, null)
+})
+
+test('F14: pagoSat dice si ya está pagado (pago, fecha y folio) y si es provisional o incompleto', () => {
+  const acuse = { month: '2026-11', dueDate: '2026-12-17', amount: '1500', vat: '1500', paid: true, paidOn: '2026-12-10', folio: 'ABC' }
+  const pagado = panorama(datos({ acuses: [acuse] }), '2026-12').pagoSat
+  assert.equal(pagado.pagado, true)
+  assert.equal(pagado.pagadoEl, '2026-12-10')
+  assert.equal(pagado.provisional, false)
+  assert.equal(pagado.incompleto, false)
+  assert.equal(panorama(datos({ acuses: [{ ...acuse, folio: '' }] }), '2026-12').pagoSat.pagado, false)
+  // Después del 17 se paga el mes en curso: provisional.
+  const enCurso = panorama(datos({ hoy: '2026-12-20' }), '2026-12').pagoSat
+  assert.equal(enCurso.mes, '2026-12')
+  assert.equal(enCurso.provisional, true)
+  // IVA pendiente en noviembre: faltan datos.
+  const pendiente = panorama(datos({ facturas: [factura({ issued: '2026-11-05', vat: '' })] }), '2026-12').pagoSat
+  assert.equal(pendiente.incompleto, true)
+  assert.ok(pendiente.notas.includes('faltan datos'))
+})
+
+test('F13: un mes que no es el actual no trae tarjetas, pago al SAT, sobres ni liquidez de hoy', () => {
+  for (const mes of ['2020-03', '2026-11']) {
+    const p = panorama(datos(), mes)
+    assert.equal(p.tarjetas, null, mes)
+    assert.equal(p.pagoSat, null, mes)
+    assert.equal(p.sobres, null, mes)
+    assert.equal(p.liquidez, null, mes)
+    assert.ok(p.avisos.includes(SOLO_MES_EN_CURSO), mes)
+    assert.equal(SOLO_MES_EN_CURSO, 'Las tarjetas, el pago al SAT y los sobres solo se calculan para el mes en curso.')
+  }
+  // El mes en curso sí los trae y no lleva la nota.
+  const hoy = panorama(datos(), '2026-12')
+  assert.ok(Array.isArray(hoy.tarjetas) && hoy.tarjetas.length === 1)
+  assert.notEqual(hoy.pagoSat, null)
+  assert.ok(Array.isArray(hoy.sobres))
+  assert.notEqual(hoy.liquidez, null)
+  assert.ok(!hoy.avisos.includes(SOLO_MES_EN_CURSO))
 })
 
 test('sin régimen 626 el pago al SAT no tiene total', () => {
@@ -175,57 +215,122 @@ const decode = (url) => {
   return { path: u.pathname, queries: u.searchParams.getAll('queries[]').map((q) => JSON.parse(q)) }
 }
 
-test('cargarDatos pagina, manda las cabeceras y arma los Datos', async () => {
+// Simula la seguridad por fila de Appwrite: con la llave se ven las filas de
+// todos; con el JWT del dueño, solo las suyas.
+const JWT = 'jwt-del-duenio'
+function appwriteFalso({ filas = {}, ajenas = {}, prefsDe = prefs(), fallar } = {}) {
   const llamadas = []
-  const fila = (i) => ({
-    $id: 'r' + String(i).padStart(3, '0'),
-    month: '2026-12',
-    issued: '2026-12-05',
-    direction: 'venta',
-    payment: 'cobrada',
-    payload: JSON.stringify(factura().details),
-  })
   const fetchImpl = async (url, init = {}) => {
     llamadas.push({ url: String(url), init })
     const { path, queries } = decode(String(url))
-    if (path.endsWith('/prefs')) return Response.json(prefs())
-    if (path.endsWith('/tables/facturas/rows')) {
-      const cursor = queries.find((q) => q.method === 'cursorAfter')
-      const rows = cursor ? [fila(100)] : Array.from({ length: 100 }, (_, i) => fila(i))
-      return Response.json({ rows })
+    const h = init.headers ?? {}
+    if (fallar && String(url).includes(fallar)) return new Response('boom', { status: 500 })
+    if (path.endsWith('/users/u1/jwts')) {
+      assert.equal(init.method, 'POST')
+      assert.equal(h['X-Appwrite-Key'], 'k1')
+      return Response.json({ jwt: JWT })
     }
-    if (path.endsWith('/tables/acuses/rows'))
-      return Response.json({ rows: [{ $id: 'c1', fileId: 'f', filename: 'a.pdf', month: '2026-11', amount: '100', vat: '', favor: '', isr: '', paid: false, captureLine: '', dueDate: '', paidOn: '', folio: '' }] })
-    if (path.endsWith('/tables/movimientos/rows'))
-      return Response.json({ rows: [{ $id: 'm1', month: '2026-12', fecha: '2026-12-03', fuente: NU, estado: 'nuevo', payload: JSON.stringify(avisos[0].payload) }, { $id: 'm2', month: '2026-12', fecha: '2026-12-04', fuente: NU, estado: 'nuevo', payload: 'dañado' }] })
-    throw new Error('ruta inesperada ' + path)
+    if (path.endsWith('/prefs')) return Response.json(prefsDe)
+    const m = path.match(/\/tables\/(\w+)\/rows$/)
+    if (!m) throw new Error('ruta inesperada ' + path)
+    const propias = filas[m[1]] ?? []
+    const todas = [...propias, ...(ajenas[m[1]] ?? [])]
+    const visibles = h['X-Appwrite-Key'] ? todas : h['X-Appwrite-JWT'] === JWT ? propias : []
+    const cursor = queries.find((q) => q.method === 'cursorAfter')
+    const desde = cursor ? visibles.findIndex((r) => r.$id === cursor.values[0]) + 1 : 0
+    return Response.json({ rows: visibles.slice(desde, desde + 100) })
   }
+  return { fetchImpl, llamadas }
+}
+const filaFactura = (i, o = {}) => ({
+  $id: 'r' + String(i).padStart(3, '0'),
+  month: '2026-12',
+  issued: '2026-12-05',
+  direction: 'venta',
+  payment: 'cobrada',
+  payload: JSON.stringify(factura().details),
+  ...o,
+})
+const filaAcuse = (o = {}) => ({ $id: 'c1', fileId: 'f', filename: 'a.pdf', month: '2026-11', amount: '100', vat: '', favor: '', isr: '', paid: false, captureLine: '', dueDate: '', paidOn: '', folio: '', ...o })
+
+test('cargarDatos pagina con el JWT del dueño y arma los Datos', async () => {
+  const { fetchImpl, llamadas } = appwriteFalso({
+    filas: {
+      facturas: Array.from({ length: 101 }, (_, i) => filaFactura(i)),
+      acuses: [filaAcuse()],
+      movimientos: [
+        { $id: 'm1', month: '2026-12', fecha: '2026-12-03', fuente: NU, estado: 'nuevo', payload: JSON.stringify(avisos[0].payload) },
+        { $id: 'm2', month: '2026-12', fecha: '2026-12-04', fuente: NU, estado: 'nuevo', payload: 'dañado' },
+      ],
+    },
+  })
   const d = await cargarDatos(env, '2026-10', '2026-12', '2026-12-16', fetchImpl)
   assert.equal(d.facturas.length, 101)
   assert.equal(d.acuses.length, 1)
   assert.equal(d.acuses[0].month, '2026-11')
   assert.equal(d.avisos.length, 1)
   assert.equal(d.hoy, '2026-12-16')
+  assert.deepEqual(d.ventana, { desde: '2026-10', hasta: '2026-12' })
   assert.equal(d.settings.regimen, '626')
-  for (const l of llamadas) {
-    assert.equal(l.init.headers['X-Appwrite-Project'], 'p1')
-    assert.equal(l.init.headers['X-Appwrite-Key'], 'k1')
-  }
+  for (const l of llamadas) assert.equal(l.init.headers['X-Appwrite-Project'], 'p1')
   const mov = decode(llamadas.find((l) => l.url.includes('/movimientos/rows')).url)
   assert.deepEqual(mov.queries.find((q) => q.method === 'between'), {
     method: 'between',
     attribute: 'month',
     values: ['2026-10', '2026-12'],
   })
+  // La llave solo pide el JWT (una vez) y las preferencias.
+  assert.equal(llamadas.filter((l) => l.url.endsWith('/users/u1/jwts')).length, 1)
+  assert.deepEqual(JSON.parse(llamadas.find((l) => l.url.endsWith('/jwts')).init.body), { duration: 900 })
+  assert.equal(llamadas.find((l) => l.url.endsWith('/prefs')).init.headers['X-Appwrite-Key'], 'k1')
+})
+
+test('F2: las filas se leen con el JWT del dueño y nunca con la llave', async () => {
+  const { fetchImpl, llamadas } = appwriteFalso({
+    filas: { facturas: [filaFactura(1)], acuses: [filaAcuse()] },
+  })
+  await cargarDatos(env, '2026-10', '2026-12', '2026-12-16', fetchImpl)
+  const filas = llamadas.filter((l) => l.url.includes('/tablesdb/'))
+  assert.equal(filas.length, 3)
+  for (const l of filas) {
+    assert.equal(l.init.headers['X-Appwrite-JWT'], JWT, l.url)
+    assert.ok(!('X-Appwrite-Key' in l.init.headers), l.url)
+  }
+})
+
+test('F2: las facturas, acuses y avisos de otro usuario no entran en los Datos', async () => {
+  const { fetchImpl } = appwriteFalso({
+    filas: {
+      facturas: [filaFactura(1)],
+      acuses: [filaAcuse()],
+      movimientos: [{ $id: 'm1', month: '2026-12', fecha: '2026-12-03', fuente: NU, estado: 'nuevo', payload: JSON.stringify(avisos[0].payload) }],
+    },
+    ajenas: {
+      facturas: [filaFactura(2, { $id: 'ajena', payload: JSON.stringify({ ...factura().details, total: '999999' }) })],
+      acuses: [filaAcuse({ $id: 'c-ajeno', amount: '777' })],
+      movimientos: [{ $id: 'm-ajeno', month: '2026-12', fecha: '2026-12-03', fuente: NU, estado: 'nuevo', payload: JSON.stringify(avisos[1].payload) }],
+    },
+  })
+  const d = await cargarDatos(env, '2026-10', '2026-12', '2026-12-16', fetchImpl)
+  assert.deepEqual(d.facturas.map((f) => f.id), ['r001'])
+  assert.deepEqual(d.acuses.map((a) => a.id), ['c1'])
+  assert.deepEqual(d.avisos.map((a) => a.id), ['m1'])
+})
+
+test('cargarDatos: si Appwrite no da el JWT falla en español sin leer filas', async () => {
+  const llamadas = []
+  const fetchImpl = async (url) => {
+    llamadas.push(String(url))
+    if (String(url).endsWith('/jwts')) return new Response('no', { status: 401 })
+    if (String(url).endsWith('/prefs')) return Response.json(prefs())
+    return Response.json({ rows: [] })
+  }
+  await assert.rejects(cargarDatos(env, '2026-10', '2026-12', '2026-12-16', fetchImpl), /acceso del usuario.*401/)
+  assert.ok(!llamadas.some((u) => u.includes('/tablesdb/')))
 })
 
 test('cargarDatos: error 500 nombra el recurso en español', async () => {
-  const fetchImpl = async (url) =>
-    String(url).includes('/tables/acuses/')
-      ? new Response('boom', { status: 500 })
-      : String(url).endsWith('/prefs')
-        ? Response.json(prefs())
-        : Response.json({ rows: [] })
+  const { fetchImpl } = appwriteFalso({ fallar: '/tables/acuses/' })
   await assert.rejects(
     cargarDatos(env, '2026-10', '2026-12', '2026-12-16', fetchImpl),
     (e) => /acuses/.test(e.message) && /500/.test(e.message),

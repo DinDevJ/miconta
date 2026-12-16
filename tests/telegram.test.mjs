@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { enviarTelegram, trozos, manejarUpdate, recortarHistorial, secretoIgual, hoyMexico } from '../server/telegram.ts'
+import { enviarTelegram, trozos, manejarUpdate, mensajeSeguro, recortarHistorial, secretoIgual, hoyMexico, textoResumen } from '../server/telegram.ts'
 import { readSettings } from '../src/settings.ts'
 import { POST } from '../api-src/consejero/telegram.ts'
 import { GET } from '../api-src/consejero/diario.ts'
@@ -53,22 +53,50 @@ test('/tarjetas lista los próximos pagos', async () => {
   assert.match(r.responder, /Nu crédito: \$100\.00, vence 2026-12-28/)
 })
 
-test('texto libre llama a responder y guarda historial acotado', async () => {
-  const viejo = Array.from({ length: 10 }, (_, i) => ({ rol: i % 2 ? 'consejero' : 'usuario', texto: 'x' + i }))
+test('F19: texto libre llama a responder y guarda las últimas 6 vueltas (12 turnos)', async () => {
+  const viejo = Array.from({ length: 20 }, (_, i) => ({ rol: i % 2 ? 'consejero' : 'usuario', texto: 'x' + i }))
   const t = armar({ historial: viejo })
   const r = await manejarUpdate(msg('¿cómo voy?'), { chatId: '42' }, t.deps)
   assert.equal(r.responder, 'Respuesta IA')
   assert.equal(t.llamadas[0][0], '¿cómo voy?')
   const g = t.guardados[0]
-  assert.equal(g.length, 6)
+  assert.equal(g.length, 12)
+  assert.equal(g.filter((x) => x.rol === 'usuario').length, 6)
+  assert.deepEqual(g[0], { rol: 'usuario', texto: 'x10' })
   assert.deepEqual(g.slice(-2), [{ rol: 'usuario', texto: '¿cómo voy?' }, { rol: 'consejero', texto: 'Respuesta IA' }])
 })
 
-test('el historial se recorta a 8 KB', () => {
-  const grande = Array.from({ length: 6 }, (_, i) => ({ rol: i % 2 ? 'consejero' : 'usuario', texto: 'a'.repeat(3000) }))
+test('el historial se recorta a 8 KB aunque quepan 6 vueltas', () => {
+  const grande = Array.from({ length: 12 }, (_, i) => ({ rol: i % 2 ? 'consejero' : 'usuario', texto: 'a'.repeat(1500) }))
   const r = recortarHistorial(grande)
   assert.ok(Buffer.byteLength(JSON.stringify(r)) <= 8 * 1024)
-  assert.ok(r.length >= 1 && r.length < 6)
+  assert.ok(r.length >= 1 && r.length < 12)
+  // Turnos cortos: caben las 12 entradas.
+  const chico = Array.from({ length: 14 }, (_, i) => ({ rol: i % 2 ? 'consejero' : 'usuario', texto: 'b'.repeat(100) }))
+  assert.equal(recortarHistorial(chico).length, 12)
+})
+
+test('F17: si guardar el historial falla, la respuesta de Claude igual se manda', async () => {
+  const errores = []
+  const t = armar({ deps: { guardarHistorial: async () => { throw new Error('HTTP 403') }, registrarError: (e) => errores.push(e.message) } })
+  const r = await manejarUpdate(msg('¿cómo voy?'), { chatId: '42' }, t.deps)
+  assert.equal(r.responder, 'Respuesta IA')
+  assert.deepEqual(t.enviados, ['Respuesta IA'])
+  assert.deepEqual(errores, ['HTTP 403'])
+})
+
+test('F14: /resumen no da como deuda un pago al SAT ya pagado y marca el provisional', () => {
+  const acuse = { month: '2026-11', dueDate: '2026-12-17', amount: '1500', vat: '1500', paid: true, paidOn: '2026-12-10', folio: 'ABC' }
+  const pagado = textoResumen({ ...datos, hoy: '2026-12-15', acuses: [acuse] })
+  const linea = pagado.split('\n').filter((l) => l.startsWith('Pago al SAT'))
+  assert.deepEqual(linea, ['Pago al SAT de 2026-11: pagado el 2026-12-10'])
+  // Después del 17 el mes que se paga es el que sigue en curso: provisional.
+  assert.match(textoResumen(datos), /Pago al SAT de 2026-12: \$[\d,.]+ \(provisional\) \(vence 2027-01-17\)/)
+})
+
+test('mensajeSeguro quita los secretos del mensaje de error', () => {
+  assert.equal(mensajeSeguro(new Error('fallo con TOKEN123 y llave-xyz'), ['TOKEN123', 'llave-xyz', undefined, '']), 'fallo con *** y ***')
+  assert.equal(mensajeSeguro('raro'), 'error desconocido')
 })
 
 test('un error se responde con una disculpa y no se filtra', async () => {

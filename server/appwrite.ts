@@ -1,5 +1,7 @@
 // Cliente REST mínimo de Appwrite para las funciones de Vercel del consejero.
-// Solo usa `fetch` y la llave de servidor; nada del navegador ni del SDK.
+// Solo usa `fetch`; nada del navegador ni del SDK. La llave de servidor solo
+// toca las preferencias y crea un JWT del dueño: las filas se leen con ese JWT,
+// como el dueño, para que la seguridad por fila deje fuera las de otros usuarios.
 import type { Receipt } from '../src/api.ts'
 import { readSettings } from '../src/settings.ts'
 import { cleanDetails, type Entry } from '../src/model.ts'
@@ -17,10 +19,18 @@ export type FetchImpl = typeof fetch
 const PAGINA = 100
 const BASE_DATOS = 'miconta'
 
+const DURACION_JWT = 900 // segundos; basta para una invocación
+
 const headers = (env: EntornoAppwrite, json = false): Record<string, string> => ({
   'X-Appwrite-Project': env.project,
   'X-Appwrite-Key': env.key,
   ...(json ? { 'Content-Type': 'application/json' } : {}),
+})
+
+// Sin llave: con el JWT Appwrite aplica la seguridad por fila del dueño.
+const headersJwt = (env: EntornoAppwrite, jwt: string): Record<string, string> => ({
+  'X-Appwrite-Project': env.project,
+  'X-Appwrite-JWT': jwt,
 })
 
 // Mismas consultas que serializa el SDK de `appwrite`.
@@ -38,9 +48,24 @@ async function leerJson(res: Response, recurso: string): Promise<unknown> {
 
 type Fila = { $id: string; [columna: string]: any } // eslint-disable-line @typescript-eslint/no-explicit-any
 
-// Todas las filas de la tabla que cumplen `filtros`, con cursor como el cliente web.
+// JWT de corta duración del dueño (POST /users/{id}/jwts, scope users.write).
+export async function crearJwt(env: EntornoAppwrite, fetchImpl: FetchImpl = fetch): Promise<string> {
+  const res = await fetchImpl(`${env.endpoint}/users/${env.userId}/jwts`, {
+    method: 'POST',
+    headers: headers(env, true),
+    body: JSON.stringify({ duration: DURACION_JWT }),
+  })
+  const cuerpo = (await leerJson(res, 'el acceso del usuario')) as { jwt?: unknown } | null
+  if (!cuerpo || typeof cuerpo.jwt !== 'string' || !cuerpo.jwt)
+    throw new Error('Appwrite no devolvió el acceso del usuario.')
+  return cuerpo.jwt
+}
+
+// Todas las filas de la tabla que cumplen `filtros`, con cursor como el cliente
+// web, leídas como el dueño (JWT).
 async function filas(
   env: EntornoAppwrite,
+  jwt: string,
   tabla: string,
   filtros: string[],
   orden: string,
@@ -55,7 +80,7 @@ async function filas(
     for (const q of queries) params.append('queries[]', q)
     params.set('total', 'false')
     const url = `${env.endpoint}/tablesdb/${BASE_DATOS}/tables/${tabla}/rows?${params}`
-    const res = await fetchImpl(url, { headers: headers(env) })
+    const res = await fetchImpl(url, { headers: headersJwt(env, jwt) })
     const cuerpo = (await leerJson(res, `la tabla ${tabla}`)) as { rows?: Fila[] }
     const rows = Array.isArray(cuerpo.rows) ? cuerpo.rows : []
     todas.push(...rows)
@@ -99,8 +124,9 @@ export async function leerPrefs(
 
 // Lo que necesita el panorama: preferencias, TODAS las facturas y acuses (el
 // pago al SAT y el flujo dependen de meses anteriores y de anticipos
-// posteriores) y los avisos de los meses `desde`..`hasta` (AAAA-MM). Una fila
-// de factura dañada rompe la carga; un aviso dañado se descarta.
+// posteriores) y los avisos de los meses `desde`..`hasta` (AAAA-MM), que quedan
+// en `ventana`. Solo las filas que el dueño puede leer. Una fila de factura
+// dañada rompe la carga; un aviso dañado se descarta.
 export async function cargarDatos(
   env: EntornoAppwrite,
   desde: string,
@@ -108,17 +134,18 @@ export async function cargarDatos(
   hoy: string,
   fetchImpl: FetchImpl = fetch,
 ): Promise<Datos> {
-  const [prefs, facturas, acuses, avisos] = await Promise.all([
-    leerPrefs(env, fetchImpl),
-    filas(env, 'facturas', [consulta('between', 'month', ['0000-01', '9999-12'])], consulta('orderAsc', '$id'), fetchImpl),
-    filas(env, 'acuses', [consulta('between', 'month', ['0000-01', '9999-12'])], consulta('orderDesc', '$createdAt'), fetchImpl),
-    filas(env, 'movimientos', [consulta('between', 'month', [desde, hasta])], consulta('orderAsc', '$id'), fetchImpl),
+  const [prefs, jwt] = await Promise.all([leerPrefs(env, fetchImpl), crearJwt(env, fetchImpl)])
+  const [facturas, acuses, avisos] = await Promise.all([
+    filas(env, jwt, 'facturas', [consulta('between', 'month', ['0000-01', '9999-12'])], consulta('orderAsc', '$id'), fetchImpl),
+    filas(env, jwt, 'acuses', [consulta('between', 'month', ['0000-01', '9999-12'])], consulta('orderDesc', '$createdAt'), fetchImpl),
+    filas(env, jwt, 'movimientos', [consulta('between', 'month', [desde, hasta])], consulta('orderAsc', '$id'), fetchImpl),
   ])
   return {
     settings: readSettings(prefs),
     facturas: facturas.map(entrada),
     acuses: acuses.map(acuse),
     avisos: avisos.map(avisoDeFila).filter((a): a is Aviso => a !== null),
+    ventana: { desde, hasta },
     hoy,
   }
 }

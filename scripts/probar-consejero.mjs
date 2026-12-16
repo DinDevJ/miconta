@@ -5,6 +5,7 @@
 // herramientas en esa misma respuesta. Un monto ajeno hace fallar la prueba.
 import Anthropic from '@anthropic-ai/sdk'
 import { informeMensual, responder } from '../server/consejero.ts'
+import { ventanaAvisos } from '../server/alertas.ts'
 import { readSettings } from '../src/settings.ts'
 
 const NU = 'com.nu.production'
@@ -99,6 +100,8 @@ const datos = {
     aviso(NU, 'Compraste en Uber Eats con tu tarjeta con terminación 1234 por $210.00', '2026-12-14'),
     aviso(BBVA, 'Recibiste un abono a tu cuenta *4321 de $9,500.00', '2026-12-15'),
   ],
+  // Como Telegram y el cron: solo los avisos de los últimos 13 meses.
+  ventana: ventanaAvisos(HOY),
   hoy: HOY,
 }
 

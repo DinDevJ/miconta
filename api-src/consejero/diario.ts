@@ -3,7 +3,7 @@ import { waitUntil } from '@vercel/functions'
 import { cargarDatos, type EntornoAppwrite } from '../../server/appwrite.ts'
 import { correrDiario, ventanaAvisos } from '../../server/alertas.ts'
 import { informeMensual } from '../../server/consejero.ts'
-import { enviarTelegram, faltante, hoyMexico, secretoIgual } from '../../server/telegram.ts'
+import { enviarTelegram, faltante, hoyMexico, mensajeSeguro, secretoIgual } from '../../server/telegram.ts'
 
 const VARIABLES = [
   'CRON_SECRET',
@@ -32,6 +32,8 @@ export async function GET(req: Request): Promise<Response> {
     userId: e.MICONTA_USER_ID,
   }
   const cliente = new Anthropic({ apiKey: e.ANTHROPIC_API_KEY })
+  const secretos = VARIABLES.map((v) => e[v])
+  const registrar = (err: unknown) => console.error('Diario:', mensajeSeguro(err, secretos))
   waitUntil(
     correrDiario(hoyMexico(), {
       cargarDatos: (hoy) => {
@@ -40,7 +42,8 @@ export async function GET(req: Request): Promise<Response> {
       },
       informe: (datos, mes) => informeMensual(datos, mes, cliente),
       enviar: (texto) => enviarTelegram(e.TELEGRAM_BOT_TOKEN, e.TELEGRAM_CHAT_ID, texto),
-    }).catch((err) => console.error('Diario:', err instanceof Error ? err.message : 'error desconocido')),
+      registrarError: registrar,
+    }).catch(registrar),
   )
   return json({ ok: true }, 200)
 }

@@ -168,8 +168,8 @@ test('callTool panorama devuelve el JSON de los datos falsos', async () => {
     const esperado = JSON.parse(JSON.stringify(ejecutarHerramienta('panorama', { mes: '2026-12' }, datos)))
     assert.deepEqual(JSON.parse(r.content[0].text), esperado)
     assert.match(r.content[0].text, /\$40\.00/)
-    // Avisos de la ventana del consejero (de hace dos meses al de hoy).
-    assert.deepEqual(s.registro.cargas, [['2026-10', '2026-12', '2026-12-16']])
+    // Avisos de la ventana del consejero (los últimos 13 meses).
+    assert.deepEqual(s.registro.cargas, [['2025-12', '2026-12', '2026-12-16']])
     await cliente.close()
   } finally {
     await s.cerrar()

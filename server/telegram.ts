@@ -3,12 +3,13 @@ import { timingSafeEqual } from 'node:crypto'
 import { movimientosDe } from '../src/movimientos.ts'
 import { money } from '../src/model.ts'
 import type { Turno } from './consejero.ts'
-import { panorama, type Datos } from './panorama.ts'
+import { etiquetasPagoSat, panorama, type Datos, type PagoSat } from './panorama.ts'
 
 export type FetchImpl = typeof fetch
 
 const TROZO = 4000
-export const MAX_TURNOS = 6
+// Las últimas 6 vueltas: 6 preguntas con su respuesta.
+export const MAX_TURNOS = 12
 export const MAX_HISTORIAL = 8 * 1024
 const DISCULPA = 'Perdón, no pude procesar tu mensaje. Intenta de nuevo en un rato.'
 const AYUDA = 'Escríbeme una pregunta sobre tus gastos, ingresos, tarjetas o impuestos. Comandos: /resumen, /tarjetas, /revisar.'
@@ -30,7 +31,14 @@ export function hoyMexico(ahora: Date = new Date()): string {
   return new Date(ahora.getTime() - 6 * 3600_000).toISOString().slice(0, 10)
 }
 
-// Últimos 6 turnos y, si aún pesan más de 8 KB de JSON, quita los más viejos.
+// Errores para el registro: solo el mensaje, sin los secretos que se le pasen.
+export function mensajeSeguro(e: unknown, secretos: (string | undefined)[] = []): string {
+  let m = e instanceof Error ? e.message : 'error desconocido'
+  for (const s of secretos) if (s && s.length >= 4) m = m.split(s).join('***')
+  return m
+}
+
+// Últimas 6 vueltas (12 turnos) y, si aún pesan más de 8 KB de JSON, quita los más viejos.
 export function recortarHistorial(h: Turno[]): Turno[] {
   let r = h.slice(-MAX_TURNOS)
   while (r.length > 0 && Buffer.byteLength(JSON.stringify(r)) > MAX_HISTORIAL) r = r.slice(1)
@@ -71,11 +79,18 @@ export async function enviarTelegram(
 
 const MXN = (v: bigint) => money(v, 'MXN').replace(/ MXN$/, '')
 
+// Un pago ya hecho no se presenta como deuda, ni uno provisional o incompleto como final.
+export function textoPagoSat(s: PagoSat): string {
+  if (s.pagado) return `Pago al SAT de ${s.mes}: pagado el ${s.pagadoEl}`
+  if (s.total === null) return `Pago al SAT de ${s.mes}: sin calcular (vence ${s.vence})`
+  return `Pago al SAT de ${s.mes}: ${s.total}${etiquetasPagoSat(s)} (vence ${s.vence})`
+}
+
 export function textoResumen(d: Datos): string {
   const p = panorama(d, d.hoy.slice(0, 7))
   const l = [`Resumen de ${p.mes}`, `Ingresos: ${p.ingresos}`, `Gastos: ${p.gastos}`]
   if (p.flujoLibre !== null) l.push(`Flujo libre: ${p.flujoLibre}`)
-  l.push(p.pagoSat.total === null ? `Pago al SAT: sin calcular (vence ${p.pagoSat.vence})` : `Pago al SAT: ${p.pagoSat.total} (vence ${p.pagoSat.vence})`)
+  if (p.pagoSat) l.push(textoPagoSat(p.pagoSat))
   if (p.liquidez) l.push(`Liquidez: ${p.liquidez.monto} (${p.liquidez.tono})`)
   if (p.porCategoria.length) l.push('Por categoría:', ...p.porCategoria.map((c) => `- ${c.categoria}: ${c.monto}`))
   if (p.revisar > 0) l.push(`Por revisar: ${p.revisar}`)
@@ -85,7 +100,7 @@ export function textoResumen(d: Datos): string {
 
 export function textoTarjetas(d: Datos): string {
   const p = panorama(d, d.hoy.slice(0, 7))
-  if (p.tarjetas.length === 0) return 'No tienes tarjetas con corte y fecha límite configurados.'
+  if (!p.tarjetas || p.tarjetas.length === 0) return 'No tienes tarjetas con corte y fecha límite configurados.'
   return ['Próximos pagos de tarjeta', ...p.tarjetas.map((t) => `- ${t.nombre}: ${t.monto}, vence ${t.fechaLimite} (${t.dias === 0 ? 'hoy' : `en ${t.dias} d`})`)].join('\n')
 }
 
@@ -129,9 +144,16 @@ export async function manejarUpdate(
       const datos = await deps.cargarDatos(deps.hoy)
       const historial = await deps.leerHistorial()
       salida = (await deps.responder(texto, historial, datos)).texto
-      await deps.guardarHistorial(
-        recortarHistorial([...historial, { rol: 'usuario', texto }, { rol: 'consejero', texto: salida }]),
-      )
+      await deps.enviar(salida)
+      // La respuesta ya salió: si el historial no se guarda solo se registra.
+      try {
+        await deps.guardarHistorial(
+          recortarHistorial([...historial, { rol: 'usuario', texto }, { rol: 'consejero', texto: salida }]),
+        )
+      } catch (e) {
+        deps.registrarError?.(e)
+      }
+      return { responder: salida }
     }
     await deps.enviar(salida)
     return { responder: salida }

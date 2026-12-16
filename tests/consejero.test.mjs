@@ -277,6 +277,28 @@ test('panorama de un mes sin datos dice que no hay movimientos y no trae cifras 
   assert.deepEqual(r.topComercios, [])
   assert.equal(r.flujoLibre, null)
   assert.ok(r.avisos.includes('No hay movimientos registrados en el mes.'))
+  // F13: nada de tarjetas, SAT, sobres ni liquidez de hoy en otro mes.
+  assert.equal(r.tarjetas, null)
+  assert.equal(r.totalTarjetas, null)
+  assert.equal(r.pagoSat, null)
+  assert.equal(r.sobres, null)
+  assert.equal(r.liquidez, null)
+})
+
+test('F15: fuera de los meses cargados las herramientas de avisos dicen que no hay datos, no $0', () => {
+  const d = datos({ ventana: { desde: '2025-12', hasta: '2026-12' } })
+  const sinDatos = { error: 'Sin datos cargados para ese mes' }
+  for (const [nombre, input] of [
+    ['panorama', { mes: '2025-11' }],
+    ['movimientos', { mes: '2020-03' }],
+    ['comparar', { mesA: '2025-08', mesB: '2026-12' }],
+    ['comparar', { mesA: '2026-11', mesB: '2027-01' }],
+  ])
+    assert.deepEqual(ejecutarHerramienta(nombre, input, d), sinDatos, nombre)
+  // Dentro de la ventana sí responden; las facturas se cargan completas.
+  assert.equal(ejecutarHerramienta('panorama', { mes: '2025-12' }, d).gastos, '$0.00')
+  assert.equal(ejecutarHerramienta('comparar', { mesA: '2026-11', mesB: '2026-12' }, d).diferencia.gastos, '$60.50')
+  assert.ok(!('error' in ejecutarHerramienta('facturas', { mes: '2020-03' }, d)))
 })
 
 test('panorama agrega el total de tarjetas para que el consejero no sume', () => {
@@ -343,4 +365,8 @@ test('las herramientas declaradas son las cuatro de solo lectura', () => {
   assert.match(SISTEMA, /herramienta/)
   assert.match(SISTEMA, /113-G/)
   assert.match(SISTEMA, /1500/)
+  assert.match(SISTEMA, /Sin datos cargados para ese mes/)
+  assert.match(SISTEMA, /pagado/)
+  assert.match(SISTEMA, /provisional/)
+  assert.match(HERRAMIENTAS[0].description, /Solo en el mes en curso/)
 })

@@ -581,10 +581,15 @@ function readSettings(prefs) {
 // server/appwrite.ts
 var PAGINA = 100;
 var BASE_DATOS = "miconta";
+var DURACION_JWT = 900;
 var headers = (env, json2 = false) => ({
   "X-Appwrite-Project": env.project,
   "X-Appwrite-Key": env.key,
   ...json2 ? { "Content-Type": "application/json" } : {}
+});
+var headersJwt = (env, jwt) => ({
+  "X-Appwrite-Project": env.project,
+  "X-Appwrite-JWT": jwt
 });
 var consulta = (method, attribute, values) => JSON.stringify({ method, ...attribute ? { attribute } : {}, ...values ? { values } : {} });
 async function leerJson(res, recurso) {
@@ -595,7 +600,18 @@ async function leerJson(res, recurso) {
     throw new Error(`Appwrite devolvi\xF3 una respuesta ilegible al leer ${recurso}.`);
   }
 }
-async function filas(env, tabla, filtros, orden, fetchImpl) {
+async function crearJwt(env, fetchImpl = fetch) {
+  const res = await fetchImpl(`${env.endpoint}/users/${env.userId}/jwts`, {
+    method: "POST",
+    headers: headers(env, true),
+    body: JSON.stringify({ duration: DURACION_JWT })
+  });
+  const cuerpo = await leerJson(res, "el acceso del usuario");
+  if (!cuerpo || typeof cuerpo.jwt !== "string" || !cuerpo.jwt)
+    throw new Error("Appwrite no devolvi\xF3 el acceso del usuario.");
+  return cuerpo.jwt;
+}
+async function filas(env, jwt, tabla, filtros, orden, fetchImpl) {
   const todas = [];
   let cursor = "";
   for (; ; ) {
@@ -605,7 +621,7 @@ async function filas(env, tabla, filtros, orden, fetchImpl) {
     for (const q of queries) params.append("queries[]", q);
     params.set("total", "false");
     const url = `${env.endpoint}/tablesdb/${BASE_DATOS}/tables/${tabla}/rows?${params}`;
-    const res = await fetchImpl(url, { headers: headers(env) });
+    const res = await fetchImpl(url, { headers: headersJwt(env, jwt) });
     const cuerpo = await leerJson(res, `la tabla ${tabla}`);
     const rows = Array.isArray(cuerpo.rows) ? cuerpo.rows : [];
     todas.push(...rows);
@@ -641,17 +657,18 @@ async function leerPrefs(env, fetchImpl = fetch) {
   return prefs && typeof prefs === "object" && !Array.isArray(prefs) ? prefs : {};
 }
 async function cargarDatos(env, desde, hasta, hoy, fetchImpl = fetch) {
-  const [prefs, facturas, acuses, avisos] = await Promise.all([
-    leerPrefs(env, fetchImpl),
-    filas(env, "facturas", [consulta("between", "month", ["0000-01", "9999-12"])], consulta("orderAsc", "$id"), fetchImpl),
-    filas(env, "acuses", [consulta("between", "month", ["0000-01", "9999-12"])], consulta("orderDesc", "$createdAt"), fetchImpl),
-    filas(env, "movimientos", [consulta("between", "month", [desde, hasta])], consulta("orderAsc", "$id"), fetchImpl)
+  const [prefs, jwt] = await Promise.all([leerPrefs(env, fetchImpl), crearJwt(env, fetchImpl)]);
+  const [facturas, acuses, avisos] = await Promise.all([
+    filas(env, jwt, "facturas", [consulta("between", "month", ["0000-01", "9999-12"])], consulta("orderAsc", "$id"), fetchImpl),
+    filas(env, jwt, "acuses", [consulta("between", "month", ["0000-01", "9999-12"])], consulta("orderDesc", "$createdAt"), fetchImpl),
+    filas(env, jwt, "movimientos", [consulta("between", "month", [desde, hasta])], consulta("orderAsc", "$id"), fetchImpl)
   ]);
   return {
     settings: readSettings(prefs),
     facturas: facturas.map(entrada),
     acuses: acuses.map(acuse),
     avisos: avisos.map(avisoDeFila).filter((a) => a !== null),
+    ventana: { desde, hasta },
     hoy
   };
 }
@@ -971,6 +988,7 @@ function blockingLists(step, isr, resico) {
     missingTaxes: merge(step?.close.missingTaxes ?? [], isrLists.missingTaxes)
   };
 }
+var esProvisional = (summary, ongoing) => ongoing || summary.parts.includes("provisional");
 var moneyOr = (v, empty) => v === null ? empty : money(v, "MXN");
 function saldoSummary(input) {
   const { month, step, isr, receipt, resico, noOpening, receipts } = input;
@@ -1206,6 +1224,33 @@ var MXN = (v) => money(v, "MXN").replace(/ MXN$/, "");
 var TOP_COMERCIOS = 5;
 var DIAS_SIN_AVISOS = 3;
 var DIAS_ACTIVO = 30;
+var SOLO_MES_EN_CURSO = "Las tarjetas, el pago al SAT y los sobres solo se calculan para el mes en curso.";
+function etiquetasPagoSat(p) {
+  const e = [...p.provisional ? ["provisional"] : [], ...p.incompleto ? ["faltan datos"] : []];
+  return e.length ? ` (${e.join(", ")})` : "";
+}
+function pagoSatDe(d) {
+  const mesPago = dueMonth(d.hoy);
+  const resumen = pagoDelMes(d.facturas, d.acuses, d.settings, mesPago);
+  const sinPago = d.settings.regimen !== "626" || antesDeAlta(mesPago, d.settings.fechaAlta);
+  const total = sinPago ? null : resumen.total;
+  const recibo = d.acuses.find((r) => r.month === mesPago);
+  const notas = sinPago && d.settings.regimen !== "626" ? ["Sin r\xE9gimen RESICO (626) no se calcula el pago al SAT."] : [];
+  return {
+    total,
+    notas,
+    pago: {
+      mes: mesPago,
+      total: total === null ? null : MXN(total),
+      vence: recibo?.dueDate || defaultDue(mesPago),
+      pagado: resumen.paid,
+      pagadoEl: resumen.paid ? resumen.paidOn : null,
+      provisional: !resumen.declared && esProvisional(resumen, mesPago === d.hoy.slice(0, 7)),
+      incompleto: !resumen.declared && (resumen.vat === null || resumen.parts.includes("faltan datos")),
+      notas: resumen.parts
+    }
+  };
+}
 function panorama(d, mes) {
   const movs = movimientosDe(d.avisos, d.settings.reglas, d.acuses);
   const resumen = resumenMovimientos(movs, mes);
@@ -1231,32 +1276,38 @@ function panorama(d, mes) {
     notas.push(
       `${flujo.excluded} ${flujo.excluded === 1 ? "factura" : "facturas"} sin tipo de cambio no ${flujo.excluded === 1 ? "cuenta" : "cuentan"} en el flujo libre.`
     );
-  const mesPago = dueMonth(d.hoy);
-  const pago = pagoDelMes(d.facturas, d.acuses, d.settings, mesPago);
-  const sinPago = d.settings.regimen !== "626" || antesDeAlta(mesPago, d.settings.fechaAlta);
-  const total = sinPago ? null : pago.total;
-  const recibo = d.acuses.find((r) => r.month === mesPago);
-  if (sinPago && d.settings.regimen !== "626")
-    notas.push("Sin r\xE9gimen RESICO (626) no se calcula el pago al SAT.");
-  const tarjetas = proximosPagos(d.settings.finanzas.cuentas, movs, d.hoy).map((t) => ({
-    nombre: t.tarjeta.nombre,
-    monto: MXN(t.monto),
-    fechaLimite: t.fechaLimite,
-    dias: t.dias
-  }));
-  const s = sobresDelMes({
-    cuentas: d.settings.finanzas.cuentas,
-    reparto: d.settings.finanzas.reparto,
-    movs,
-    mes,
-    hoy: d.hoy,
-    impuestos: total
-  });
-  const sobres = s.sinRegla ? null : [
-    ...s.porCuenta.map((c) => ({ cuenta: c.nombre, debio: MXN(c.debioIr), movido: "Sin identificar" })),
-    { cuenta: "Traspasos sin identificar", debio: "\u2014", movido: MXN(s.sinIdentificar) }
-  ];
-  if (!s.sinRegla && s.impuestosSinCalcular) notas.push("El pago al SAT no est\xE1 calculado: el reparto no lo descuenta.");
+  const enCurso = mes === d.hoy.slice(0, 7);
+  let pagoSat = null;
+  let tarjetas = null;
+  let sobres = null;
+  let liquidez2 = null;
+  if (!enCurso) notas.push(SOLO_MES_EN_CURSO);
+  else {
+    const sat = pagoSatDe(d);
+    pagoSat = sat.pago;
+    notas.push(...sat.notas);
+    tarjetas = proximosPagos(d.settings.finanzas.cuentas, movs, d.hoy).map((t) => ({
+      nombre: t.tarjeta.nombre,
+      monto: MXN(t.monto),
+      fechaLimite: t.fechaLimite,
+      dias: t.dias
+    }));
+    const s = sobresDelMes({
+      cuentas: d.settings.finanzas.cuentas,
+      reparto: d.settings.finanzas.reparto,
+      movs,
+      mes,
+      hoy: d.hoy,
+      impuestos: sat.total
+    });
+    if (!s.sinRegla)
+      sobres = [
+        ...s.porCuenta.map((c) => ({ cuenta: c.nombre, debio: MXN(c.debioIr), movido: "Sin identificar" })),
+        { cuenta: "Traspasos sin identificar", debio: "\u2014", movido: MXN(s.sinIdentificar) }
+      ];
+    if (!s.sinRegla && s.impuestosSinCalcular) notas.push("El pago al SAT no est\xE1 calculado: el reparto no lo descuenta.");
+    if (s.liquidez) liquidez2 = { monto: MXN(s.liquidez.monto), tono: s.liquidez.tono };
+  }
   const sinAvisos = [];
   for (const [banco, fecha] of ultimoAvisoPorBanco(d.avisos)) {
     if (banco === "Correo" || banco === "Otro") continue;
@@ -1272,13 +1323,10 @@ function panorama(d, mes) {
     porCategoria: resumen.porCategoria.map((c) => ({ categoria: c.categoria, monto: MXN(c.monto) })),
     topComercios,
     flujoLibre: hayFlujo ? MXN(aCentavos(flujo.libre)) : null,
-    pagoSat: {
-      total: total === null ? null : MXN(total),
-      vence: recibo?.dueDate || defaultDue(mesPago)
-    },
+    pagoSat,
     tarjetas,
     sobres,
-    liquidez: s.liquidez ? { monto: MXN(s.liquidez.monto), tono: s.liquidez.tono } : null,
+    liquidez: liquidez2,
     revisar: resumen.revisar,
     sinAvisos,
     avisos: notas
@@ -1291,12 +1339,15 @@ var diasTexto = (d) => d <= 0 ? "hoy" : d === 1 ? "ma\xF1ana" : `en ${d} d\xEDas
 function alertasDelDia(datos, hoy) {
   const p = panorama({ ...datos, hoy }, hoy.slice(0, 7));
   const alertas = [];
-  for (const t of p.tarjetas)
+  for (const t of p.tarjetas ?? [])
     if (t.dias <= DIAS_AVISO && t.monto !== MXN(0n))
       alertas.push(`Tarjeta ${t.nombre}: vence ${diasTexto(t.dias)} (${t.fechaLimite}), a pagar ${t.monto}.`);
-  const dias2 = daysLeft(hoy, p.pagoSat.vence);
-  if (p.pagoSat.total !== null && dias2 >= 0 && dias2 <= DIAS_AVISO)
-    alertas.push(`Pago al SAT: vence ${diasTexto(dias2)} (${p.pagoSat.vence}), estimado ${p.pagoSat.total}.`);
+  const sat = p.pagoSat;
+  if (sat && sat.total !== null && !sat.pagado) {
+    const dias2 = daysLeft(hoy, sat.vence);
+    if (dias2 >= 0 && dias2 <= DIAS_AVISO)
+      alertas.push(`Pago al SAT: vence ${diasTexto(dias2)} (${sat.vence}), estimado ${sat.total}${etiquetasPagoSat(sat)}.`);
+  }
   for (const s of p.sinAvisos)
     alertas.push(`${s.banco} no manda avisos desde el ${s.desde}. Revisa que las notificaciones sigan activas.`);
   if (p.liquidez?.tono === "Falta dinero")
@@ -1305,21 +1356,56 @@ function alertasDelDia(datos, hoy) {
     alertas.push(p.revisar === 1 ? "Tienes 1 movimiento por revisar." : `Tienes ${p.revisar} movimientos por revisar.`);
   return alertas;
 }
+var MESES_AVISOS = 13;
 function ventanaAvisos(hoy) {
   const y = +hoy.slice(0, 4);
-  const m = +hoy.slice(5, 7) - 3;
+  const m = +hoy.slice(5, 7) - MESES_AVISOS;
   const d = new Date(Date.UTC(y, m, 1));
   return { desde: d.toISOString().slice(0, 7), hasta: hoy.slice(0, 7) };
 }
 var mesAnterior = (hoy) => new Date(Date.UTC(+hoy.slice(0, 4), +hoy.slice(5, 7) - 2, 1)).toISOString().slice(0, 7);
+var FALLO_DIARIO = "El aviso diario de miconta fall\xF3 y hoy no pude revisar tus alertas. Revisa los registros de Vercel.";
+var falloInforme = (mes) => `No pude escribir el informe de ${mes}. Las alertas de hoy s\xED se revisaron; p\xEDdemelo por aqu\xED m\xE1s tarde.`;
 async function correrDiario(hoy, deps) {
-  const datos = await deps.cargarDatos(hoy);
-  const mensajes = [];
-  const alertas = alertasDelDia(datos, hoy);
-  if (alertas.length) mensajes.push(["Alertas de hoy", ...alertas.map((a) => `- ${a}`)].join("\n"));
-  if (hoy.slice(8, 10) === "02") mensajes.push(await deps.informe(datos, mesAnterior(hoy)));
-  for (const m of mensajes) await deps.enviar(m);
-  return mensajes;
+  const enviados = [];
+  const enviar = async (t) => {
+    await deps.enviar(t);
+    enviados.push(t);
+  };
+  const nota = async (texto2) => {
+    try {
+      await enviar(texto2);
+    } catch (e) {
+      deps.registrarError?.(e);
+    }
+  };
+  let datos;
+  try {
+    datos = await deps.cargarDatos(hoy);
+    const alertas = alertasDelDia(datos, hoy);
+    if (alertas.length) await enviar(["Alertas de hoy", ...alertas.map((a) => `- ${a}`)].join("\n"));
+  } catch (e) {
+    deps.registrarError?.(e);
+    await nota(FALLO_DIARIO);
+    return enviados;
+  }
+  if (hoy.slice(8, 10) === "02") {
+    const mes = mesAnterior(hoy);
+    let informe;
+    try {
+      informe = await deps.informe(datos, mes);
+    } catch (e) {
+      deps.registrarError?.(e);
+      await nota(falloInforme(mes));
+      return enviados;
+    }
+    try {
+      await enviar(informe);
+    } catch (e) {
+      deps.registrarError?.(e);
+    }
+  }
+  return enviados;
 }
 
 // server/consejero.ts
@@ -1332,7 +1418,9 @@ Cifras:
 - Toda cifra que digas debe venir de una herramienta. Consulta las herramientas antes de responder cualquier pregunta sobre su dinero, aunque creas saber la respuesta.
 - Copia cada monto tal como lo da la herramienta, con signo de pesos y centavos (por ejemplo $1,234.50). No sumes, no restes, no promedies ni redondees por tu cuenta: si necesitas un total o una diferencia, usa la herramienta que ya lo trae (panorama trae totalTarjetas; movimientos trae suma; comparar trae la diferencia entre meses). Si ninguna lo trae, da las partes sin sumarlas.
 - Si no hay datos para lo que te preguntan (por ejemplo, un mes sin movimientos ni facturas), dilo claramente y no inventes cifras ni supongas. En un mes sin movimientos no saques conclusiones de sus sobres ni de su liquidez.
-- El pago al SAT y las tarjetas por pagar del panorama son los de hoy, sin importar el mes que consultes.
+- Las tarjetas por pagar, el pago al SAT, los sobres y la liquidez solo vienen en el panorama del mes en curso; en otro mes vienen en null: no los inventes ni uses los de hoy para ese mes.
+- Si pagoSat dice pagado, ya est\xE1 pagado: no digas que lo debe. Si dice provisional o incompleto, dilo junto con la cifra; no la presentes como final.
+- Si una herramienta responde "Sin datos cargados para ese mes", di que no tienes los avisos de ese mes; no digas que gast\xF3 $0.
 - "Este mes" es el mes de la fecha de hoy que te doy. Los meses van en formato AAAA-MM.
 
 Criterios:
@@ -1346,7 +1434,7 @@ var TIPOS2 = ["gasto", "ingreso", "traspaso", "impuestos", "ignorado", "revisar"
 var HERRAMIENTAS = [
   {
     name: "panorama",
-    description: "Foto del mes: ingresos y gastos de los avisos bancarios, gastos por categor\xEDa, comercios con m\xE1s gasto, flujo libre, pr\xF3ximo pago al SAT con su fecha, tarjetas por pagar con fecha l\xEDmite y su total, sobres, liquidez, movimientos por revisar, bancos sin avisos y avisos. \xDAsala primero para casi cualquier pregunta.",
+    description: "Foto del mes: ingresos y gastos de los avisos bancarios, gastos por categor\xEDa, comercios con m\xE1s gasto, flujo libre, movimientos por revisar, bancos sin avisos y avisos. Solo en el mes en curso trae adem\xE1s, con cifras de hoy, el pr\xF3ximo pago al SAT (con su fecha y si ya est\xE1 pagado, es provisional o le faltan datos), las tarjetas por pagar con fecha l\xEDmite y su total, los sobres y la liquidez; en otro mes esos campos vienen en null. \xDAsala primero para casi cualquier pregunta.",
     input_schema: {
       type: "object",
       properties: { mes: MES },
@@ -1483,23 +1571,29 @@ function herramientaComparar(d, movs, mesA, mesB) {
     }
   };
 }
+var SIN_DATOS_CARGADOS = Object.freeze({ error: "Sin datos cargados para ese mes" });
+var cargado = (datos, mes) => !datos.ventana || mes >= datos.ventana.desde && mes <= datos.ventana.hasta;
 function ejecutarHerramienta(nombre, input, datos) {
   const i = input && typeof input === "object" ? input : {};
   const movs = () => movimientosDe(datos.avisos, datos.settings.reglas, datos.acuses);
   switch (nombre) {
     case "panorama": {
       if (!mesValido2(i.mes)) return { error: "Mes inv\xE1lido" };
-      const tarjetas = proximosPagos(datos.settings.finanzas.cuentas, movs(), datos.hoy);
-      return { ...panorama(datos, i.mes), totalTarjetas: MXN2(tarjetas.reduce((s, t) => s + t.monto, 0n)) };
+      if (!cargado(datos, i.mes)) return SIN_DATOS_CARGADOS;
+      const p = panorama(datos, i.mes);
+      const total = p.tarjetas === null ? null : MXN2(proximosPagos(datos.settings.finanzas.cuentas, movs(), datos.hoy).reduce((s, t) => s + t.monto, 0n));
+      return { ...p, totalTarjetas: total };
     }
     case "movimientos":
       if (!mesValido2(i.mes)) return { error: "Mes inv\xE1lido" };
+      if (!cargado(datos, i.mes)) return SIN_DATOS_CARGADOS;
       return herramientaMovimientos(movs(), i, i.mes);
     case "facturas":
       if (!mesValido2(i.mes)) return { error: "Mes inv\xE1lido" };
       return herramientaFacturas(datos.facturas, i.mes);
     case "comparar":
       if (!mesValido2(i.mesA) || !mesValido2(i.mesB)) return { error: "Mes inv\xE1lido" };
+      if (!cargado(datos, i.mesA) || !cargado(datos, i.mesB)) return SIN_DATOS_CARGADOS;
       return herramientaComparar(datos, movs(), i.mesA, i.mesB);
     default:
       return { error: "Herramienta desconocida" };
@@ -1582,6 +1676,11 @@ function faltante(env, nombres) {
 function hoyMexico(ahora = /* @__PURE__ */ new Date()) {
   return new Date(ahora.getTime() - 6 * 36e5).toISOString().slice(0, 10);
 }
+function mensajeSeguro(e, secretos = []) {
+  let m = e instanceof Error ? e.message : "error desconocido";
+  for (const s of secretos) if (s && s.length >= 4) m = m.split(s).join("***");
+  return m;
+}
 function trozos(texto2) {
   const r = [];
   let i = 0;
@@ -1632,6 +1731,8 @@ async function GET(req) {
     userId: e.MICONTA_USER_ID
   };
   const cliente = new Anthropic({ apiKey: e.ANTHROPIC_API_KEY });
+  const secretos = VARIABLES.map((v) => e[v]);
+  const registrar = (err) => console.error("Diario:", mensajeSeguro(err, secretos));
   waitUntil(
     correrDiario(hoyMexico(), {
       cargarDatos: (hoy) => {
@@ -1639,8 +1740,9 @@ async function GET(req) {
         return cargarDatos(env, desde, hasta, hoy);
       },
       informe: (datos, mes) => informeMensual(datos, mes, cliente),
-      enviar: (texto2) => enviarTelegram(e.TELEGRAM_BOT_TOKEN, e.TELEGRAM_CHAT_ID, texto2)
-    }).catch((err) => console.error("Diario:", err instanceof Error ? err.message : "error desconocido"))
+      enviar: (texto2) => enviarTelegram(e.TELEGRAM_BOT_TOKEN, e.TELEGRAM_CHAT_ID, texto2),
+      registrarError: registrar
+    }).catch(registrar)
   );
   return json({ ok: true }, 200);
 }

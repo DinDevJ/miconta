@@ -3,7 +3,7 @@ import { waitUntil } from '@vercel/functions'
 import { cargarDatos, guardarPrefs, leerPrefs, type EntornoAppwrite } from '../../server/appwrite.ts'
 import { ventanaAvisos } from '../../server/alertas.ts'
 import { responder, type Turno } from '../../server/consejero.ts'
-import { enviarTelegram, faltante, hoyMexico, manejarUpdate, recortarHistorial, secretoIgual, type Update } from '../../server/telegram.ts'
+import { enviarTelegram, faltante, hoyMexico, manejarUpdate, mensajeSeguro, recortarHistorial, secretoIgual, type Update } from '../../server/telegram.ts'
 
 const VARIABLES = [
   'TELEGRAM_BOT_TOKEN',
@@ -48,6 +48,8 @@ export async function POST(req: Request): Promise<Response> {
     userId: e.MICONTA_USER_ID,
   }
   const cliente = new Anthropic({ apiKey: e.ANTHROPIC_API_KEY })
+  const secretos = VARIABLES.map((v) => e[v])
+  const registrar = (err: unknown) => console.error('Telegram:', mensajeSeguro(err, secretos))
   waitUntil(
     manejarUpdate(update, { chatId: e.TELEGRAM_CHAT_ID }, {
       hoy: hoyMexico(),
@@ -63,8 +65,8 @@ export async function POST(req: Request): Promise<Response> {
           consejero: { ...((p.consejero as object) ?? {}), historial: recortarHistorial(h) },
         })),
       enviar: (texto) => enviarTelegram(e.TELEGRAM_BOT_TOKEN, e.TELEGRAM_CHAT_ID, texto),
-      registrarError: (err) => console.error('Telegram:', err instanceof Error ? err.message : 'error desconocido'),
-    }).catch((err) => console.error('Telegram:', err instanceof Error ? err.message : 'error desconocido')),
+      registrarError: registrar,
+    }).catch(registrar),
   )
   return json({ ok: true }, 200)
 }

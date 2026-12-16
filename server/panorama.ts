@@ -12,7 +12,7 @@ import {
   ultimoAvisoPorBanco,
   type Aviso,
 } from '../src/movimientos.ts'
-import { pagoDelMes } from '../src/saldo.ts'
+import { esProvisional, pagoDelMes } from '../src/saldo.ts'
 import type { Settings } from '../src/settings.ts'
 import { sobresDelMes, type Tono } from '../src/sobres.ts'
 import { proximosPagos } from '../src/tarjetas.ts'
@@ -23,6 +23,23 @@ export type Datos = {
   acuses: Receipt[]
   avisos: Aviso[]
   hoy: string
+  /** Meses (AAAA-MM) cuyos avisos se cargaron; sin ella, todos los de `avisos`. */
+  ventana?: { desde: string; hasta: string }
+}
+
+export type PagoSat = {
+  /** Mes que se paga (el mismo que muestra Inicio). */
+  mes: string
+  total: string | null
+  vence: string
+  /** Acuse del mes con pago, fecha y folio: ya no hay nada que pagar. */
+  pagado: boolean
+  pagadoEl: string | null
+  /** El mes sigue en curso o su saldo a favor es provisional: la cifra puede cambiar. */
+  provisional: boolean
+  /** Faltan datos (IVA pendiente o tipo de cambio): el total no está completo. */
+  incompleto: boolean
+  notas: string[]
 }
 
 export type Panorama = {
@@ -32,8 +49,9 @@ export type Panorama = {
   porCategoria: { categoria: string; monto: string }[]
   topComercios: { comercio: string; monto: string; veces: number }[]
   flujoLibre: string | null
-  pagoSat: { total: string | null; vence: string }
-  tarjetas: { nombre: string; monto: string; fechaLimite: string; dias: number }[]
+  // Tarjetas, pago al SAT, sobres y liquidez son de hoy: solo en el mes en curso.
+  pagoSat: PagoSat | null
+  tarjetas: { nombre: string; monto: string; fechaLimite: string; dias: number }[] | null
   sobres: { cuenta: string; debio: string; movido: string }[] | null
   liquidez: { monto: string; tono: Tono } | null
   revisar: number
@@ -46,6 +64,38 @@ export const MXN = (v: bigint) => money(v, 'MXN').replace(/ MXN$/, '')
 const TOP_COMERCIOS = 5
 const DIAS_SIN_AVISOS = 3
 const DIAS_ACTIVO = 30
+export const SOLO_MES_EN_CURSO = 'Las tarjetas, el pago al SAT y los sobres solo se calculan para el mes en curso.'
+
+// '(provisional, faltan datos)' o '' para acompañar un total del SAT.
+export function etiquetasPagoSat(p: PagoSat): string {
+  const e = [...(p.provisional ? ['provisional'] : []), ...(p.incompleto ? ['faltan datos'] : [])]
+  return e.length ? ` (${e.join(', ')})` : ''
+}
+
+function pagoSatDe(d: Datos): { pago: PagoSat; total: bigint | null; notas: string[] } {
+  // El próximo pago al SAT es el mismo que muestra Inicio (por la fecha de hoy).
+  const mesPago = dueMonth(d.hoy)
+  const resumen = pagoDelMes(d.facturas, d.acuses, d.settings, mesPago)
+  const sinPago = d.settings.regimen !== '626' || antesDeAlta(mesPago, d.settings.fechaAlta)
+  const total = sinPago ? null : resumen.total
+  const recibo = d.acuses.find((r) => r.month === mesPago)
+  const notas =
+    sinPago && d.settings.regimen !== '626' ? ['Sin régimen RESICO (626) no se calcula el pago al SAT.'] : []
+  return {
+    total,
+    notas,
+    pago: {
+      mes: mesPago,
+      total: total === null ? null : MXN(total),
+      vence: recibo?.dueDate || defaultDue(mesPago),
+      pagado: resumen.paid,
+      pagadoEl: resumen.paid ? resumen.paidOn : null,
+      provisional: !resumen.declared && esProvisional(resumen, mesPago === d.hoy.slice(0, 7)),
+      incompleto: !resumen.declared && (resumen.vat === null || resumen.parts.includes('faltan datos')),
+      notas: resumen.parts,
+    },
+  }
+}
 
 export function panorama(d: Datos, mes: string): Panorama {
   const movs = movimientosDe(d.avisos, d.settings.reglas, d.acuses)
@@ -80,38 +130,41 @@ export function panorama(d: Datos, mes: string): Panorama {
       `${flujo.excluded} ${flujo.excluded === 1 ? 'factura' : 'facturas'} sin tipo de cambio no ${flujo.excluded === 1 ? 'cuenta' : 'cuentan'} en el flujo libre.`,
     )
 
-  // El próximo pago al SAT es el mismo que muestra Inicio (por la fecha de hoy).
-  const mesPago = dueMonth(d.hoy)
-  const pago = pagoDelMes(d.facturas, d.acuses, d.settings, mesPago)
-  const sinPago = d.settings.regimen !== '626' || antesDeAlta(mesPago, d.settings.fechaAlta)
-  const total = sinPago ? null : pago.total
-  const recibo = d.acuses.find((r) => r.month === mesPago)
-  if (sinPago && d.settings.regimen !== '626')
-    notas.push('Sin régimen RESICO (626) no se calcula el pago al SAT.')
-
-  const tarjetas = proximosPagos(d.settings.finanzas.cuentas, movs, d.hoy).map((t) => ({
-    nombre: t.tarjeta.nombre,
-    monto: MXN(t.monto),
-    fechaLimite: t.fechaLimite,
-    dias: t.dias,
-  }))
-
-  const s = sobresDelMes({
-    cuentas: d.settings.finanzas.cuentas,
-    reparto: d.settings.finanzas.reparto,
-    movs,
-    mes,
-    hoy: d.hoy,
-    impuestos: total,
-  })
-  // No se sabe a qué cuenta fue cada traspaso: lo movido va aparte, sin identificar.
-  const sobres = s.sinRegla
-    ? null
-    : [
+  // Tarjetas, pago al SAT, sobres y liquidez dependen de hoy: en otro mes
+  // parecerían de ese mes, así que no se calculan.
+  const enCurso = mes === d.hoy.slice(0, 7)
+  let pagoSat: PagoSat | null = null
+  let tarjetas: Panorama['tarjetas'] = null
+  let sobres: Panorama['sobres'] = null
+  let liquidez: Panorama['liquidez'] = null
+  if (!enCurso) notas.push(SOLO_MES_EN_CURSO)
+  else {
+    const sat = pagoSatDe(d)
+    pagoSat = sat.pago
+    notas.push(...sat.notas)
+    tarjetas = proximosPagos(d.settings.finanzas.cuentas, movs, d.hoy).map((t) => ({
+      nombre: t.tarjeta.nombre,
+      monto: MXN(t.monto),
+      fechaLimite: t.fechaLimite,
+      dias: t.dias,
+    }))
+    const s = sobresDelMes({
+      cuentas: d.settings.finanzas.cuentas,
+      reparto: d.settings.finanzas.reparto,
+      movs,
+      mes,
+      hoy: d.hoy,
+      impuestos: sat.total,
+    })
+    // No se sabe a qué cuenta fue cada traspaso: lo movido va aparte, sin identificar.
+    if (!s.sinRegla)
+      sobres = [
         ...s.porCuenta.map((c) => ({ cuenta: c.nombre, debio: MXN(c.debioIr), movido: 'Sin identificar' })),
         { cuenta: 'Traspasos sin identificar', debio: '—', movido: MXN(s.sinIdentificar) },
       ]
-  if (!s.sinRegla && s.impuestosSinCalcular) notas.push('El pago al SAT no está calculado: el reparto no lo descuenta.')
+    if (!s.sinRegla && s.impuestosSinCalcular) notas.push('El pago al SAT no está calculado: el reparto no lo descuenta.')
+    if (s.liquidez) liquidez = { monto: MXN(s.liquidez.monto), tono: s.liquidez.tono }
+  }
 
   const sinAvisos: Panorama['sinAvisos'] = []
   for (const [banco, fecha] of ultimoAvisoPorBanco(d.avisos)) {
@@ -129,13 +182,10 @@ export function panorama(d: Datos, mes: string): Panorama {
     porCategoria: resumen.porCategoria.map((c) => ({ categoria: c.categoria, monto: MXN(c.monto) })),
     topComercios,
     flujoLibre: hayFlujo ? MXN(aCentavos(flujo.libre)) : null,
-    pagoSat: {
-      total: total === null ? null : MXN(total),
-      vence: recibo?.dueDate || defaultDue(mesPago),
-    },
+    pagoSat,
     tarjetas,
     sobres,
-    liquidez: s.liquidez ? { monto: MXN(s.liquidez.monto), tono: s.liquidez.tono } : null,
+    liquidez,
     revisar: resumen.revisar,
     sinAvisos,
     avisos: notas,
