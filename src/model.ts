@@ -248,3 +248,47 @@ export function cashWarning(e: Entry): boolean {
   if (r === null || !taxAmount.test(d.total)) return false
   return units(d.total) * r > CASH_LIMIT
 }
+
+// Rows are written by the client, so never trust their amounts when rendering.
+export function cleanDetails(d: Details): Details {
+  const valid = (v?: string) => (v && taxAmount.test(v) ? v : undefined)
+  const isDate = (v: unknown): v is string =>
+    typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
+  const method = d.paymentMethod
+  const paidOn = d.paidOn
+  const cancelada: unknown = d.cancelada
+  const fecha =
+    cancelada && typeof cancelada === 'object'
+      ? (cancelada as { fecha?: unknown }).fecha
+      : undefined
+  const {
+    paymentMethod,
+    exchangeRate,
+    paidOn: _paidOn,
+    noAcreditable,
+    cancelada: _cancelada,
+    formaPago,
+    linea,
+    ...rest
+  } = d
+  void paymentMethod, void exchangeRate, void _paidOn, void noAcreditable
+  void _cancelada
+  return {
+    ...rest,
+    ...(method === '' || method === 'PUE' || method === 'PPD'
+      ? { paymentMethod: method }
+      : {}),
+    ...(valid(d.exchangeRate) ? { exchangeRate: d.exchangeRate } : {}),
+    ...(isDate(paidOn) ? { paidOn } : {}),
+    ...(d.noAcreditable === true ? { noAcreditable: true } : {}),
+    ...(isDate(fecha) ? { cancelada: { fecha } } : {}),
+    ...formaPagoOf({ formaPago }),
+    ...(typeof linea === 'string' && linea.trim() ? { linea: linea.trim() } : {}),
+    total: valid(d.total) ?? '0',
+    vat: valid(d.vat),
+    vatWithheld: valid(d.vatWithheld),
+    isr: valid(d.isr),
+    lines: Array.isArray(d.lines) ? d.lines : [],
+    attachments: Array.isArray(d.attachments) ? d.attachments : [],
+  }
+}

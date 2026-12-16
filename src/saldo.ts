@@ -3,13 +3,17 @@
 import type { Receipt } from './api.ts'
 import type { CarryStep, DeclaredPayment, IsrClose } from './cierre.ts'
 import {
+  carryChain,
   declaredCarry,
   declaredPayment,
+  isrClose,
+  latestByMonth,
   nextMonth,
   roundPesos,
 } from './cierre.ts'
 import type { Entry } from './model.ts'
 import { money, monthLabel } from './model.ts'
+import type { Settings } from './settings.ts'
 
 export function previousMonth(month: string) {
   const year = Number(month.slice(0, 4))
@@ -205,4 +209,31 @@ export function saldoSummary(input: {
           : 'No hay datos para este mes.'
         : null,
   }
+}
+
+// Lo que se paga al SAT por `month`, sin pantalla: la misma cuenta que hacen
+// `useCierre` y `useProximoPago` (facturas hasta el mes, acuses desde el mes
+// del saldo inicial y solo el último de cada mes).
+export function pagoDelMes(
+  entries: Entry[],
+  receipts: Receipt[],
+  settings: Settings,
+  month: string,
+): SaldoSummary {
+  const opening = settings.saldoInicial
+  const desde = opening?.mes ?? '0000-01'
+  const rows = entries.filter((e) => e.issued.slice(0, 7) <= month)
+  const latest = latestByMonth(
+    receipts.filter((r) => r.month >= desde && r.month <= month),
+  )
+  const chain = carryChain(rows, latest, opening, month)
+  return saldoSummary({
+    month,
+    step: chain.steps.find((s) => s.month === month) ?? null,
+    isr: isrClose(rows, month),
+    receipt: latest.get(month),
+    resico: settings.regimen === '626',
+    noOpening: !opening,
+    receipts: latest,
+  })
 }

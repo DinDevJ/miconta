@@ -23,6 +23,7 @@ import type {
 import {
   exchangeRateValid,
   formaPagoOf,
+  cleanDetails,
   invoiceXml,
   isCancelled,
   isForeign,
@@ -31,7 +32,7 @@ import {
 import { paymentDefaults, paymentPatch, recoveredPayment } from './cierre'
 import { readSettings, type Settings } from './settings'
 import { prefsConFinanzas, type Finanzas } from './finanzas'
-import { leerPayload, prefsConReglas, type Aviso, type Correccion, type Regla } from './movimientos'
+import { avisoDeFila, leerPayload, prefsConReglas, type Aviso, type Correccion, type Regla } from './movimientos'
 import { importZip, zipInvoice, type ZipSummary } from './masivo'
 import {
   complementName,
@@ -60,49 +61,6 @@ export const sessionMissing = (err: unknown) => isCode(err, 401)
 export async function signIn(email: string, password: string) {
   await account.createEmailPasswordSession({ email, password })
   return account.get()
-}
-// Rows are written by the client, so never trust their amounts when rendering.
-function cleanDetails(d: Details): Details {
-  const valid = (v?: string) => (v && taxAmount.test(v) ? v : undefined)
-  const isDate = (v: unknown): v is string =>
-    typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)
-  const method = d.paymentMethod
-  const paidOn = d.paidOn
-  const cancelada: unknown = d.cancelada
-  const fecha =
-    cancelada && typeof cancelada === 'object'
-      ? (cancelada as { fecha?: unknown }).fecha
-      : undefined
-  const {
-    paymentMethod,
-    exchangeRate,
-    paidOn: _paidOn,
-    noAcreditable,
-    cancelada: _cancelada,
-    formaPago,
-    linea,
-    ...rest
-  } = d
-  void paymentMethod, void exchangeRate, void _paidOn, void noAcreditable
-  void _cancelada
-  return {
-    ...rest,
-    ...(method === '' || method === 'PUE' || method === 'PPD'
-      ? { paymentMethod: method }
-      : {}),
-    ...(valid(d.exchangeRate) ? { exchangeRate: d.exchangeRate } : {}),
-    ...(isDate(paidOn) ? { paidOn } : {}),
-    ...(d.noAcreditable === true ? { noAcreditable: true } : {}),
-    ...(isDate(fecha) ? { cancelada: { fecha } } : {}),
-    ...formaPagoOf({ formaPago }),
-    ...(typeof linea === 'string' && linea.trim() ? { linea: linea.trim() } : {}),
-    total: valid(d.total) ?? '0',
-    vat: valid(d.vat),
-    vatWithheld: valid(d.vatWithheld),
-    isr: valid(d.isr),
-    lines: Array.isArray(d.lines) ? d.lines : [],
-    attachments: Array.isArray(d.attachments) ? d.attachments : [],
-  }
 }
 // A stored payload; a damaged one is reported in Spanish with its UUID.
 function readPayload(payload: string, uuid: string): Details {
@@ -719,18 +677,6 @@ export async function setReceiptPayment(
 // Bank notices posted by the phone (table `movimientos`). The rows belong to
 // their owner through row security; only `payload` and `estado` are edited.
 const movimientosTable = { databaseId: table.databaseId, tableId: 'movimientos' }
-function rowAviso(row: Models.DefaultRow): Aviso | null {
-  const payload = leerPayload(row.payload)
-  if (!payload) return null
-  return {
-    id: row.$id,
-    month: row.month,
-    fecha: row.fecha,
-    fuente: row.fuente,
-    estado: row.estado === 'revisado' ? 'revisado' : 'nuevo',
-    payload,
-  }
-}
 export async function listMovimientos(month: string): Promise<Aviso[]> {
   const result: Aviso[] = []
   let cursor = ''
@@ -743,7 +689,7 @@ export async function listMovimientos(month: string): Promise<Aviso[]> {
     if (cursor) queries.push(Query.cursorAfter(cursor))
     const { rows } = await db.listRows({ ...movimientosTable, queries, total: false })
     for (const row of rows) {
-      const aviso = rowAviso(row)
+      const aviso = avisoDeFila(row)
       if (aviso) result.push(aviso)
     }
     if (rows.length < 100) break
@@ -770,7 +716,7 @@ export async function corregirMovimiento(
     rowId: a.id,
     data: { payload: JSON.stringify(payload), estado: 'revisado' },
   })
-  const aviso = rowAviso(row)
+  const aviso = avisoDeFila(row)
   if (!aviso) throw new Error('No pude leer este aviso tras guardarlo.')
   return aviso
 }

@@ -52,6 +52,19 @@ export function leerPayload(raw: unknown): Aviso['payload'] | null {
     return null
   }
 }
+// Una fila de la tabla `movimientos` como aviso; null si su payload está dañado.
+export function avisoDeFila(row: { $id: string; [columna: string]: any }): Aviso | null {
+  const payload = leerPayload(row.payload)
+  if (!payload) return null
+  return {
+    id: row.$id,
+    month: row.month,
+    fecha: row.fecha,
+    fuente: row.fuente,
+    estado: row.estado === 'revisado' ? 'revisado' : 'nuevo',
+    payload,
+  }
+}
 export type Movimiento = {
   id: string
   fecha: string
