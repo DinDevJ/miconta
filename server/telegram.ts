@@ -39,7 +39,17 @@ export function recortarHistorial(h: Turno[]): Turno[] {
 
 export function trozos(texto: string): string[] {
   const r: string[] = []
-  for (let i = 0; i < texto.length; i += TROZO) r.push(texto.slice(i, i + TROZO))
+  let i = 0
+  while (i < texto.length) {
+    let fin = Math.min(i + TROZO, texto.length)
+    // No partir un par sustituto (emoji): si el trozo acabaría en la mitad alta, termina una unidad antes.
+    if (fin < texto.length) {
+      const u = texto.charCodeAt(fin - 1)
+      if (u >= 0xd800 && u <= 0xdbff) fin--
+    }
+    r.push(texto.slice(i, fin))
+    i = fin
+  }
   return r.length ? r : ['']
 }
 

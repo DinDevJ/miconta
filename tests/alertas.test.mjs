@@ -37,13 +37,51 @@ test('banco sin avisos 3 días con actividad previa avisa; sin actividad recient
   assert.ok(!alertasDelDia(d, '2027-02-20').some((a) => a.includes('2026-12-10')))
 })
 
-test('movimientos por revisar y pago al SAT cercano', () => {
+test('movimientos por revisar', () => {
   const d = datos({ avisos: [aviso('Algo raro sin monto claro $ 1 234,56', '2026-12-19T10:00:00')] })
   const a = alertasDelDia(d, '2026-12-20')
-  assert.ok(a.some((x) => x.includes('por revisar')), a.join('|'))
-  // el pago de noviembre vence el 17 de diciembre por defecto: ya pasó; el de diciembre vence en enero
-  const sat = alertasDelDia(datos({ hoy: '2027-01-15' }), '2027-01-15')
-  assert.ok(Array.isArray(sat))
+  assert.ok(a.includes('Tienes 1 movimiento por revisar.'), a.join('|'))
+})
+
+const soloSat = (hoy, acuses = []) => alertasDelDia({ ...datos({ hoy }), acuses }, hoy).filter((a) => a.startsWith('Pago al SAT'))
+
+test('pago al SAT a 3 días avisa y a 4 no (vencimiento por defecto el 17)', () => {
+  assert.deepEqual(soloSat('2026-12-14'), ['Pago al SAT: vence en 3 días (2026-12-17), estimado $0.00.'])
+  assert.deepEqual(soloSat('2026-12-13'), [])
+  assert.deepEqual(soloSat('2026-12-16'), ['Pago al SAT: vence mañana (2026-12-17), estimado $0.00.'])
+  assert.deepEqual(soloSat('2026-12-17'), ['Pago al SAT: vence hoy (2026-12-17), estimado $0.00.'])
+})
+
+test('pago al SAT ya vencido (días < 0) no avisa', () => {
+  // acuse de noviembre con vencimiento pasado: dueMonth(2026-12-10) es 2026-11
+  const acuse = { month: '2026-11', dueDate: '2026-12-08', vat: '0', amount: '0' }
+  assert.deepEqual(soloSat('2026-12-10', [acuse]), [])
+  // el mismo acuse con vencimiento a 3 días sí avisa con esa fecha
+  assert.equal(soloSat('2026-12-10', [{ ...acuse, dueDate: '2026-12-13' }]).length, 1)
+  assert.deepEqual(soloSat('2026-12-10', [{ ...acuse, dueDate: '2026-12-14' }]), [])
+})
+
+test('sin régimen RESICO no hay alerta de pago al SAT', () => {
+  const d = datos({ hoy: '2026-12-14' })
+  d.settings = readSettings({ finanzas: { cuentas: [] }, regimen: '' })
+  assert.deepEqual(alertasDelDia(d, '2026-12-14'), [])
+})
+
+test('liquidez negativa avisa con el faltante sin signo', () => {
+  const cuentas = [
+    { id: 'op', nombre: 'Operación', institucion: 'BBVA', tipo: 'cuenta', operacion: true, saldos: [] },
+    cuentaTarjeta,
+  ]
+  const d = {
+    ...datos({ cuentas, hoy: '2026-12-16' }),
+    avisos: [
+      aviso('Recibiste $100.00 en tu Cuenta Nu', '2026-12-08'),
+      aviso('Compraste en Tienda con tu tarjeta con terminación 1234 por $500.00', '2026-11-05'),
+    ],
+  }
+  d.settings = readSettings({ finanzas: { cuentas, reparto: [{ cuentaId: 'op', porcentaje: 100 }] }, regimen: '626' })
+  const a = alertasDelDia(d, '2026-12-16').filter((x) => x.startsWith('Liquidez'))
+  assert.deepEqual(a, ['Liquidez negativa: te faltan $400.00 entre tus cuentas y lo que debes pagar.'])
 })
 
 test('ventana de avisos y mes anterior cruzan el año', () => {

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { enviarTelegram, manejarUpdate, recortarHistorial, secretoIgual, hoyMexico } from '../server/telegram.ts'
+import { enviarTelegram, trozos, manejarUpdate, recortarHistorial, secretoIgual, hoyMexico } from '../server/telegram.ts'
 import { readSettings } from '../src/settings.ts'
 import { POST } from '../api/consejero/telegram.ts'
 import { GET } from '../api/consejero/diario.ts'
@@ -85,6 +85,18 @@ test('enviarTelegram corta en trozos de 4000 y manda texto plano', async () => {
   assert.equal(cuerpos.length, 3)
   assert.ok(cuerpos.every(([u, b]) => u.endsWith('/botTOK/sendMessage') && b.chat_id === '42' && !('parse_mode' in b)))
   assert.deepEqual(cuerpos.map(([, b]) => b.text.length), [4000, 4000, 500])
+})
+
+test('trozos no parte un emoji en la frontera de 4000', () => {
+  const texto = 'a'.repeat(3999) + '😀' + 'b'.repeat(10)
+  const partes = trozos(texto)
+  assert.equal(partes.join(''), texto)
+  for (const p of partes) {
+    assert.ok(p.length <= 4000)
+    assert.doesNotMatch(p, /[\ud800-\udbff]$/)
+    assert.doesNotMatch(p, /^[\udc00-\udfff]/)
+  }
+  assert.equal(partes.length, 2)
 })
 
 test('secretoIgual compara en tiempo constante sin lanzar con longitudes distintas', () => {

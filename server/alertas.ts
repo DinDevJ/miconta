@@ -18,7 +18,7 @@ export function alertasDelDia(datos: Datos, hoy: string): string[] {
   for (const s of p.sinAvisos)
     alertas.push(`${s.banco} no manda avisos desde el ${s.desde}. Revisa que las notificaciones sigan activas.`)
   if (p.liquidez?.tono === 'Falta dinero')
-    alertas.push(`Liquidez negativa: te faltan ${p.liquidez.monto.replace('-', '')} entre tus cuentas y lo que debes pagar.`)
+    alertas.push(`Liquidez negativa: te faltan ${p.liquidez.monto.replace(/[-−]/, '')} entre tus cuentas y lo que debes pagar.`)
   if (p.revisar > 0)
     alertas.push(p.revisar === 1 ? 'Tienes 1 movimiento por revisar.' : `Tienes ${p.revisar} movimientos por revisar.`)
   return alertas
