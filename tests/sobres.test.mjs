@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { estadoAvisos } from '../src/sobres.ts'
 import { reparto, liquidez, sobresDelMes, chipVencimiento } from '../src/sobres.ts'
 import { conReparto } from '../src/finanzas.ts'
 
@@ -135,4 +136,12 @@ test('conReparto guarda, valida y quita el reparto', () => {
   assert.equal(g.reparto.length, 2)
   assert.throws(() => conReparto(f, [{ cuentaId: 'a', porcentaje: 50 }]), /sumar 100/)
   assert.equal('reparto' in conReparto(g, null), false)
+})
+
+test('estadoAvisos: error gana, luego cargando, y solo listo muestra cifras', () => {
+  assert.equal(estadoAvisos('listo', 'listo'), 'listo')
+  assert.equal(estadoAvisos('cargando', 'listo'), 'cargando')
+  assert.equal(estadoAvisos('listo', 'cargando'), 'cargando')
+  assert.equal(estadoAvisos('error', 'cargando'), 'error')
+  assert.equal(estadoAvisos('listo', 'error'), 'error')
 })

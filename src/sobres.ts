@@ -109,3 +109,11 @@ export function sobresDelMes(a: {
     liquidezAyuda,
   }
 }
+
+// Estado combinado de las consultas que alimentan Sobres y Gastos (avisos de
+// los tres meses y próximo pago): las cifras solo se muestran en 'listo'.
+export function estadoAvisos(
+  ...estados: ('cargando' | 'listo' | 'error')[]
+): 'cargando' | 'listo' | 'error' {
+  return estados.includes('error') ? 'error' : estados.includes('cargando') ? 'cargando' : 'listo'
+}

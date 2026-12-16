@@ -38,7 +38,7 @@ import { resumenMovimientos } from './movimientos'
 import { message, money, monthLabel, today, units } from './model'
 import { comparacionMotivo, esProvisional, moneyOr } from './saldo'
 import type { Settings } from './settings'
-import { chipVencimiento, sobresDelMes } from './sobres'
+import { chipVencimiento, estadoAvisos, sobresDelMes } from './sobres'
 import type { proximosPagos } from './tarjetas'
 import { useMovimientosRecientes } from './useMovimientos'
 import { useProximoPago } from './useProximoPago'
@@ -614,16 +614,42 @@ function RepartoDialog({
   )
 }
 
+function EstadoAvisos({ state, error }: { state: 'cargando' | 'error'; error: string }) {
+  return state === 'cargando' ? (
+    <p className="quiet" role="status">
+      Cargando…
+    </p>
+  ) : (
+    <p className="error" role="alert">
+      No pude cargar los avisos. {error}
+    </p>
+  )
+}
+
 function SobresCard({
   sobres,
   mes,
   configurar,
+  state,
+  error,
 }: {
   sobres: ReturnType<typeof sobresDelMes>
   mes: string
   configurar: () => void
+  state: 'cargando' | 'listo' | 'error'
+  error: string
 }) {
-  const liq = sobres.liquidez
+  const liq = state === 'listo' ? sobres.liquidez : null
+  if (state !== 'listo')
+    return (
+      <section className="card fin-card fin-wide" aria-labelledby="fin-sobres">
+        <h2 id="fin-sobres">
+          <PiggyBank size={18} />
+          Sobres · {monthName(mes)}
+        </h2>
+        <EstadoAvisos state={state} error={error} />
+      </section>
+    )
   return (
     <section className="card fin-card fin-wide" aria-labelledby="fin-sobres">
       <h2 id="fin-sobres">
@@ -693,12 +719,24 @@ function SobresCard({
   )
 }
 
-function GastosCard({ data, mes }: { data: { categoria: string; monto: number }[]; mes: string }) {
+function GastosCard({
+  data,
+  mes,
+  state,
+  error,
+}: {
+  data: { categoria: string; monto: number }[]
+  mes: string
+  state: 'cargando' | 'listo' | 'error'
+  error: string
+}) {
   return (
     <section className="card fin-wide" aria-labelledby="fin-categorias">
       <h2 id="fin-categorias">Gastos por categoría</h2>
       <p className="sub">{monthLabel(mes)} · de los avisos del celular</p>
-      {data.length ? (
+      {state !== 'listo' ? (
+        <EstadoAvisos state={state} error={error} />
+      ) : data.length ? (
         <Suspense fallback={<div className="g-skel tall" />}>
           <GastosCategoria data={data} />
         </Suspense>
@@ -735,6 +773,7 @@ export function Finanzas({
     hoy,
     impuestos: pago.summary.total,
   })
+  const estadoSobres = estadoAvisos(mov.state, pago.state)
   const gastos = resumenMovimientos(mov.movimientos, mes).porCategoria.map((c) => ({
     categoria: c.categoria,
     monto: pesos(c.monto),
@@ -881,8 +920,14 @@ export function Finanzas({
           </section>
           <ImpuestosCard settings={settings} impuestos={r.impuestos} />
           <TarjetasCard pagos={sobres.tarjetas} state={mov.state} error={mov.error} />
-          <SobresCard sobres={sobres} mes={mes} configurar={() => setRepartiendo(true)} />
-          <GastosCard data={gastos} mes={mes} />
+          <SobresCard
+            sobres={sobres}
+            mes={mes}
+            configurar={() => setRepartiendo(true)}
+            state={estadoSobres}
+            error={mov.error}
+          />
+          <GastosCard data={gastos} mes={mes} state={mov.state} error={mov.error} />
           <section className="card fin-wide" aria-labelledby="fin-evolucion">
             <h2 id="fin-evolucion">Evolución del total</h2>
             <p className="sub">Hasta 12 meses; en un mes sin saldo se usa el último de cada cuenta</p>
