@@ -1,8 +1,10 @@
 # Paso 5: puesta en marcha (movimientos, sobres y consejero)
 
-Pasos que solo puede hacer el dueño, en este orden. Nada de esto se ha desplegado ni configurado en producción. Usa marcadores como `<TU_TOKEN>` y reemplázalos; nunca los pegues en el repositorio ni en el chat.
+Pasos que solo puede hacer el dueño, en este orden. **Los pasos 0 y 1 ya están hechos** (16 de diciembre de 2026: rama fusionada a `main`, tabla `movimientos` creada y `leer-cfdi` desplegada); falta del paso 2 en adelante. Para probar cada parte, sigue [paso5-guia-de-pruebas.md](paso5-guia-de-pruebas.md). Usa marcadores como `<TU_TOKEN>` y reemplázalos; nunca los pegues en el repositorio ni en el chat.
 
 ## 0. Aprobar y publicar la rama en producción
+
+**Hecho el 16 de diciembre de 2026.** Se deja como referencia para la vuelta atrás.
 
 Todo el Paso 5 vive en la rama `claude/fervent-babbage-gsamwy`. `https://miconta.danaus.dev` sirve la producción, que Vercel construye desde `main`: hasta fusionar la rama ahí no existen `/api/consejero/telegram`, `/api/mcp`, la reescritura de `/api/v1/movimientos` ni el cron. Si sigues los pasos 4, 5 y 7 antes, Telegram, Message487 y claude.ai reciben 404.
 
@@ -15,6 +17,8 @@ Vuelta atrás: en Vercel, Deployments, abre el despliegue de producción anterio
 Hasta que corras el paso 1, Finanzas muestra un error al cargar los avisos (la tabla `movimientos` aún no existe). Si quieres evitarlo, corre el paso 1 antes de publicar: no depende de la rama publicada.
 
 ## 1. Tabla `movimientos` y función de Appwrite
+
+**Hecho el 16 de diciembre de 2026** (la tabla y el despliegue se hicieron desde la consola, sin llave de administración, así que no hay llave temporal que borrar).
 
 Crea una llave de administración temporal en la consola de Appwrite (Overview › Integrations › API keys) con los scopes que usa `infra/setup.mjs`: `databases.read`, `databases.write`, `tables.read`, `tables.write`, `columns.read`, `columns.write`, `indexes.read`, `indexes.write`, `buckets.read`, `buckets.write`, `functions.read` y `functions.write` (los despliegues de funciones van con `functions.write`). Bórrala al terminar.
 
@@ -101,7 +105,7 @@ Vuelta atrás: `deleteWebhook` apaga las respuestas del bot (el cron sigue manda
    - Filtro (ventana) de duplicados en **0**: miconta ya ignora los reintentos por `event_id`; con el filtro activo se pierden dos compras idénticas.
    - Apps: Nu (`com.nu.production`), BBVA México (`com.bancomer.mbanking`; no `com.bbva.bbvacontigo`, que es la de España) y Mercado Pago (`com.mercadopago.wallet`).
 
-Límite del firewall: una regla del firewall de Appwrite limita la función a 60 peticiones por hora por IP, y ahora la comparten `/api/v1/facturas` (Muse) y `/api/v1/movimientos` (Message487), que Vercel reenvía al mismo dominio de la función. Como Appwrite puede ver la IP de Vercel, el límite puede ser uno solo para todo. Una hora con muchos avisos y cargas de Muse recibe 429: Message487 reintenta con el mismo `event_id` (no se duplica, solo llega tarde) y Muse puede no reintentar. Revisa en la consola de Appwrite si la regla cubre `/api/v1/movimientos` y súbela (por ejemplo a 300 por hora) o haz una regla aparte por ruta.
+Límite del firewall: la regla `limite-api-facturas` del firewall de Appwrite («Límite API (facturas y movimientos)») limita a 300 peticiones por hora por IP todo lo que empieza con `/api/v1/` en la función, así que la comparten `/api/v1/facturas` (Muse) y `/api/v1/movimientos` (Message487). Vercel reenvía ambas al mismo dominio de la función; si Appwrite ve la IP de Vercel, el límite es uno solo para todo. El plan Free de Appwrite permite solo 2 reglas (la otra bloquea el registro público), por eso no hay una regla por ruta. La lectura de XML desde el navegador no pasa por esa ruta y no cuenta. Si una hora se pasa del límite, responde 429: Message487 reintenta con el mismo `event_id` (no se duplica, solo llega tarde) y Muse puede no reintentar.
 
 ## 6. Qué esperar al probar
 
@@ -123,7 +127,7 @@ El conector solo acepta el token en ese encabezado (no en la URL). Que claude.ai
 ## 8. Al terminar: revocar la llave temporal y plan de Vercel
 
 - Revoca la llave temporal de Anthropic que pegaste en el chat para las pruebas: en `https://console.anthropic.com`, Settings › API keys, búscala y elige **Delete** (o **Disable**). Esa llave quedó en la conversación; la de `ANTHROPIC_API_KEY` en Vercel debe ser otra, creada solo para Vercel.
-- Borra también la llave de administración del paso 1.
+- Si creaste una llave de administración para el paso 1, bórrala (en la puesta en marcha del 16 de diciembre no se creó ninguna).
 - Vercel Hobby es "no comercial". Un libro contable personal suele caber, pero si miconta se usa para un negocio, revisa los términos y considera Pro.
 
 ## Notas

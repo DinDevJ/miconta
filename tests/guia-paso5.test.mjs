@@ -117,14 +117,15 @@ test('F32: revocar la llave temporal de Anthropic pegada en el chat; Vercel Hobb
   assert.ok(guia.includes('no comercial'))
 })
 
-test('F6: la guía y el README avisan que el límite de 60 por hora del firewall se comparte con /api/v1/movimientos', () => {
+test('F6: la guía y el README avisan que el límite de 300 por hora del firewall cubre /api/v1/ y lo comparte /api/v1/movimientos', () => {
   for (const [nombre, texto] of [['guía', guia], ['README', readme]]) {
-    const p = texto.split(/\n\s*\n/).find((x) => x.includes('60 peticiones por hora'))
+    const p = texto.split(/\n\s*\n/).find((x) => x.includes('300 peticiones por hora'))
     assert.ok(p, `${nombre}: no menciona el límite`)
-    assert.ok(p.includes('/api/v1/movimientos'), `${nombre}: no dice que lo comparte /api/v1/movimientos`)
+    assert.ok(p.includes('/api/v1/'), `${nombre}: no dice que cubre /api/v1/`)
+    assert.ok(/2 reglas/.test(p), `${nombre}: no explica por qué no hay una regla por ruta`)
   }
-  assert.ok(guia.includes('429'))
-  assert.ok(claude.includes('/api/v1/movimientos') && /60 requests\/hour per IP[^\n]*movimientos|movimientos[^\n]*60 requests\/hour per IP/.test(claude))
+  assert.ok(guia.includes('/api/v1/movimientos') && guia.includes('429'))
+  assert.ok(/`\/api\/v1\/` to 300 requests\/hour per IP/.test(claude))
 })
 
 test('F40: se avisa que v1 no compara lo que debió ir con lo que se movió por sobre', () => {

@@ -4,7 +4,7 @@
 // "Cargando…" that would move the page); after an error it shows the loading
 // state again.
 import { useEffect, useMemo, useState } from 'react'
-import { listMovimientos, listReceipts, sessionMissing, type Receipt } from './api'
+import { listMovimientos, listReceiptsSince, sessionMissing, type Receipt } from './api'
 import { message } from './model'
 import { movimientosDe, type Aviso, type Movimiento } from './movimientos'
 import type { Settings } from './settings'
@@ -35,7 +35,9 @@ export function useMovimientos(
   useEffect(() => {
     let active = true
     setLoad((previa) => (previa.key === key && previa.state === 'listo' ? previa : loading(key)))
-    Promise.all([listMovimientos(month), listReceipts(month)])
+    // El pago al SAT de un mes se hace en un mes posterior: se cargan todos los
+    // acuses hasta este mes (uno por mes, son pocos), como el servidor.
+    Promise.all([listMovimientos(month), listReceiptsSince('0000-01', month)])
       .then(([avisos, acuses]) => {
         if (active) setLoad({ key, state: 'listo', error: '', avisos, acuses })
       })
