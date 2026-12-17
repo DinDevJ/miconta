@@ -2613,3 +2613,20 @@ dialog .modal-head h2 {
     grid-column: span 6;
   }
 }
+
+.auth-pie {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-2);
+  font-size: 0.8rem;
+}
+.auth-pie a {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+.auth-pie a:hover {
+  text-decoration: underline;
+}

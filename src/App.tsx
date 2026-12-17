@@ -220,6 +220,9 @@ function Login({
           )}
         </section>
       </div>
+      <footer className="auth-pie">
+        Creado por <a href="https://danaus.dev" target="_blank" rel="noopener" style={{display:'inline-flex',alignItems:'center',gap:6}}><svg viewBox="0 0 100 100" width="14" height="14" aria-hidden="true" style={{display:'inline-block',verticalAlign:'-2px',borderRadius:3}}><rect width="100" height="100" rx="22" fill="#0b1f3a"/><path d="M31.5 72 V26 H47.5 A23 23 0 0 1 47.5 72 H42.5" fill="none" stroke="#e6c77f" strokeWidth="9" strokeLinecap="round" strokeLinejoin="round"/><circle cx="31.5" cy="72" r="6.5" fill="#e6c77f"/></svg><span>Danaus</span></a>
+      </footer>
     </main>
   )
 }
