@@ -722,23 +722,25 @@ function pagosDeTarjeta(movs, cuentas) {
   return out;
 }
 function proximosPagos(cuentas, movs, hoy) {
-  const tarjetas = cuentas.filter((c) => c.tipo === "tarjeta" && c.corte !== void 0 && c.limite !== void 0);
-  return tarjetas.map((tarjeta) => {
-    const banco = bancoTarjeta(tarjeta);
-    const unica = banco !== null && tarjetas.filter((o) => bancoTarjeta(o) === banco).length === 1;
-    const { monto, periodo, avisos, pagado, capturado, sinAviso } = aPagarEstimado(tarjeta, movs, hoy, unica, cuentas);
-    const exacto = capturado !== null && capturado.fecha > periodo.hasta && pagado === 0n;
-    return {
-      tarjeta,
-      monto,
-      avisos,
-      estado: exacto ? "capturado" : "estimado",
-      capturado,
-      sinAviso,
-      fechaLimite: periodo.fechaLimite,
-      dias: Math.round((utc(periodo.fechaLimite) - utc(hoy)) / MS_DIA)
-    };
-  }).sort((a, b) => a.fechaLimite.localeCompare(b.fechaLimite));
+  const tarjetas = conCorte(cuentas);
+  return tarjetas.map((tarjeta) => pagoDeTarjeta(tarjeta, tarjetas, cuentas, movs, hoy, hoy)).sort((a, b) => a.fechaLimite.localeCompare(b.fechaLimite));
+}
+var conCorte = (cuentas) => cuentas.filter((c) => c.tipo === "tarjeta" && c.corte !== void 0 && c.limite !== void 0);
+function pagoDeTarjeta(tarjeta, tarjetas, cuentas, movs, desde, hoy) {
+  const banco = bancoTarjeta(tarjeta);
+  const unica = banco !== null && tarjetas.filter((o) => bancoTarjeta(o) === banco).length === 1;
+  const { monto, periodo, avisos, pagado, capturado, sinAviso } = aPagarEstimado(tarjeta, movs, desde, unica, cuentas);
+  const exacto = capturado !== null && capturado.fecha > periodo.hasta && pagado === 0n;
+  return {
+    tarjeta,
+    monto,
+    avisos,
+    estado: exacto ? "capturado" : "estimado",
+    capturado,
+    sinAviso,
+    fechaLimite: periodo.fechaLimite,
+    dias: Math.round((utc(periodo.fechaLimite) - utc(hoy)) / MS_DIA)
+  };
 }
 
 // src/finanzas.ts

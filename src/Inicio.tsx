@@ -54,7 +54,7 @@ import { useFlujo } from './useFlujo'
 import { useProximoPago } from './useProximoPago'
 import { useMovimientosRecientes } from './useMovimientos'
 import { TarjetasLista } from './Finanzas'
-import { proximosPagos } from './tarjetas'
+import { pagosParaElMes, proximosPagos } from './tarjetas'
 import { pagosVisibles } from './sobres'
 import { PorPagarMes } from './DeboCard'
 
@@ -178,11 +178,15 @@ function TarjetasPagos({ settings }: { settings: Settings }) {
   const { state, error, movimientos, recargar } = useMovimientosRecientes(hoy.slice(0, 7), settings)
   // Without every notice loaded there is no amount (never "~$0.00"): the
   // loading or error message comes from `PorPagarMes`.
-  const pagos = pagosVisibles(proximosPagos(settings.finanzas.cuentas, movimientos, hoy), state)
+  const cuentas = settings.finanzas.cuentas
+  const proximos = proximosPagos(cuentas, movimientos, hoy)
+  const pagos = pagosVisibles(proximos, state)
+  // «Por pagar en <mes>» cuenta el pago siguiente de una tarjeta ya pagada.
+  const delMes = pagosVisibles(pagosParaElMes(proximos, cuentas, movimientos, hoy), state)
   return (
     <section className="card fin-card tarjetas-inicio" aria-labelledby="inicio-tarjetas">
       <h2 id="inicio-tarjetas">Tarjetas por pagar</h2>
-      <PorPagarMes pagos={pagos} hoy={hoy} carga={{ state, error }} reintentar={recargar} />
+      <PorPagarMes pagos={delMes} hoy={hoy} carga={{ state, error }} reintentar={recargar} />
       <TarjetasLista pagos={pagos} />
     </section>
   )

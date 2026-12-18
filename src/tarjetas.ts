@@ -482,23 +482,57 @@ export function proximosPagos(
   capturado: PagoCapturado | null
   sinAviso: bigint | null
 }[] {
-  const tarjetas = cuentas.filter((c) => c.tipo === 'tarjeta' && c.corte !== undefined && c.limite !== undefined)
+  const tarjetas = conCorte(cuentas)
   return tarjetas
-    .map((tarjeta) => {
-      const banco = bancoTarjeta(tarjeta)
-      const unica = banco !== null && tarjetas.filter((o) => bancoTarjeta(o) === banco).length === 1
-      const { monto, periodo, avisos, pagado, capturado, sinAviso } = aPagarEstimado(tarjeta, movs, hoy, unica, cuentas)
-      const exacto = capturado !== null && capturado.fecha > periodo.hasta && pagado === 0n
-      return {
-        tarjeta,
-        monto,
-        avisos,
-        estado: exacto ? ('capturado' as const) : ('estimado' as const),
-        capturado,
-        sinAviso,
-        fechaLimite: periodo.fechaLimite,
-        dias: Math.round((utc(periodo.fechaLimite) - utc(hoy)) / MS_DIA),
-      }
+    .map((tarjeta) => pagoDeTarjeta(tarjeta, tarjetas, cuentas, movs, hoy, hoy))
+    .sort((a, b) => a.fechaLimite.localeCompare(b.fechaLimite))
+}
+
+type PagoProximo = ReturnType<typeof proximosPagos>[number]
+
+const conCorte = (cuentas: Cuenta[]) =>
+  cuentas.filter((c) => c.tipo === 'tarjeta' && c.corte !== undefined && c.limite !== undefined)
+
+// El pago del periodo por pagar en `desde` (en `proximosPagos`, hoy), con `dias`
+// contados desde `hoy`.
+function pagoDeTarjeta(
+  tarjeta: Cuenta,
+  tarjetas: Cuenta[],
+  cuentas: Cuenta[],
+  movs: Movimiento[],
+  desde: string,
+  hoy: string,
+): PagoProximo {
+  const banco = bancoTarjeta(tarjeta)
+  const unica = banco !== null && tarjetas.filter((o) => bancoTarjeta(o) === banco).length === 1
+  const { monto, periodo, avisos, pagado, capturado, sinAviso } = aPagarEstimado(tarjeta, movs, desde, unica, cuentas)
+  const exacto = capturado !== null && capturado.fecha > periodo.hasta && pagado === 0n
+  return {
+    tarjeta,
+    monto,
+    avisos,
+    estado: exacto ? 'capturado' : 'estimado',
+    capturado,
+    sinAviso,
+    fechaLimite: periodo.fechaLimite,
+    dias: Math.round((utc(periodo.fechaLimite) - utc(hoy)) / MS_DIA),
+  }
+}
+
+// Para «Por pagar en <mes>»: `proximosPagos` se queda en el periodo ya pagado
+// (o sin compras), con 0, hasta que pasa su fecha límite; así el pago siguiente
+// de esa tarjeta, que puede vencer en el mismo mes que los demás, no contaría.
+// Cada pago en 0 se cambia por el del periodo siguiente de esa tarjeta: el que
+// `aPagarEstimado` da el día después de la fecha límite, con `dias` desde hoy.
+// Sus pagos (después de su corte, aún por venir) son 0 y su estado, estimado.
+// Los pagos con monto quedan igual. No cambia `proximosPagos`, que las filas
+// de cada tarjeta, los sobres y el servidor siguen usando.
+export function pagosParaElMes(pagos: PagoProximo[], cuentas: Cuenta[], movs: Movimiento[], hoy: string): PagoProximo[] {
+  const tarjetas = conCorte(cuentas)
+  return pagos
+    .map((p) => {
+      const t = p.monto === 0n ? tarjetas.find((c) => c.id === p.tarjeta.id) : undefined
+      return t ? pagoDeTarjeta(t, tarjetas, cuentas, movs, sumaDias(p.fechaLimite, 1), hoy) : p
     })
     .sort((a, b) => a.fechaLimite.localeCompare(b.fechaLimite))
 }
@@ -509,6 +543,8 @@ export function proximosPagos(
 // avisos cargados (monto null, ver `pagosVisibles`) no cuenta. `proximosPagos`
 // da solo el siguiente pago de cada tarjeta, así que `despues` no es el total
 // de otro mes: se muestra por tarjeta. null si no queda ningún pago > 0.
+// Con `proximosPagos` no hay vencidos (`periodoPorPagar` nunca da una fecha
+// límite anterior a hoy): `vencido` existe para pagos de otras fuentes.
 export function porPagarPorMes<
   P extends { monto: bigint | null; fechaLimite: string; dias: number; estado: 'capturado' | 'estimado' },
 >(

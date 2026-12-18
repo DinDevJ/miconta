@@ -58,7 +58,7 @@ import { estimados, type Estimado } from './rendimiento'
 import { comparacionMotivo, esProvisional, moneyOr } from './saldo'
 import type { Settings } from './settings'
 import { cargaSobres, chipVencimiento, mensajeAvisos, pagosVisibles, sobresDelMes } from './sobres'
-import { ayudaTarjetas, notaPrimerCorte, proximosPagos } from './tarjetas'
+import { ayudaTarjetas, notaPrimerCorte, pagosParaElMes, proximosPagos } from './tarjetas'
 import { useMovimientosRango } from './useMovimientos'
 import { useProximoPago } from './useProximoPago'
 
@@ -1196,6 +1196,7 @@ export function Finanzas({
           <DeboCard
             datos={enc}
             pagos={sobres.tarjetas}
+            porPagar={pagosParaElMes(sobres.tarjetas, finanzas.cuentas, mov.movimientos, hoy)}
             carga={{ state: mov.state, error: mov.error }}
             abrirMsi={setMsiDe}
           />

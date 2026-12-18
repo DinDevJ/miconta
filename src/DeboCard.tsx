@@ -24,7 +24,8 @@ type PagoVisible = Omit<ReturnType<typeof proximosPagos>[number], 'monto' | 'avi
 
 // Lo que se paga de tarjetas en el mes más próximo con pagos (no la deuda
 // total, que incluye las compras a meses que faltan) y, abajo, los pagos
-// siguientes de cada tarjeta. Recibe los pagos ya pasados por `pagosVisibles`:
+// siguientes de cada tarjeta. Recibe los pagos de `pagosParaElMes` (una
+// tarjeta ya pagada cuenta con su pago siguiente) ya pasados por `pagosVisibles`:
 // mientras cargan los avisos o si fallaron, solo el mensaje, nunca una cifra a
 // medias. Compartido por Finanzas e Inicio.
 export function PorPagarMes({
@@ -53,6 +54,10 @@ export function PorPagarMes({
         )}
       </p>
     )
+  // Sin tarjetas con día de corte y de pago no hay pagos que calcular: no es
+  // lo mismo que no deber nada.
+  if (pagos.length === 0)
+    return <p className="fin-line">Agrega el día de corte y de pago de tus tarjetas para ver lo que pagas en el mes.</p>
   const r = porPagarPorMes(pagos, hoy)
   if (r === null) return <p className="fin-line">No tienes pagos de tarjeta pendientes.</p>
   const estadoMes = r.aproximado ? 'estimado' : 'capturado'
@@ -163,12 +168,16 @@ function Fila({
 export function DeboCard({
   datos,
   pagos: proximos,
+  porPagar,
   carga,
   abrirMsi,
 }: {
   datos: ReturnType<typeof encabezado>
-  // Los próximos pagos de las tarjetas con los mismos avisos (`sobres.tarjetas`).
+  // Los próximos pagos de las tarjetas con los mismos avisos (`sobres.tarjetas`):
+  // la fecha de pago de cada fila.
   pagos: ReturnType<typeof proximosPagos>
+  // Los mismos pasados por `pagosParaElMes`, para «Por pagar en <mes>».
+  porPagar: ReturnType<typeof proximosPagos>
   abrirMsi: (tarjetaId: string) => void
   carga: { state: 'cargando' | 'listo' | 'error'; error: string }
 }) {
@@ -186,7 +195,7 @@ export function DeboCard({
         </p>
       ) : (
         <>
-          <PorPagarMes pagos={pagosVisibles(proximos, state)} hoy={today()} carga={carga} />
+          <PorPagarMes pagos={pagosVisibles(porPagar, state)} hoy={today()} carga={carga} />
           <p className="fin-line debo-total">
             Deuda total con compras a meses: <b className="num">{mxn(datos.debo)}</b>
           </p>
