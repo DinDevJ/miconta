@@ -696,3 +696,55 @@ test('conCuenta guarda el primer corte de una tarjeta y lo descarta al cambiarla
   assert.equal('primerCorte' in editarCuenta(f, 't', datos({ tipo: 'cuenta', primerCorte: '2027-01' })).cuentas[0], false)
   assert.throws(() => conCuenta({ cuentas: [] }, 't', datos({ tipo: 'tarjeta', primerCorte: '2027-13' })), /primer corte/)
 })
+
+// ---- Tope de rendimiento
+import { topeCuentaError } from '../src/finanzas.ts'
+
+test('readFinanzas conserva un tope válido con rendimiento y descarta los malos', () => {
+  const f = readFinanzas({ cuentas: [
+    { id: 'turbo', nombre: 'Cajita Turbo', institucion: 'Nu', tipo: 'apartado', rendimiento: 13, tope: '25000.00', saldos: [] },
+    { id: 'sin', nombre: 'Sin rendimiento', institucion: 'Nu', tipo: 'apartado', tope: '25000.00', saldos: [] },
+    { id: 'cero', nombre: 'Cero', institucion: 'Nu', tipo: 'apartado', rendimiento: 13, tope: '0', saldos: [] },
+    { id: 'texto', nombre: 'Con comas', institucion: 'Nu', tipo: 'cuenta', rendimiento: 13, tope: '25,000', saldos: [] },
+    { id: 'num', nombre: 'Número', institucion: 'Nu', tipo: 'cuenta', rendimiento: 13, tope: 25000, saldos: [] },
+    { id: 'neg', nombre: 'Negativo', institucion: 'Nu', tipo: 'cuenta', rendimiento: 13, tope: '-5', saldos: [] },
+    { id: 't', nombre: 'Crédito', institucion: 'BBVA', tipo: 'tarjeta', rendimiento: 13, tope: '25000.00', saldos: [] },
+  ] })
+  const tope = (id) => f.cuentas.find((c) => c.id === id).tope
+  assert.equal(tope('turbo'), '25000.00')
+  for (const id of ['sin', 'cero', 'texto', 'num', 'neg', 't']) assert.equal(tope(id), undefined, id)
+  // La cuenta se queda aunque su tope se descarte.
+  assert.equal(f.cuentas.length, 7)
+})
+
+test('topeCuentaError nombra la cuenta; vacío o válido no es error', () => {
+  for (const t of ['', '  ', '25000', '25,000.00', '$25,000', '0.01']) assert.equal(topeCuentaError('Cajita Turbo', t), null, t)
+  for (const t of ['0', '0.00', '-5', 'mucho', '25,00', '1.234'])
+    assert.equal(
+      topeCuentaError('Cajita Turbo', t),
+      'El tope de rendimiento de Cajita Turbo debe ser un número mayor que 0 con hasta 2 decimales, como 25,000.00.',
+      t,
+    )
+})
+
+test('cuentaError: el tope necesita rendimiento, no va en tarjetas y debe ser mayor que 0', () => {
+  const apartado = (o) => ({ nombre: 'Turbo', institucion: 'Nu', tipo: 'apartado', ...o })
+  assert.equal(cuentaError(apartado({ rendimiento: 13, tope: '25000' }), []), null)
+  assert.equal(cuentaError(apartado({ tope: '25000' }), []), 'El tope de rendimiento necesita un rendimiento anual.')
+  assert.equal(
+    cuentaError({ nombre: 'T', institucion: '', tipo: 'tarjeta', tope: '25000' }, []),
+    'El tope de rendimiento es solo de cuentas y apartados.',
+  )
+  assert.equal(
+    cuentaError(apartado({ rendimiento: 13, tope: '0' }), []),
+    'El tope de rendimiento de Turbo debe ser un número mayor que 0 con hasta 2 decimales, como 25,000.00.',
+  )
+})
+
+test('conCuenta guarda el tope normalizado y lo quita al vaciarlo o al pasar a tarjeta', () => {
+  const f = conCuenta({ cuentas: [] }, 'a', datos({ tipo: 'apartado', rendimiento: 13, tope: '$25,000' }))
+  assert.equal(f.cuentas[0].tope, '25000')
+  assert.equal('tope' in editarCuenta(f, 'a', datos({ tipo: 'apartado', rendimiento: 13 })).cuentas[0], false)
+  assert.equal('tope' in conCuenta({ cuentas: [] }, 't', datos({ tipo: 'tarjeta', tope: '25000' })).cuentas[0], false)
+  assert.throws(() => conCuenta({ cuentas: [] }, 'a', datos({ tipo: 'apartado', tope: '25000' })), /necesita un rendimiento anual/)
+})

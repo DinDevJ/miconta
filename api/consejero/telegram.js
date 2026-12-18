@@ -683,6 +683,7 @@ var MAX_MSI = 60;
 function saldoError(monto) {
   return saldoMonto.test(monto) ? null : "El saldo debe ser un n\xFAmero sin signo con hasta 2 decimales.";
 }
+var topeValido = (t) => typeof t === "string" && saldoError(t) === null && units(t) > 0n;
 function msiError(m) {
   const concepto = m.concepto.trim();
   if (concepto.length < 1 || concepto.length > 60) return "El concepto debe tener de 1 a 60 caracteres.";
@@ -784,7 +785,10 @@ function readFinanzas(value) {
       if (typeof r.primerCorte === "string" && mesValido.test(r.primerCorte)) c.primerCorte = r.primerCorte;
       const msi = readMsi(r.msi);
       if (msi.length) c.msi = msi;
-    } else if (rendimientoValido(r.rendimiento)) c.rendimiento = r.rendimiento;
+    } else if (rendimientoValido(r.rendimiento)) {
+      c.rendimiento = r.rendimiento;
+      if (topeValido(r.tope)) c.tope = r.tope;
+    }
     if (r.operacion === true && !cuentas.some((o) => o.operacion)) c.operacion = true;
     madres.set(c.id, r.madre);
     cuentas.push(c);
@@ -1077,6 +1081,19 @@ function factor(r, dias3) {
   return (1 + r / 36500) ** dias3;
 }
 var conFactor = (monto, f) => monto * BigInt(Math.round(f * 1e9)) / 1000000000n;
+function capitaliza(monto, r, n, tope) {
+  if (n <= 0) return monto;
+  if (tope === void 0) return conFactor(monto, factor(r, n));
+  let dia = 0;
+  if (monto < tope) {
+    while (dia < n && conFactor(monto, factor(r, dia + 1)) < tope) dia++;
+    if (dia === n) return conFactor(monto, factor(r, n));
+    dia++;
+    monto = conFactor(monto, factor(r, dia));
+  }
+  const diario = conFactor(tope, factor(r, 1)) - tope;
+  return monto + BigInt(n - dia) * diario;
+}
 function sinAjustesAnteriores(base, avisosDesde) {
   return avisosDesde !== void 0 && dias2(base, avisosDesde + "-01") > 1;
 }
@@ -1117,6 +1134,7 @@ function estimados(f, movs, hoy, avisosDesde) {
     if (!s) continue;
     const base = fechaBase(s);
     const r = c.rendimiento;
+    const tope = c.tope === void 0 ? void 0 : units(c.tope);
     let monto = units(s.monto);
     let rendimientoMes = 0n;
     let interes = false;
@@ -1126,11 +1144,11 @@ function estimados(f, movs, hoy, avisosDesde) {
       if (r === void 0 || dias2(desde, hasta) === 0) return;
       interes = true;
       if (desde < inicioMes && inicioMes < hasta) {
-        monto = conFactor(monto, factor(r, dias2(desde, inicioMes)));
+        monto = capitaliza(monto, r, dias2(desde, inicioMes), tope);
         desde = inicioMes;
       }
       const antes = monto;
-      monto = conFactor(monto, factor(r, dias2(desde, hasta)));
+      monto = capitaliza(monto, r, dias2(desde, hasta), tope);
       if (desde >= inicioMes) rendimientoMes += monto - antes;
     };
     let cursor = base;
@@ -1158,7 +1176,7 @@ function estimados(f, movs, hoy, avisosDesde) {
       base,
       estado: enCero || pendiente ? "desactualizado" : interes || ajustes || anteriores ? "estimado" : "capturado",
       rendimientoMes,
-      rendimiento30d: r === void 0 ? 0n : conFactor(monto, factor(r, 30)) - monto,
+      rendimiento30d: r === void 0 ? 0n : capitaliza(monto, r, 30, tope) - monto,
       enCero,
       sinAjustesAnteriores: anteriores
     });

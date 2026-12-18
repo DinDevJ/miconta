@@ -536,6 +536,7 @@ var MAX_MSI = 60;
 function saldoError(monto) {
   return saldoMonto.test(monto) ? null : "El saldo debe ser un n\xFAmero sin signo con hasta 2 decimales.";
 }
+var topeValido = (t) => typeof t === "string" && saldoError(t) === null && units(t) > 0n;
 function msiError(m) {
   const concepto = m.concepto.trim();
   if (concepto.length < 1 || concepto.length > 60) return "El concepto debe tener de 1 a 60 caracteres.";
@@ -637,7 +638,10 @@ function readFinanzas(value) {
       if (typeof r.primerCorte === "string" && mesValido.test(r.primerCorte)) c.primerCorte = r.primerCorte;
       const msi = readMsi(r.msi);
       if (msi.length) c.msi = msi;
-    } else if (rendimientoValido(r.rendimiento)) c.rendimiento = r.rendimiento;
+    } else if (rendimientoValido(r.rendimiento)) {
+      c.rendimiento = r.rendimiento;
+      if (topeValido(r.tope)) c.tope = r.tope;
+    }
     if (r.operacion === true && !cuentas.some((o) => o.operacion)) c.operacion = true;
     madres.set(c.id, r.madre);
     cuentas.push(c);

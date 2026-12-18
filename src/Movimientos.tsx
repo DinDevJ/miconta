@@ -70,6 +70,7 @@ function MovimientoDialog({
   m,
   aviso,
   cajitas,
+  enTope,
   close,
   guardado,
   reglaGuardada,
@@ -77,6 +78,7 @@ function MovimientoDialog({
   m: Movimiento
   aviso: Aviso
   cajitas: Cuenta[]
+  enTope?: Set<string>
   close: () => void
   guardado: () => void
   reglaGuardada: (s: Settings) => void
@@ -169,6 +171,7 @@ function MovimientoDialog({
             m={m}
             aviso={aviso}
             cajitas={cajitas}
+            enTope={enTope}
             cambio={guardado}
             nota={nota}
             ocupado={setBusy}
@@ -362,12 +365,15 @@ export function Movimientos({
   saved,
   cambio,
   cuentas = [],
+  enTope,
   recarga = 0,
 }: {
   settings: Settings
   saved: (s: Settings) => void
   cambio?: () => void
   cuentas?: Cuenta[]
+  // Las cajitas en su tope de rendimiento (`enSuTope`), para contestar una entrada.
+  enTope?: Set<string>
   // Sube cuando un aviso cambió fuera de esta lista (Pendientes de cajita): se recarga.
   recarga?: number
 }) {
@@ -547,6 +553,7 @@ export function Movimientos({
           m={actual}
           aviso={aviso}
           cajitas={cajitasNu({ cuentas })}
+          enTope={enTope}
           close={() => setAbierto(null)}
           guardado={() => {
             setAbierto(null)

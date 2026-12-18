@@ -132,3 +132,66 @@ test('montoEditable deja el monto guardado listo para corregir', () => {
   assert.equal(montoEditable(50_000_000n), '50.00')
   assert.equal(montoEditable(70_000n), '0.07')
 })
+
+// ---- Tope de rendimiento: una cajita en su tope ya no recibe dinero
+import { enSuTope, opcionesCajita } from '../src/cajitas.ts'
+import { units } from '../src/model.ts'
+
+const turbo = { id: 'turbo', nombre: 'Cajita Turbo', institucion: 'Nu', tipo: 'apartado', madre: 'n', rendimiento: 13, tope: '25000.00', saldos: [] }
+const viaje = { id: 'viaje', nombre: 'Viaje', institucion: 'Nu', tipo: 'apartado', madre: 'n', rendimiento: 6, saldos: [] }
+const estimado = (pesos) => ({ monto: units(pesos) })
+
+test('enSuTope: las cuentas con tope cuyo saldo estimado ya lo alcanzó', () => {
+  const cuentas = [turbo, viaje, { ...turbo, id: 'otra', nombre: 'Otra', tope: '1000.00' }]
+  const est = new Map([['turbo', estimado('26563.39')], ['viaje', estimado('99999.00')], ['otra', estimado('999.99')]])
+  assert.deepEqual([...enSuTope(cuentas, est)], ['turbo'])
+  // Justo en el tope también cuenta; sin estimado, no.
+  assert.deepEqual([...enSuTope([turbo], new Map([['turbo', estimado('25000.00')]]))], ['turbo'])
+  assert.deepEqual([...enSuTope([turbo], new Map())], [])
+})
+
+test('opcionesCajita: para una entrada, la cajita en su tope sale deshabilitada y no se preselecciona', () => {
+  const o = opcionesCajita(mov('a', '2026-12-12'), [turbo, viaje], new Set(['turbo']), 'turbo')
+  assert.deepEqual(o.opciones, [
+    { id: 'turbo', texto: 'Cajita Turbo (en su tope)', deshabilitada: true },
+    { id: 'viaje', texto: 'Viaje', deshabilitada: false },
+  ])
+  assert.equal(o.inicial, 'viaje')
+  assert.equal(o.ayuda, null)
+  assert.equal(o.sinCajita, false)
+})
+
+test('opcionesCajita: si la única cajita está en su tope, lo dice y no hay a cuál guardar', () => {
+  const o = opcionesCajita(mov('a', '2026-12-12'), [turbo], new Set(['turbo']))
+  assert.deepEqual(o.opciones, [{ id: 'turbo', texto: 'Cajita Turbo (en su tope)', deshabilitada: true }])
+  assert.equal(o.inicial, '')
+  assert.equal(o.ayuda, 'Cajita Turbo ya está en su tope de $25,000.00 MXN: no recibe más dinero.')
+  assert.equal(o.sinCajita, true)
+})
+
+test('opcionesCajita: para una salida no hay restricción', () => {
+  const o = opcionesCajita(mov('a', '2026-12-12', { direccion: 'salida' }), [turbo, viaje], new Set(['turbo']), 'turbo')
+  assert.deepEqual(o.opciones, [
+    { id: 'turbo', texto: 'Cajita Turbo', deshabilitada: false },
+    { id: 'viaje', texto: 'Viaje', deshabilitada: false },
+  ])
+  assert.equal(o.inicial, 'turbo')
+  assert.equal(o.ayuda, null)
+  assert.equal(o.sinCajita, false)
+})
+
+test('opcionesCajita: la cajita ya contestada sigue disponible para corregir el monto', () => {
+  // El depósito ya contestado a la Turbo pudo ser el que la llevó al tope.
+  const o = opcionesCajita(mov('a', '2026-12-12', { cajita: 'turbo', monto: units('500') }), [turbo, viaje], new Set(['turbo']))
+  assert.equal(o.opciones[0].deshabilitada, false)
+  assert.equal(o.opciones[0].texto, 'Cajita Turbo')
+  assert.equal(o.inicial, 'turbo')
+})
+
+test('opcionesCajita: sin topes, igual que antes (la contestada, luego la última usada, luego la primera)', () => {
+  assert.equal(opcionesCajita(mov('a', '2026-12-12'), [turbo, viaje], new Set()).inicial, 'turbo')
+  assert.equal(opcionesCajita(mov('a', '2026-12-12'), [turbo, viaje], new Set(), 'viaje').inicial, 'viaje')
+  assert.equal(opcionesCajita(mov('a', '2026-12-12', { cajita: 'viaje' }), [turbo, viaje], new Set(), 'turbo').inicial, 'viaje')
+  assert.equal(opcionesCajita(mov('a', '2026-12-12'), [turbo, viaje], new Set(), 'borrada').inicial, 'turbo')
+  assert.equal(opcionesCajita(mov('a', '2026-12-12'), [], new Set()).inicial, '')
+})

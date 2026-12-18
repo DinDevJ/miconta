@@ -1,4 +1,4 @@
-import { money } from './model.ts'
+import { money, units } from './model.ts'
 import {
   avisoDespuesDelSaldo,
   esCajitaNu,
@@ -86,4 +86,49 @@ export function registroCajita(m: Movimiento, cajitas: Cuenta[]): string | null 
 export function montoEditable(monto: bigint): string {
   const centavos = (monto < 0n ? -monto : monto) / 10_000n
   return `${monto < 0n ? '-' : ''}${centavos / 100n}.${String(centavos % 100n).padStart(2, '0')}`
+}
+
+// ---------------------------------------------------------------- tope
+
+// Las cuentas con tope de rendimiento cuyo saldo estimado (`estimados`) ya lo
+// alcanzó: lo que pase del tope no rinde.
+export function enSuTope(cuentas: Cuenta[], est: Map<string, { monto: bigint }>): Set<string> {
+  const out = new Set<string>()
+  for (const c of cuentas) {
+    const e = est.get(c.id)
+    if (c.tope !== undefined && e && e.monto >= units(c.tope)) out.add(c.id)
+  }
+  return out
+}
+
+export type OpcionCajita = { id: string; texto: string; deshabilitada: boolean }
+
+// Las cajitas para contestar un aviso. A una entrada («Agregaste dinero a tu
+// Cajita») no se le puede poner una cajita que ya está en su tope (`enTope`),
+// salvo la que ya tenía contestada (para corregir el monto); a una salida, sí.
+// `inicial`: la contestada, luego `ultimaCajita`, luego la primera disponible;
+// '' si no hay. `sinCajita`: ninguna disponible, Guardar no aplica.
+export function opcionesCajita(
+  m: Movimiento,
+  cajitas: Cuenta[],
+  enTope: Set<string>,
+  ultimaCajita?: string,
+): { opciones: OpcionCajita[]; inicial: string; ayuda: string | null; sinCajita: boolean } {
+  const entrada = m.direccion !== 'salida'
+  const opciones = cajitas.map((c) => {
+    const deshabilitada = entrada && enTope.has(c.id) && c.id !== m.cajita
+    return { id: c.id, texto: deshabilitada ? `${c.nombre} (en su tope)` : c.nombre, deshabilitada }
+  })
+  const libres = opciones.filter((o) => !o.deshabilitada)
+  const inicial = [m.cajita, ultimaCajita].find((id) => id && libres.some((o) => o.id === id)) ?? libres[0]?.id ?? ''
+  const sinCajita = cajitas.length > 0 && libres.length === 0
+  let ayuda: string | null = null
+  if (sinCajita) {
+    const [unica] = cajitas
+    ayuda =
+      cajitas.length === 1 && unica.tope !== undefined
+        ? `${unica.nombre} ya está en su tope de ${money(units(unica.tope), 'MXN')}: no recibe más dinero.`
+        : 'Tus cajitas ya están en su tope: no reciben más dinero.'
+  }
+  return { opciones, inicial, ayuda, sinCajita }
 }

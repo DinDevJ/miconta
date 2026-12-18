@@ -43,6 +43,27 @@ export function factor(r: number, dias: number): number {
 // `monto` × factor, en millonésimas (el factor se redondea a 9 decimales).
 const conFactor = (monto: bigint, f: number) => (monto * BigInt(Math.round(f * 1e9))) / 1_000_000_000n
 
+// El saldo tras `n` días al `r`% anual. Sin `tope`, capitalización diaria de
+// todo el saldo. Con `tope` (millonésimas), solo el tope rinde: mientras el
+// saldo está debajo se capitaliza completo hasta el día en que lo alcanza; de
+// ahí en adelante gana cada día lo mismo, lo que rinde el tope en un día. Es
+// la única fórmula del paso de N días: la usan el saldo estimado, lo del mes
+// y lo de los próximos 30 días.
+function capitaliza(monto: bigint, r: number, n: number, tope?: bigint): bigint {
+  if (n <= 0) return monto
+  if (tope === undefined) return conFactor(monto, factor(r, n))
+  let dia = 0
+  // Debajo del tope: compuesto, contando los días hasta alcanzarlo.
+  if (monto < tope) {
+    while (dia < n && conFactor(monto, factor(r, dia + 1)) < tope) dia++
+    if (dia === n) return conFactor(monto, factor(r, n))
+    dia++
+    monto = conFactor(monto, factor(r, dia))
+  }
+  const diario = conFactor(tope, factor(r, 1)) - tope
+  return monto + BigInt(n - dia) * diario
+}
+
 // `instante`: el del aviso (ms epoch), para compararlo con la hora de captura.
 type Evento = { fecha: string; instante?: number; delta: bigint }
 
@@ -108,6 +129,7 @@ export function estimados(
     if (!s) continue
     const base = fechaBase(s)
     const r = c.rendimiento
+    const tope = c.tope === undefined ? undefined : units(c.tope)
     let monto = units(s.monto)
     let rendimientoMes = 0n
     let interes = false
@@ -119,11 +141,11 @@ export function estimados(
       if (r === undefined || dias(desde, hasta) === 0) return
       interes = true
       if (desde < inicioMes && inicioMes < hasta) {
-        monto = conFactor(monto, factor(r, dias(desde, inicioMes)))
+        monto = capitaliza(monto, r, dias(desde, inicioMes), tope)
         desde = inicioMes
       }
       const antes = monto
-      monto = conFactor(monto, factor(r, dias(desde, hasta)))
+      monto = capitaliza(monto, r, dias(desde, hasta), tope)
       if (desde >= inicioMes) rendimientoMes += monto - antes
     }
     let cursor = base
@@ -154,7 +176,7 @@ export function estimados(
       base,
       estado: enCero || pendiente ? 'desactualizado' : interes || ajustes || anteriores ? 'estimado' : 'capturado',
       rendimientoMes,
-      rendimiento30d: r === undefined ? 0n : conFactor(monto, factor(r, 30)) - monto,
+      rendimiento30d: r === undefined ? 0n : capitaliza(monto, r, 30, tope) - monto,
       enCero,
       sinAjustesAnteriores: anteriores,
     })

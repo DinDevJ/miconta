@@ -253,3 +253,82 @@ test('retiro de una cajita y depósito a otra el mismo día: el piso se revisa c
     assert.equal(nu.estado, 'desactualizado')
   }
 })
+
+// ---- Tope de rendimiento (Cajita Turbo de Nu: solo $25,000 rinden)
+
+// Lo mismo que `conFactor` del módulo: el factor redondeado a 9 decimales.
+const porFactor = (monto, f) => (monto * BigInt(Math.round(f * 1e9))) / 1_000_000_000n
+const TOPE = units('25000.00')
+// Lo que rinde un día el tope de $25,000 al 13%.
+const DIARIO = porFactor(TOPE, factor(13, 1)) - TOPE
+
+test('tope: con saldo arriba del tope el rendimiento diario es el del tope, fijo', () => {
+  // $26,563.39 capturados el 2026-12-01 con tope de $25,000 al 13%; hoy 2026-12-18 (17 días).
+  const f = finanzas({ turbo: { tope: '25000.00', saldos: [saldo('2026-12-01', '26563.39')] } })
+  const e = estimados(f, [], HOY).get('turbo')
+  assert.equal(e.monto, units('26563.39') + 17n * DIARIO)
+  assert.equal(e.rendimientoMes, 17n * DIARIO)
+  assert.equal(e.rendimiento30d, 30n * DIARIO)
+  assert.equal(e.estado, 'estimado')
+  // Unos $8.90 al día: lo que rinden $25,000, no $26,563.39.
+  assert.equal(aCentavos(DIARIO), units('8.90'))
+})
+
+test('tope: debajo del tope rinde igual que sin tope', () => {
+  const con = estimados(finanzas({ turbo: { tope: '25000.00', saldos: [saldo('2026-12-01', '20000.00')] } }), [], HOY).get('turbo')
+  const sin = estimados(finanzas({ turbo: { saldos: [saldo('2026-12-01', '20000.00')] } }), [], HOY).get('turbo')
+  assert.deepEqual(con, sin)
+})
+
+test('tope: compuesto hasta cruzarlo y luego fijo', () => {
+  // $24,950 el 2026-12-01: cruza los $25,000 al sexto día y de ahí rinde lo del tope.
+  const e = estimados(finanzas({ turbo: { tope: '25000.00', saldos: [saldo('2026-12-01', '24950.00')] } }), [], HOY).get('turbo')
+  const alCruzar = porFactor(units('24950.00'), factor(13, 6))
+  assert.ok(porFactor(units('24950.00'), factor(13, 5)) < TOPE)
+  assert.ok(alCruzar >= TOPE)
+  assert.equal(e.monto, alCruzar + 11n * DIARIO)
+  assert.equal(e.rendimientoMes, e.monto - units('24950.00'))
+  assert.equal(e.rendimiento30d, 30n * DIARIO)
+})
+
+test('tope: un depósito que lo rebasa deja de rendir de más; un retiro lo baja y vuelve a compuesto', () => {
+  // $24,000 el 2026-12-01 con tope; depósito de $5,000 el 2026-12-10; retiro de $10,000 el 2026-12-15.
+  const f = finanzas({ turbo: { tope: '25000.00', saldos: [saldo('2026-12-01', '24000.00')] } })
+  const e = estimados(f, [cajita('2026-12-10', 'entrada', '5000.00'), cajita('2026-12-15', 'salida', '10000.00')], HOY).get('turbo')
+  const dia10 = porFactor(units('24000.00'), factor(13, 9)) + units('5000.00')
+  const dia15 = dia10 + 5n * DIARIO - units('10000.00')
+  assert.equal(e.monto, porFactor(dia15, factor(13, 3)))
+})
+
+test('tope: los 30 días que vienen cruzan el tope si el saldo está cerca', () => {
+  // Capturado hoy: $24,990; cruza el tope al segundo día.
+  const e = estimados(finanzas({ turbo: { tope: '25000.00', saldos: [saldo(HOY, '24990.00')] } }), [], HOY).get('turbo')
+  assert.equal(e.monto, units('24990.00'))
+  const alCruzar = porFactor(units('24990.00'), factor(13, 2))
+  assert.ok(porFactor(units('24990.00'), factor(13, 1)) < TOPE)
+  assert.equal(e.rendimiento30d, alCruzar + 28n * DIARIO - units('24990.00'))
+})
+
+test('tope: sin tope los resultados no cambian (regresión)', () => {
+  const movs = [cajita('2026-12-10', 'entrada', '1000.00'), cajita('2026-12-12', 'salida', '300.00')]
+  const casos = [
+    finanzas(),
+    finanzas({ turbo: { saldos: [saldo('2025-12-18', '10000.00')] } }),
+    finanzas({ turbo: { saldos: [saldo('2026-11-03', '26563.39')] } }),
+  ]
+  for (const f of casos) {
+    const sin = estimados(f, movs, HOY)
+    // Un tope enorme nunca se alcanza: lo mismo que sin tope.
+    const conTopeAlto = estimados(finanzas({ ...f, turbo: { ...f.cuentas[1], tope: '999999999.00' } }), movs, HOY)
+    assert.deepEqual(conTopeAlto, sin)
+  }
+  // Las cifras de siempre: 13% por 365 días da $11,388.02.
+  const e = estimados(finanzas({ turbo: { saldos: [saldo('2025-12-18', '10000.00')] } }), [], '2026-12-18').get('turbo')
+  assert.equal(aCentavos(e.monto), units('11388.02'))
+})
+
+test('tope: en una cuenta sin rendimiento no hace nada', () => {
+  const e = estimados(finanzas({ turbo: { rendimiento: undefined, tope: '5000.00' } }), [], HOY).get('turbo')
+  assert.equal(e.monto, units('10000.00'))
+  assert.equal(e.rendimiento30d, 0n)
+})

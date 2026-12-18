@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { PiggyBank } from 'lucide-react'
 import { corregirMovimiento, responderCajita } from './api'
-import { cajitaYaIncluida, montoEditable, registroCajita } from './cajitas'
+import { cajitaYaIncluida, montoEditable, opcionesCajita, registroCajita } from './cajitas'
 import { normalizarMonto, type Cuenta } from './finanzas'
 import { fechaLarga } from './inicio'
 import { message, today } from './model'
@@ -10,10 +10,13 @@ import { montoCajitaError, type Aviso, type Movimiento } from './movimientos'
 // Un aviso de cajita de Nu trae el monto vacío: el dueño lo contesta (o corrige
 // lo ya contestado) aquí. Lo usan la tarjeta Pendientes de Finanzas y el
 // detalle del aviso en Movimientos. Guardar de nuevo reemplaza la respuesta.
+const SIN_TOPE = new Set<string>()
+
 export function RespuestaCajita({
   m,
   aviso,
   cajitas,
+  enTope = SIN_TOPE,
   ultimaCajita,
   cambio,
   encabezado,
@@ -27,6 +30,8 @@ export function RespuestaCajita({
   m: Movimiento
   aviso: Aviso
   cajitas: Cuenta[]
+  // Las cajitas que ya están en su tope (`enSuTope`): no reciben una entrada.
+  enTope?: Set<string>
   ultimaCajita?: string
   cambio: () => void
   encabezado: ReactNode
@@ -40,9 +45,9 @@ export function RespuestaCajita({
   destacado?: boolean
   campoId?: string
 }) {
-  const inicial = [m.cajita, ultimaCajita].find((id) => id && cajitas.some((c) => c.id === id))
+  const { opciones, inicial, ayuda, sinCajita } = opcionesCajita(m, cajitas, enTope, ultimaCajita)
   const [monto, setMonto] = useState(m.monto === null ? '' : montoEditable(m.monto)),
-    [cuentaId, setCuentaId] = useState(inicial ?? cajitas[0]?.id ?? ''),
+    [cuentaId, setCuentaId] = useState(inicial),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   const campo = useRef<HTMLInputElement>(null)
@@ -70,7 +75,8 @@ export function RespuestaCajita({
     const normal = normalizarMonto(monto)
     const problema = montoCajitaError(normal)
     if (problema) return setError(problema)
-    if (!cuentaId) return setError('Elige la cajita.')
+    if (!cuentaId || opciones.find((o) => o.id === cuentaId)?.deshabilitada !== false)
+      return setError('Elige la cajita.')
     void hacer(() => responderCajita(aviso, { monto: normal, cuentaId }))
   }
   const ignorar = nota.trim() ? { tipo: 'ignorado' as const, nota: nota.trim() } : { tipo: 'ignorado' as const }
@@ -121,14 +127,16 @@ export function RespuestaCajita({
           <label>
             Cajita
             <select value={cuentaId} onChange={(e) => setCuentaId(e.target.value)}>
-              {cajitas.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.nombre}
+              {sinCajita && <option value="">Ninguna disponible</option>}
+              {opciones.map((o) => (
+                <option key={o.id} value={o.id} disabled={o.deshabilitada}>
+                  {o.texto}
                 </option>
               ))}
             </select>
           </label>
         </div>
+        {ayuda && <p className="hint">{ayuda}</p>}
         {elegida && cajitaYaIncluida(m, elegida, today()) && (
           <p className="hint">
             Este movimiento es de antes de tu último saldo capturado de {elegida.nombre} (o del
@@ -145,7 +153,9 @@ export function RespuestaCajita({
             Ya está en mi saldo
           </button>
           {noEra}
-          <button className="primary">{guardarTexto}</button>
+          <button className="primary" disabled={sinCajita}>
+            {guardarTexto}
+          </button>
         </div>
       </fieldset>
     </form>
@@ -156,6 +166,7 @@ function Pendiente({
   m,
   aviso,
   cajitas,
+  enTope,
   ultimaCajita,
   destacado,
   cambio,
@@ -163,6 +174,7 @@ function Pendiente({
   m: Movimiento
   aviso: Aviso
   cajitas: Cuenta[]
+  enTope: Set<string>
   ultimaCajita?: string
   destacado: boolean
   cambio: () => void
@@ -173,6 +185,7 @@ function Pendiente({
         m={m}
         aviso={aviso}
         cajitas={cajitas}
+        enTope={enTope}
         ultimaCajita={ultimaCajita}
         cambio={cambio}
         destacado={destacado}
@@ -195,6 +208,7 @@ export function PendientesCajita({
   pendientes,
   avisos,
   cajitas,
+  enTope,
   ultimaCajita,
   enfocar,
   cambio,
@@ -202,6 +216,7 @@ export function PendientesCajita({
   pendientes: Movimiento[]
   avisos: Aviso[]
   cajitas: Cuenta[]
+  enTope: Set<string>
   ultimaCajita?: string
   // Id del pendiente que pidió la notificación.
   enfocar?: string
@@ -229,6 +244,7 @@ export function PendientesCajita({
             m={m}
             aviso={aviso}
             cajitas={cajitas}
+            enTope={enTope}
             ultimaCajita={ultimaCajita}
             destacado={enfocar === m.id}
             cambio={cambio}

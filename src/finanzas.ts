@@ -39,6 +39,9 @@ export type Cuenta = {
   operacion?: true
   // Solo 'cuenta' y 'apartado': % anual, mayor que 0 y hasta 100, 2 decimales.
   rendimiento?: number
+  // Solo con `rendimiento`: hasta cuánto rinde (MXN normalizado, > 0); lo que
+  // pase del tope no genera nada (la Cajita Turbo de Nu rinde hasta $25,000).
+  tope?: string
   // Solo 'tarjeta': sus compras a meses (máximo 60). Los `saldos` de una
   // tarjeta son su deuda, que ya incluye lo que falta de estas compras.
   msi?: Msi[]
@@ -76,6 +79,18 @@ export function saldoCuentaError(nombre: string, texto: string): string | null {
   if (!monto || saldoError(monto) === null) return null
   return `El saldo de ${nombre} debe ser un número sin signo con hasta 2 decimales, como 1,000.50.`
 }
+
+// Un tope de rendimiento guardado: monto normalizado mayor que 0.
+const topeValido = (t: unknown): t is string => typeof t === 'string' && saldoError(t) === null && units(t) > 0n
+
+// El error del tope de rendimiento tecleado, nombrando la cuenta; null si está
+// vacío (sin tope) o es válido.
+export function topeCuentaError(nombre: string, texto: string): string | null {
+  const monto = normalizarMonto(texto)
+  return !monto || topeValido(monto) ? null : topeMalo(nombre)
+}
+const topeMalo = (nombre: string) =>
+  `El tope de rendimiento de ${nombre} debe ser un número mayor que 0 con hasta 2 decimales, como 25,000.00.`
 
 // El rendimiento tecleado: "13%", " 13.5 " → número; vacío → null (no rinde);
 // "13,5" o fuera de rango → 'invalido'.
@@ -135,6 +150,11 @@ export function cuentaError(
     if (c.tipo === 'tarjeta') return 'El rendimiento es solo de cuentas y apartados.'
     if (!rendimientoValido(c.rendimiento))
       return 'El rendimiento debe ser mayor que 0 y hasta 100, con punto decimal y hasta 2 decimales, como 13.5.'
+  }
+  if (c.tope !== undefined) {
+    if (c.tipo === 'tarjeta') return 'El tope de rendimiento es solo de cuentas y apartados.'
+    if (c.rendimiento === undefined) return 'El tope de rendimiento necesita un rendimiento anual.'
+    if (!topeValido(normalizarMonto(c.tope))) return topeMalo(nombre)
   }
   return null
 }
@@ -243,7 +263,11 @@ export function readFinanzas(value: unknown): Finanzas {
       if (typeof r.primerCorte === 'string' && mesValido.test(r.primerCorte)) c.primerCorte = r.primerCorte
       const msi = readMsi(r.msi)
       if (msi.length) c.msi = msi
-    } else if (rendimientoValido(r.rendimiento)) c.rendimiento = r.rendimiento
+    } else if (rendimientoValido(r.rendimiento)) {
+      c.rendimiento = r.rendimiento
+      // El tope solo tiene sentido con rendimiento; uno inválido se descarta.
+      if (topeValido(r.tope)) c.tope = r.tope
+    }
     if (r.operacion === true && !cuentas.some((o) => o.operacion)) c.operacion = true
     madres.set(c.id, r.madre)
     cuentas.push(c)
@@ -359,6 +383,7 @@ export function conCuenta(f: Finanzas, id: string, datos: DatosCuenta): Finanzas
   }
   if (datos.operacion === true) limpia.operacion = true
   if (datos.tipo !== 'tarjeta' && datos.rendimiento !== undefined) limpia.rendimiento = datos.rendimiento
+  if (datos.tipo !== 'tarjeta' && datos.tope !== undefined) limpia.tope = normalizarMonto(datos.tope)
   const otras = f.cuentas.filter((c) => c.id !== id)
   const previa = f.cuentas.find((c) => c.id === id)
   const error = cuentaError(limpia, otras, previa?.nombre)

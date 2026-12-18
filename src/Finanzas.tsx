@@ -13,7 +13,7 @@ import { loadSettings, saveFinanzas } from './api'
 import { refreshCierre } from './Cierre'
 import { CHIP_ESTADO, DeboCard, SIN_AJUSTES } from './DeboCard'
 import { PendientesCajita } from './PendientesCajita'
-import { cajitasNu, pendientesCajita } from './cajitas'
+import { cajitasNu, enSuTope, pendientesCajita } from './cajitas'
 import { encabezado } from './deuda'
 import { destinoPendiente } from './enlace'
 import {
@@ -27,12 +27,14 @@ import {
   desdePrimerSaldo,
   editarCuenta,
   evolucion,
+  normalizarMonto,
   normalizarRendimiento,
   pierdeHistorial,
   repartoError,
   resumen,
   saldoCuentaError,
   sinCuenta,
+  topeCuentaError,
   avisoBorrar,
   ultimoSaldo,
   type Cuenta,
@@ -168,11 +170,14 @@ function CuentaDialog({
           primerCorte: cuenta.primerCorte,
           operacion: cuenta.operacion,
           rendimiento: cuenta.rendimiento,
+          tope: cuenta.tope,
         }
       : nueva(),
   )
   // Lo tecleado en "Rendimiento anual (%)"; se valida al guardar.
   const [tasa, setTasa] = useState(cuenta?.rendimiento === undefined ? '' : String(cuenta.rendimiento))
+  // Lo tecleado en "Tope de rendimiento"; se valida al guardar.
+  const [tope, setTope] = useState(cuenta?.tope ?? '')
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   const madres = finanzas.cuentas.filter((c) => c.tipo === 'cuenta' && c.id !== cuenta?.id)
@@ -184,11 +189,18 @@ function CuentaDialog({
     e.preventDefault()
     const r = datos.tipo === 'tarjeta' ? null : normalizarRendimiento(tasa)
     // NaN no es un rendimiento válido: `cuentaError` da el mensaje del campo.
-    const final: DatosCuenta = { ...datos, rendimiento: r === null ? undefined : r === 'invalido' ? NaN : r }
+    const topeTecleado = datos.tipo === 'tarjeta' ? '' : normalizarMonto(tope)
+    const final: DatosCuenta = {
+      ...datos,
+      rendimiento: r === null ? undefined : r === 'invalido' ? NaN : r,
+      tope: topeTecleado || undefined,
+    }
     if (r === 'invalido') {
       const otras = finanzas.cuentas.filter((c) => c.id !== cuenta?.id)
       return setError(cuentaError(final, otras, cuenta?.nombre) ?? '')
     }
+    const topeError = topeCuentaError(datos.nombre.trim() || 'esta cuenta', topeTecleado)
+    if (topeError) return setError(topeError)
     // Al cambiar hacia o desde tarjeta se borran sus saldos (y sus compras a meses).
     const confirmar = 'Se borrarán los saldos de esta cuenta. ¿Continuar?'
     if (cuenta && pierdeHistorial(cuenta, final.tipo) && !window.confirm(confirmar)) return
@@ -323,20 +335,36 @@ function CuentaDialog({
           )}
           {datos.tipo !== 'tarjeta' && (
             <>
-              <label>
-                Rendimiento anual (%)
-                <input
-                  inputMode="decimal"
-                  maxLength={8}
-                  placeholder="13.5"
-                  value={tasa}
-                  onChange={(e) => {
-                    setTasa(e.target.value)
-                    setError('')
-                  }}
-                />
-                <small className="help">Opcional. La tasa que te da tu banco; vacío si no rinde.</small>
-              </label>
+              <div className="two">
+                <label>
+                  Rendimiento anual (%)
+                  <input
+                    inputMode="decimal"
+                    maxLength={8}
+                    placeholder="13.5"
+                    value={tasa}
+                    onChange={(e) => {
+                      setTasa(e.target.value)
+                      setError('')
+                    }}
+                  />
+                  <small className="help">Opcional. La tasa que te da tu banco; vacío si no rinde.</small>
+                </label>
+                <label>
+                  Tope de rendimiento (opcional)
+                  <input
+                    inputMode="decimal"
+                    maxLength={24}
+                    placeholder="25,000.00"
+                    value={tope}
+                    onChange={(e) => {
+                      setTope(e.target.value)
+                      setError('')
+                    }}
+                  />
+                  <small className="help">Solo esta cantidad genera rendimiento; lo que pase del tope no rinde.</small>
+                </label>
+              </div>
               <label className="check fin-check">
                 <input
                   type="checkbox"
@@ -871,6 +899,8 @@ export function Finanzas({
   const listo = mov.state === 'listo'
   const enc = encabezado(finanzas, mov.movimientos, hoy, desde)
   const est = estimados(finanzas, mov.movimientos, hoy, desde)
+  // Las cuentas cuyo saldo estimado ya alcanzó su tope de rendimiento.
+  const enTope = enSuTope(finanzas.cuentas, est)
   // Los avisos de cajita sin contestar, y la última cajita que el dueño usó.
   const pendientes = listo ? pendientesCajita(mov.movimientos, finanzas, hoy) : []
   const ultimaCajita = mov.movimientos
@@ -998,9 +1028,11 @@ export function Finanzas({
                 : 'Sin saldo todavía'}
           </small>
           {c.rendimiento !== undefined && (
-            <small>
+            <small className="fin-rendimiento">
               {c.rendimiento}% anual
+              {c.tope !== undefined && ' hasta ' + mxn(units(c.tope))}
               {e && e.rendimientoMes > 0n && ' · +' + mxn(e.rendimientoMes) + ' este mes'}
+              {listo && enTope.has(c.id) && <span className="chip plain">En su tope</span>}
             </small>
           )}
           {pago && <small>Pagar antes del {diaMes(pago.fechaLimite)}</small>}
@@ -1094,6 +1126,7 @@ export function Finanzas({
             pendientes={pendientes}
             avisos={mov.avisos}
             cajitas={cajitasNu(finanzas)}
+            enTope={enTope}
             ultimaCajita={ultimaCajita}
             enfocar={destacado ?? undefined}
             cambio={() => {
@@ -1165,6 +1198,7 @@ export function Finanzas({
         saved={saved}
         cambio={mov.recargar}
         cuentas={finanzas.cuentas}
+        enTope={enTope}
         recarga={contestadas}
       />
       {editing && (
