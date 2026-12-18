@@ -40,15 +40,6 @@ export function RespuestaCajita({
     [cuentaId, setCuentaId] = useState(inicial ?? cajitas[0]?.id ?? ''),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
-  if (cajitas.length === 0)
-    return (
-      <div className="pend-caja">
-        {encabezado}
-        <p className="hint">Registra tus cajitas de Nu en Finanzas para poder anotar el monto.</p>
-      </div>
-    )
-  const elegida = cajitas.find((c) => c.id === cuentaId)
-  const registro = registroCajita(m, cajitas)
   async function hacer(accion: () => Promise<unknown>) {
     setBusy(true)
     ocupado?.(true)
@@ -72,6 +63,33 @@ export function RespuestaCajita({
     void hacer(() => responderCajita(aviso, { monto: normal, cuentaId }))
   }
   const ignorar = nota.trim() ? { tipo: 'ignorado' as const, nota: nota.trim() } : { tipo: 'ignorado' as const }
+  const avisoError = error && (
+    <p role="alert" className="error">
+      {error}
+    </p>
+  )
+  const noEra = (
+    <button
+      type="button"
+      className="secondary"
+      onClick={() => void hacer(() => corregirMovimiento(aviso, ignorar))}
+    >
+      No era de mis cajitas
+    </button>
+  )
+  // Sin cajitas registradas no se puede anotar el monto, pero el aviso se sigue
+  // pudiendo ignorar (o eliminar desde el detalle).
+  if (cajitas.length === 0)
+    return (
+      <fieldset disabled={busy || bloqueado} className="fin-form pend-caja">
+        {encabezado}
+        <p className="hint">Registra tus cajitas de Nu en Finanzas para poder anotar el monto.</p>
+        {avisoError}
+        <div className="actions">{noEra}</div>
+      </fieldset>
+    )
+  const elegida = cajitas.find((c) => c.id === cuentaId)
+  const registro = registroCajita(m, cajitas)
   return (
     <form onSubmit={guardar}>
       <fieldset disabled={busy || bloqueado} className="fin-form pend-caja">
@@ -104,11 +122,7 @@ export function RespuestaCajita({
             mismo día), así que tu saldo ya lo incluye: el monto queda solo como registro.
           </p>
         )}
-        {error && (
-          <p role="alert" className="error">
-            {error}
-          </p>
-        )}
+        {avisoError}
         <div className="actions">
           <button
             type="button"
@@ -117,13 +131,7 @@ export function RespuestaCajita({
           >
             Ya está en mi saldo
           </button>
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => void hacer(() => corregirMovimiento(aviso, ignorar))}
-          >
-            No era de mis cajitas
-          </button>
+          {noEra}
           <button className="primary">{guardarTexto}</button>
         </div>
       </fieldset>

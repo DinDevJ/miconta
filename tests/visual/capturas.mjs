@@ -142,7 +142,14 @@ async function simular(page, sesion, { fallarAvisos = false } = {}) {
   // Avisos del celular en memoria por página: GET con consultas, POST y PATCH.
   const movs = structuredClone(avisos(hoy))
   // `prefs()` deja ver lo último que guardó la página.
-  const estado = { patchesMovimientos: 0, prefs: () => prefs }
+  // `quitarCajitas()` borra las cajitas de Nu (apartados de Cuenta Demo) de lo guardado.
+  const estado = {
+    patchesMovimientos: 0,
+    prefs: () => prefs,
+    quitarCajitas: () => {
+      prefs = { ...prefs, finanzas: { ...prefs.finanzas, cuentas: prefs.finanzas.cuentas.filter((c) => !(c.tipo === 'apartado' && c.madre === 'cuenta-demo')) } }
+    },
+  }
   const json = (route, status, body) =>
     route.fulfill({
       status,
@@ -461,6 +468,36 @@ async function revisarCajita(page, estado, base, problemas) {
   }
 }
 
+// Sin cajitas de Nu registradas el monto no se puede anotar, pero el aviso de
+// cajita se sigue pudiendo ignorar desde su detalle con «No era de mis cajitas».
+// Al final de Finanzas: deja las preferencias de la página sin cajitas.
+async function revisarCajitaSinCajitas(page, estado, archivo, problemas) {
+  try {
+    estado.quitarCajitas()
+    await abrir(page, 'finanzas')
+    const seccion = page.locator('section[aria-labelledby="fin-movimientos"]')
+    const dialogo = page.getByRole('dialog', { name: 'Movimiento' })
+    const fila = seccion.locator('.mov-row').filter({ has: page.locator('.chip', { hasText: /^Cajita/ }) })
+    await fila.first().click({ timeout: 8000 })
+    await dialogo.waitFor({ timeout: 5000 })
+    if (!(await dialogo.getByText('Registra tus cajitas de Nu en Finanzas').count()))
+      problemas.push('sin cajitas, el detalle del aviso de cajita no pide registrarlas')
+    const noEra = dialogo.getByRole('button', { name: 'No era de mis cajitas' })
+    if (!(await noEra.count())) {
+      problemas.push('sin cajitas registradas, el detalle del aviso de cajita no ofrece «No era de mis cajitas»: no se puede ignorar')
+      return
+    }
+    await page.waitForTimeout(200)
+    await dialogo.screenshot({ path: archivo })
+    const antes = estado.patchesMovimientos
+    await noEra.click()
+    await dialogo.waitFor({ state: 'hidden', timeout: 5000 })
+    if (estado.patchesMovimientos === antes) problemas.push('sin cajitas, «No era de mis cajitas» no llamó a PATCH .../movimientos/rows')
+  } catch (e) {
+    problemas.push('no se pudo ignorar un aviso de cajita sin cajitas registradas: ' + String(e.message).split('\n')[0])
+  }
+}
+
 // Configuración trae las dos secciones de token nuevas, cada una con su botón,
 // sus pasos y (avisos) el último aviso por banco con fecha larga; cada sección
 // se captura aparte en `configuracion-<tema>-<tamaño>-<sección>.png`.
@@ -727,6 +764,7 @@ try {
         if (vista === 'finanzas') await revisarSaldos(page, join(salida, `finanzas-saldos-${tema}-${tam}.png`), problemas)
         if (vista === 'finanzas') await revisarMapa(page, estado, join(salida, `finanzas-mapa-${tema}-${tam}.png`), tam, problemas)
         if (vista === 'finanzas') await revisarCajita(page, estado, join(salida, `finanzas-cajita-${tema}-${tam}`), problemas)
+        if (vista === 'finanzas') await revisarCajitaSinCajitas(page, estado, join(salida, `finanzas-cajita-sin-cajitas-${tema}-${tam}.png`), problemas)
         // Gráficas del mes: en móvil están plegadas; hay que abrirlas y esperar a Recharts.
         if (vista === 'mensual') {
           const ver = page.getByRole('button', { name: 'Ver gráficas del mes' })
