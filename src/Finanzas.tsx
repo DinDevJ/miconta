@@ -11,7 +11,7 @@ import {
 } from 'lucide-react'
 import { loadSettings, saveFinanzas } from './api'
 import { refreshCierre } from './Cierre'
-import { CHIP_ESTADO, DeboCard } from './DeboCard'
+import { CHIP_ESTADO, DeboCard, SIN_AJUSTES } from './DeboCard'
 import { encabezado } from './deuda'
 import {
   agrupar,
@@ -832,10 +832,12 @@ export function Finanzas({
   const hoy = today()
   // Una sola fuente de avisos (13 meses) para tarjetas, sobres, gastos, deuda
   // y saldos estimados: el emparejamiento es el mismo en todas partes.
-  const mov = useMovimientosRango(mesMenos(mes, 12), mes, settings)
+  // Un saldo anterior a `desde` queda "estimado sin ajustes anteriores".
+  const desde = mesMenos(mes, 12)
+  const mov = useMovimientosRango(desde, mes, settings)
   const listo = mov.state === 'listo'
-  const enc = encabezado(finanzas, mov.movimientos, hoy)
-  const est = estimados(finanzas, mov.movimientos, hoy)
+  const enc = encabezado(finanzas, mov.movimientos, hoy, desde)
+  const est = estimados(finanzas, mov.movimientos, hoy, desde)
   const deudas = new Map(enc.tarjetas.map((d) => [d.tarjeta.id, d]))
   const impuestosDesactualizado =
     listo && finanzas.cuentas.some((c) => c.impuestos && est.get(c.id)?.estado === 'desactualizado')
@@ -924,6 +926,9 @@ export function Finanzas({
             </small>
           )}
           {e?.enCero && <small className="fin-aviso">Actualiza el saldo de {c.nombre}</small>}
+          {listo && (c.tipo === 'tarjeta' ? deudas.get(c.id) : e)?.sinAjustesAnteriores && (
+            <small>{SIN_AJUSTES}</small>
+          )}
           {(c.tipo !== 'cuenta' || c.impuestos || c.operacion) && (
             <span className="fin-chips">
               {c.tipo === 'apartado' && <span className="chip brand">Apartado</span>}

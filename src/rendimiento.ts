@@ -17,6 +17,9 @@ export type Estimado = {
   rendimientoMes: bigint
   rendimiento30d: bigint
   enCero: boolean
+  // La base es anterior a los avisos cargados: pudo haber movimientos que no
+  // se ven. Se muestra como "estimado sin ajustes anteriores".
+  sinAjustesAnteriores: boolean
 }
 
 const MS_DIA = 86_400_000
@@ -33,11 +36,25 @@ const conFactor = (monto: bigint, f: number) => (monto * BigInt(Math.round(f * 1
 
 type Evento = { fecha: string; delta: bigint }
 
+// `avisosDesde` (AAAA-MM) es el primer mes de avisos cargados. Si la base es
+// anterior al último día del mes previo, pudo haber avisos posteriores a ella
+// que no se cargaron. Sin `avisosDesde`, se supone que están todos.
+export function sinAjustesAnteriores(base: string, avisosDesde?: string): boolean {
+  return avisosDesde !== undefined && dias(base, avisosDesde + '-01') > 1
+}
+
 // Una entrada por cuenta o apartado con saldo capturado hasta el mes de `hoy`
 // (las tarjetas no). Solo cuentan los movimientos con fecha estrictamente
 // posterior a la base de cada cuenta y hasta `hoy`. Un saldo que quedaría
-// debajo de 0 se deja en 0 y pasa a "desactualizado".
-export function estimados(f: Finanzas, movs: Movimiento[], hoy: string): Map<string, Estimado> {
+// debajo de 0 se deja en 0 y pasa a "desactualizado". Con `avisosDesde`, una
+// base anterior a los avisos cargados es al menos "estimado" (ver
+// `sinAjustesAnteriores`).
+export function estimados(
+  f: Finanzas,
+  movs: Movimiento[],
+  hoy: string,
+  avisosDesde?: string,
+): Map<string, Estimado> {
   const mes = hoy.slice(0, 7)
   const inicioMes = `${mes}-01`
   const eventos = new Map<string, Evento[]>()
@@ -110,13 +127,15 @@ export function estimados(f: Finanzas, movs: Movimiento[], hoy: string): Map<str
     }
     crece(cursor, hoy)
     const pendiente = deNu.has(c.id) && pendientes.some((m) => m.fecha > base)
+    const anteriores = sinAjustesAnteriores(base, avisosDesde)
     out.set(c.id, {
       monto,
       base,
-      estado: enCero || pendiente ? 'desactualizado' : interes || ajustes ? 'estimado' : 'capturado',
+      estado: enCero || pendiente ? 'desactualizado' : interes || ajustes || anteriores ? 'estimado' : 'capturado',
       rendimientoMes,
       rendimiento30d: r === undefined ? 0n : conFactor(monto, factor(r, 30)) - monto,
       enCero,
+      sinAjustesAnteriores: anteriores,
     })
   }
   return out

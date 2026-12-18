@@ -13,6 +13,9 @@ const diaMes = (f: string) =>
 // El chip de un saldo calculado: siempre con texto, nunca solo color.
 export const CHIP_ESTADO = { capturado: 'plain', estimado: 'brand', desactualizado: 'warn' } as const
 
+// La nota de un saldo anterior a los avisos cargados (unos 13 meses).
+export const SIN_AJUSTES = 'Estimado sin ajustes anteriores: el saldo es anterior a los avisos cargados'
+
 function Fila({ d, pago }: { d: DeudaTarjeta; pago?: { fechaLimite: string; dias: number } }) {
   const chip = pago ? chipVencimiento(pago.dias) : null
   return (
@@ -37,6 +40,7 @@ function Fila({ d, pago }: { d: DeudaTarjeta; pago?: { fechaLimite: string; dias
           <small className="help">Pagaste tu tarjeta: actualiza tus saldos</small>
         )}
         {d.sinAvisos && <small className="help">Sin avisos de compras de esta tarjeta</small>}
+        {d.sinAjustesAnteriores && <small className="help">{SIN_AJUSTES}</small>}
         {pago && <span className="fin-line">Pagar antes del {diaMes(pago.fechaLimite)}</span>}
       </div>
       {chip && pago && <span className={'chip ' + (pago.dias < 0 ? 'bad' : 'warn')}>{chip}</span>}
@@ -103,6 +107,14 @@ export function DeboCard({
             </span>
           </p>
           {datos.incompleto && <p className="hint">Tengo incompleto: actualiza tus saldos</p>}
+          {datos.sinAjustesAnteriores > 0 && (
+            <p className="hint">
+              {datos.sinAjustesAnteriores === 1
+                ? '1 saldo es anterior a los avisos cargados'
+                : datos.sinAjustesAnteriores + ' saldos son anteriores a los avisos cargados'}
+              : estimado sin ajustes anteriores. Actualiza tus saldos.
+            </p>
+          )}
           {datos.generan30d > 0n && (
             <p className="fin-line">
               Tus cajitas te generan <b className="num">~{mxn(datos.generan30d)}</b> al mes

@@ -175,3 +175,31 @@ test('un pago a tarjeta de origen conocido resta a la cuenta que pagó', () => {
   assert.equal(m.get('bbva').monto, units('2300.00'))
   assert.equal(m.get('bbva').estado, 'estimado')
 })
+
+test('saldo anterior a los avisos cargados: estimado sin ajustes anteriores', () => {
+  // Avisos cargados desde 2025-12 (13 meses hasta 2026-12). Sin rendimiento ni
+  // avisos, un saldo de noviembre de 2025 sería "capturado".
+  const vieja = finanzas({ turbo: { rendimiento: undefined, saldos: [saldo('2025-11-15', '10000.00')] } })
+  const sinVentana = estimados(vieja, [], HOY).get('turbo')
+  assert.equal(sinVentana.estado, 'capturado')
+  assert.equal(sinVentana.sinAjustesAnteriores, false)
+  const e = estimados(vieja, [], HOY, '2025-12').get('turbo')
+  assert.equal(e.estado, 'estimado')
+  assert.equal(e.sinAjustesAnteriores, true)
+  assert.equal(e.monto, units('10000.00'))
+  // Las demás cuentas tienen su saldo dentro de la ventana.
+  assert.equal(estimados(vieja, [], HOY, '2025-12').get('nu').sinAjustesAnteriores, false)
+
+  // Base el último día del mes anterior a la ventana: todo lo posterior está
+  // cargado. También si se capturó después del fin de su mes (base = fin de mes).
+  for (const s of [saldo('2025-11-30', '10000.00'), { mes: '2025-11', fecha: '2025-12-05', monto: '10000.00' }]) {
+    const justa = estimados(finanzas({ turbo: { rendimiento: undefined, saldos: [s] } }), [], HOY, '2025-12').get('turbo')
+    assert.equal(justa.sinAjustesAnteriores, false)
+    assert.equal(justa.estado, 'capturado')
+  }
+
+  // Un retiro mayor que el saldo sigue dejándola desactualizada, con la nota.
+  const enCero = estimados(vieja, [cajita('2026-12-10', 'salida', '20000.00')], HOY, '2025-12').get('turbo')
+  assert.equal(enCero.estado, 'desactualizado')
+  assert.equal(enCero.sinAjustesAnteriores, true)
+})

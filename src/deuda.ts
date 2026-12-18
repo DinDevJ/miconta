@@ -6,7 +6,7 @@
 import { fechaBase, ultimoSaldo, type Cuenta, type Finanzas, type Msi } from './finanzas.ts'
 import { units } from './model.ts'
 import { bancoConComprasTarjeta, type Movimiento } from './movimientos.ts'
-import { estimados } from './rendimiento.ts'
+import { estimados, sinAjustesAnteriores } from './rendimiento.ts'
 import { bancoTarjeta, corteQueContiene, mensualidades, pagoConOrigen, periodoTarjeta } from './tarjetas.ts'
 
 // `mensualidades` vive en tarjetas.ts (la usa `aPagarEstimado`) para no crear
@@ -42,6 +42,8 @@ export type DeudaTarjeta = {
   estado: 'capturado' | 'estimado' | 'desactualizado' | 'sinCaptura'
   aMeses: bigint
   sinAvisos: boolean
+  // La captura es anterior a los avisos cargados (`sinAjustesAnteriores`).
+  sinAjustesAnteriores: boolean
 }
 
 // Lo que falta por facturar de las compras a meses de la tarjeta, al último
@@ -57,17 +59,26 @@ function porFacturar(t: Cuenta, hoy: string): bigint {
 // cuenta conocida (`pagoConOrigen`), solo los avisos estrictamente posteriores
 // a la fecha base y hasta hoy; mínimo 0. Un pago visto solo del lado de la
 // tarjeta ("Recibimos tu pago") no se resta: deja la tarjeta desactualizada.
-// Si su banco no tiene lector de compras con tarjeta, queda lo capturado.
-export function deudaTarjeta(t: Cuenta, cuentas: Cuenta[], movs: Movimiento[], hoy: string): DeudaTarjeta {
+// Si su banco no tiene lector de compras con tarjeta, queda lo capturado. Con
+// `avisosDesde` (AAAA-MM, primer mes de avisos cargados), una captura anterior
+// a ellos es al menos "estimado": "estimado sin ajustes anteriores".
+export function deudaTarjeta(
+  t: Cuenta,
+  cuentas: Cuenta[],
+  movs: Movimiento[],
+  hoy: string,
+  avisosDesde?: string,
+): DeudaTarjeta {
   const banco = bancoTarjeta(t)
   const sinAvisos = banco === null || !bancoConComprasTarjeta(banco)
   const aMeses = porFacturar(t, hoy)
   const s = ultimoSaldo(t, hoy.slice(0, 7))
-  if (!s) return { tarjeta: t, monto: null, estado: 'sinCaptura', aMeses, sinAvisos }
+  if (!s) return { tarjeta: t, monto: null, estado: 'sinCaptura', aMeses, sinAvisos, sinAjustesAnteriores: false }
   let monto = units(s.monto)
-  if (sinAvisos) return { tarjeta: t, monto, estado: 'capturado', aMeses, sinAvisos }
+  if (sinAvisos) return { tarjeta: t, monto, estado: 'capturado', aMeses, sinAvisos, sinAjustesAnteriores: false }
 
   const base = fechaBase(s)
+  const anteriores = sinAjustesAnteriores(base, avisosDesde)
   const unica = cuentas.filter((c) => c.tipo === 'tarjeta' && bancoTarjeta(c) === banco).length === 1
   const deEsta = (m: Movimiento) => (m.terminacion ? m.terminacion === t.terminacion : unica)
   let aplicados = 0
@@ -87,20 +98,24 @@ export function deudaTarjeta(t: Cuenta, cuentas: Cuenta[], movs: Movimiento[], h
   return {
     tarjeta: t,
     monto: monto > 0n ? monto : 0n,
-    estado: desactualizado ? 'desactualizado' : aplicados > 0 ? 'estimado' : 'capturado',
+    estado: desactualizado ? 'desactualizado' : aplicados > 0 || anteriores ? 'estimado' : 'capturado',
     aMeses,
     sinAvisos,
+    sinAjustesAnteriores: anteriores,
   }
 }
 
 // El encabezado de Finanzas: Debo (deudas capturadas o estimadas; las tarjetas
 // sin captura quedan fuera y se cuentan), Tengo (saldo estimado de cuentas y
 // apartados, o el capturado) y Neto = Tengo − Debo. `incompleto` si algún
-// saldo quedó en 0 o desactualizado; `generan30d`, lo que rinden en 30 días.
+// saldo quedó en 0 o desactualizado; `generan30d`, lo que rinden en 30 días;
+// `sinAjustesAnteriores`, cuántos saldos son anteriores a los avisos cargados
+// desde `avisosDesde` (AAAA-MM).
 export function encabezado(
   f: Finanzas,
   movs: Movimiento[],
   hoy: string,
+  avisosDesde?: string,
 ): {
   debo: bigint
   tengo: bigint
@@ -109,10 +124,13 @@ export function encabezado(
   sinCaptura: number
   incompleto: boolean
   generan30d: bigint
+  sinAjustesAnteriores: number
 } {
-  const tarjetas = f.cuentas.filter((c) => c.tipo === 'tarjeta').map((t) => deudaTarjeta(t, f.cuentas, movs, hoy))
+  const tarjetas = f.cuentas
+    .filter((c) => c.tipo === 'tarjeta')
+    .map((t) => deudaTarjeta(t, f.cuentas, movs, hoy, avisosDesde))
   const debo = tarjetas.reduce((s, d) => s + (d.monto ?? 0n), 0n)
-  const est = estimados(f, movs, hoy)
+  const est = estimados(f, movs, hoy, avisosDesde)
   const mes = hoy.slice(0, 7)
   let tengo = 0n
   let incompleto = false
@@ -137,5 +155,8 @@ export function encabezado(
     sinCaptura: tarjetas.filter((d) => d.estado === 'sinCaptura').length,
     incompleto,
     generan30d,
+    sinAjustesAnteriores:
+      tarjetas.filter((d) => d.sinAjustesAnteriores).length +
+      [...est.values()].filter((e) => e.sinAjustesAnteriores).length,
   }
 }

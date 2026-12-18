@@ -174,3 +174,38 @@ test('encabezado: neto = tengo − debo; tarjetas sin captura fuera y contadas',
   // La cajita queda en 0 y la madre recibe el retiro: 0 + 10,000 + 3,000.
   assert.equal(inc.tengo, units('13000'))
 })
+
+test('deuda con captura anterior a los avisos cargados: estimado sin ajustes anteriores', () => {
+  const oro = tarjeta('oro', 'BBVA', { terminacion: '1111', saldos: [saldo('2025-10-20', '5000.00')] })
+  const cuentas = [cuenta('nomina', 'BBVA', { saldos: [saldo('2026-12-01', '1000.00')] }), oro]
+  // Sin ventana, nada cambia: capturado.
+  const sinVentana = deudaTarjeta(oro, cuentas, [], HOY)
+  assert.equal(sinVentana.estado, 'capturado')
+  assert.equal(sinVentana.sinAjustesAnteriores, false)
+  // Avisos desde 2025-12: las compras de noviembre de 2025 no se cargaron.
+  const d = deudaTarjeta(oro, cuentas, [], HOY, '2025-12')
+  assert.equal(d.estado, 'estimado')
+  assert.equal(d.sinAjustesAnteriores, true)
+  assert.equal(d.monto, units('5000'))
+  // Las compras dentro de la ventana sí se suman.
+  const conCompra = deudaTarjeta(oro, cuentas, [mov({ fecha: '2026-12-06', terminacion: '1111', monto: units('1000') })], HOY, '2025-12')
+  assert.equal(conCompra.monto, units('6000'))
+  assert.equal(conCompra.sinAjustesAnteriores, true)
+
+  // Base el 30 de noviembre: todo lo posterior está cargado.
+  const justa = deudaTarjeta({ ...oro, saldos: [saldo('2025-11-30', '5000.00')] }, cuentas, [], HOY, '2025-12')
+  assert.equal(justa.sinAjustesAnteriores, false)
+  assert.equal(justa.estado, 'capturado')
+
+  // Sin lector de compras de su banco ningún aviso la mueve: queda capturada.
+  const demo = tarjeta('demo', 'Banco Demo', { saldos: [saldo('2025-10-20', '700.00')] })
+  const sinLector = deudaTarjeta(demo, [demo], [], HOY, '2025-12')
+  assert.equal(sinLector.estado, 'capturado')
+  assert.equal(sinLector.sinAjustesAnteriores, false)
+
+  // El encabezado cuenta los saldos (cuentas y tarjetas) en esa situación.
+  const f = { cuentas: [...cuentas, cuenta('vieja', 'Nu', { saldos: [saldo('2025-06-01', '300.00')] })] }
+  const e = encabezado(f, [], HOY, '2025-12')
+  assert.equal(e.sinAjustesAnteriores, 2)
+  assert.equal(encabezado(f, [], HOY).sinAjustesAnteriores, 0)
+})
