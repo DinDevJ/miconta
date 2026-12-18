@@ -400,6 +400,62 @@ export function saldoEn(c: Cuenta, mes: string): bigint | null {
   return ultimo ? units(ultimo.monto) : null
 }
 
+const mesAnterior = (mes: string) => {
+  const i = Number(mes.slice(0, 4)) * 12 + Number(mes.slice(5, 7)) - 2
+  return Math.floor(i / 12) + '-' + String((i % 12) + 1).padStart(2, '0')
+}
+
+// «+$X vs el mes pasado»: el Neto capturado de `mes` menos el del mes
+// anterior, solo con saldos capturados (sin estimados) arrastrados como
+// `saldoEn`, y solo con las cuentas y tarjetas que tienen valor en los dos
+// meses: empezar a capturar una deuda no fabrica una caída y pagar una tarjeta
+// no fabrica una ganancia. `nuevas`: las que solo tienen valor este mes. null
+// si no hay ninguna comparable; `sinCapturas` si ninguna comparable tiene un
+// saldo capturado en `mes` (el cambio saldría en 0 solo por el arrastre).
+export function netoVsMesPasado(
+  f: Finanzas,
+  mes: string,
+): { estado: 'cambio'; cambio: bigint; nuevas: number } | { estado: 'sinCapturas'; nuevas: number } | null {
+  const antes = mesAnterior(mes)
+  let cambio = 0n
+  let comparables = 0
+  let capturadas = 0
+  let nuevas = 0
+  for (const c of f.cuentas) {
+    const ahora = saldoEn(c, mes)
+    if (ahora === null) continue
+    const previo = saldoEn(c, antes)
+    if (previo === null) {
+      nuevas++
+      continue
+    }
+    comparables++
+    if (c.saldos.some((s) => s.mes === mes)) capturadas++
+    // Una tarjeta es deuda: resta del Neto.
+    cambio += c.tipo === 'tarjeta' ? previo - ahora : ahora - previo
+  }
+  if (!comparables) return null
+  if (!capturadas) return { estado: 'sinCapturas', nuevas }
+  return { estado: 'cambio', cambio, nuevas }
+}
+
+// Lo que dice la línea junto a Neto; null si se oculta. El signo va en el
+// texto, no solo en el color.
+export function textoNetoVsMesPasado(
+  r: ReturnType<typeof netoVsMesPasado>,
+): { cambio: string; nota: string | null } | null {
+  if (!r) return null
+  const nota =
+    r.nuevas === 0
+      ? null
+      : r.nuevas === 1
+        ? '1 cuenta nueva no entra en la comparación'
+        : r.nuevas + ' cuentas nuevas no entran en la comparación'
+  if (r.estado === 'sinCapturas') return { cambio: 'Actualiza tus saldos para comparar', nota }
+  if (r.cambio === 0n) return { cambio: 'Igual que el mes pasado', nota }
+  return { cambio: (r.cambio > 0n ? '+' : '') + money(r.cambio, 'MXN') + ' vs el mes pasado', nota }
+}
+
 // For the list: each pocket under its parent account (display only); pockets
 // without an existing parent stand alone. Keeps the stored order.
 export function agrupar(cuentas: Cuenta[]): { cuenta: Cuenta; apartados: Cuenta[] }[] {

@@ -1,5 +1,6 @@
 import { Scale } from 'lucide-react'
 import type { encabezado, DeudaTarjeta } from './deuda'
+import type { textoNetoVsMesPasado } from './finanzas'
 import { aCentavos } from './flujo'
 import { money, today } from './model'
 import { chipVencimiento, mensajeAvisos, pagosVisibles } from './sobres'
@@ -171,8 +172,12 @@ export function DeboCard({
   porPagar,
   carga,
   abrirMsi,
+  vsMesPasado,
 }: {
   datos: ReturnType<typeof encabezado>
+  // «+$X vs el mes pasado» (`textoNetoVsMesPasado`), solo con saldos
+  // capturados; null si no hay cuentas que comparar.
+  vsMesPasado: ReturnType<typeof textoNetoVsMesPasado>
   // Los próximos pagos de las tarjetas con los mismos avisos (`sobres.tarjetas`):
   // la fecha de pago de cada fila.
   pagos: ReturnType<typeof proximosPagos>
@@ -229,7 +234,14 @@ export function DeboCard({
               {/* `money` pone el signo − en el texto, no solo el color. */}
               Neto <b className={'num' + (datos.neto < 0n ? ' debo-negativo' : '')}>{mxn(datos.neto)}</b>
             </span>
+            {vsMesPasado && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="debo-vs num">{vsMesPasado.cambio}</span>
+              </>
+            )}
           </p>
+          {vsMesPasado?.nota && <p className="hint">{vsMesPasado.nota}</p>}
           {datos.incompleto && <p className="hint">Tengo incompleto: actualiza tus saldos</p>}
           {datos.sinAjustesAnteriores > 0 && (
             <p className="hint">

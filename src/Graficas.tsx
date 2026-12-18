@@ -8,9 +8,12 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  ComposedChart,
   LabelList,
+  Line,
   Pie,
   PieChart,
+  ReferenceArea,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -57,12 +60,16 @@ function Tip({ title, rows }: { title: ReactNode; rows: TipRow[] }) {
   )
 }
 
-export function Leyenda({ items }: { items: { name: string; color: string }[] }) {
+// `linea`: la muestra es una raya punteada (una línea de tendencia), no un cuadro.
+export function Leyenda({ items }: { items: { name: string; color: string; linea?: boolean }[] }) {
   return (
     <div className="g-legend">
       {items.map((i) => (
         <span key={i.name}>
-          <i style={{ background: i.color }} />
+          <i
+            className={i.linea ? 'g-legend-linea' : undefined}
+            style={i.linea ? { borderColor: i.color } : { background: i.color }}
+          />
           {i.name}
         </span>
       ))}
@@ -382,6 +389,123 @@ export function FlujoMeses({ data }: { data: Libre[] }) {
             />
           </Bar>
         </BarChart>
+      </ResponsiveContainer>
+    </div>
+  )
+}
+
+type PuntoTendencia = { mes: string; libre: number; enCurso: boolean; tendencia: number | null }
+const TENDENCIA = 'var(--ink)'
+
+// «¿Vas para arriba?»: el flujo libre de hasta 12 meses con la línea de
+// tendencia de los meses cerrados. El mes en curso va marcado (fondo, borde
+// punteado y el texto «en curso») y fuera de la línea. Sin etiquetas en las
+// barras: 12 no caben en 390 px; el tooltip da cada cifra.
+export function FlujoTendencia({ data }: { data: PuntoTendencia[] }) {
+  const [narrow, setNarrow] = useState(false)
+  const zeros = data.some((d) => d.libre === 0)
+  const allZero = data.every((d) => d.libre === 0)
+  const conLinea = data.some((d) => d.tendencia !== null)
+  const enCurso = data.find((d) => d.enCurso)?.mes
+  return (
+    <div className="g-plot">
+      <Leyenda
+        items={[
+          { name: 'Flujo libre positivo', color: 'var(--good)' },
+          { name: 'Flujo libre negativo', color: 'var(--bad)' },
+          ...(zeros ? [{ name: 'En cero', color: 'var(--ink-2)' }] : []),
+          ...(conLinea ? [{ name: 'Tendencia', color: TENDENCIA, linea: true }] : []),
+        ]}
+      />
+      <ResponsiveContainer
+        width="100%"
+        height={220}
+        onResize={(width) => setNarrow(width > 0 && width < NARROW)}
+      >
+        <ComposedChart
+          data={data}
+          margin={{ top: 22, right: 8, bottom: 4, left: 0 }}
+          barCategoryGap={narrow ? '18%' : '14%'}
+        >
+          <CartesianGrid vertical={false} stroke="var(--line)" />
+          {enCurso && (
+            <ReferenceArea
+              x1={enCurso}
+              x2={enCurso}
+              fill="var(--surface-2)"
+              fillOpacity={1}
+              ifOverflow="extendDomain"
+              label={{ value: 'en curso', position: 'insideTopRight', fill: 'var(--ink-2)', fontSize: 11, dy: -18 }}
+            />
+          )}
+          <XAxis
+            dataKey="mes"
+            {...axis}
+            interval={0}
+            tick={{ ...axis.tick, fontSize: narrow ? 10 : 12 }}
+            tickFormatter={(m: string) => shortMonth.format(monthDate(m)).replace('.', '')}
+          />
+          <YAxis
+            {...axis}
+            axisLine={false}
+            width={narrow ? 44 : 60}
+            domain={allZero ? [0, 1000] : undefined}
+            tickFormatter={(v: number) =>
+              narrow ? signedShort(v, true).replace(/^\+/, '') : (v < 0 ? '−' : '') + axisPesos(Math.abs(v))
+            }
+          />
+          <Tooltip
+            cursor={{ fill: 'var(--surface-2)' }}
+            content={({ active, payload }) => {
+              const d = payload?.[0]?.payload as PuntoTendencia | undefined
+              if (!active || !d) return null
+              return (
+                <Tip
+                  title={mesLargo(d.mes) + (d.enCurso ? ' · mes en curso' : '')}
+                  rows={[
+                    { name: 'Flujo libre', value: signed(d.libre), color: libreColor(d.libre) },
+                    ...(d.tendencia !== null
+                      ? [{ name: 'Tendencia', value: signed(d.tendencia), color: TENDENCIA }]
+                      : []),
+                  ]}
+                />
+              )
+            }}
+          />
+          <Bar
+            dataKey="libre"
+            name="Flujo libre"
+            radius={[4, 4, 4, 4]}
+            maxBarSize={28}
+            minPointSize={(v) => (v === 0 ? 2 : 0)}
+            isAnimationActive={false}
+          >
+            {data.map((d) => (
+              <Cell
+                key={d.mes}
+                fill={libreColor(d.libre)}
+                fillOpacity={d.enCurso ? 0.45 : 1}
+                stroke={d.enCurso ? libreColor(d.libre) : undefined}
+                strokeDasharray={d.enCurso ? '3 2' : undefined}
+                strokeWidth={d.enCurso ? 1.5 : 0}
+              />
+            ))}
+          </Bar>
+          {conLinea && (
+            <Line
+              dataKey="tendencia"
+              name="Tendencia"
+              type="linear"
+              stroke={TENDENCIA}
+              strokeWidth={2}
+              strokeDasharray="6 4"
+              dot={false}
+              activeDot={false}
+              connectNulls={false}
+              isAnimationActive={false}
+            />
+          )}
+        </ComposedChart>
       </ResponsiveContainer>
     </div>
   )

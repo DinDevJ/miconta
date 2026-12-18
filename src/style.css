@@ -2594,6 +2594,13 @@ dialog .modal-head h2 {
   border-radius: 3px;
   flex: none;
 }
+/* Muestra de una línea de tendencia en la leyenda: raya punteada. */
+.g-legend i.g-legend-linea {
+  width: 16px;
+  height: 0;
+  border-radius: 0;
+  border-top: 2px dashed;
+}
 .g-tip {
   display: grid;
   gap: 2px;
@@ -3296,6 +3303,15 @@ dialog .modal-head h2 {
 }
 .debo-neto b.debo-negativo {
   color: var(--bad);
+}
+/* «+$X vs el mes pasado»: el signo va en el texto. */
+.debo-neto .debo-vs {
+  color: var(--ink-2);
+}
+/* «¿Vas para arriba?» */
+.tendencia-frase {
+  margin: 0 0 4px;
+  font-weight: 650;
 }
 /* «Por pagar en enero» (PorPagarMes): la cifra del mes más próximo con pagos
    de tarjeta, sus pagos y, abajo, los siguientes de cada tarjeta. */

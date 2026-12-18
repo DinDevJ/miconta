@@ -7,6 +7,7 @@ import {
   Plus,
   RefreshCw,
   Trash2,
+  TrendingUp,
   Wallet,
 } from 'lucide-react'
 import { loadSettings, saveFinanzas } from './api'
@@ -28,6 +29,7 @@ import {
   desdePrimerSaldo,
   editarCuenta,
   evolucion,
+  netoVsMesPasado,
   normalizarMonto,
   normalizarRendimiento,
   pierdeHistorial,
@@ -35,6 +37,7 @@ import {
   resumen,
   saldoCuentaError,
   sinCuenta,
+  textoNetoVsMesPasado,
   topeCuentaError,
   avisoBorrar,
   ultimoSaldo,
@@ -55,6 +58,8 @@ import { MsiDialog } from './MsiDialog'
 import { PagoDialog } from './PagoDialog'
 import { Movimientos } from './Movimientos'
 import { resumenMovimientos } from './movimientos'
+import { notaExcluidas, vasParaArriba } from './tendencia'
+import { useFlujo } from './useFlujo'
 import { message, money, monthLabel, today, units } from './model'
 import { estimados, type Estimado } from './rendimiento'
 import { comparacionMotivo, esProvisional, moneyOr } from './saldo'
@@ -66,6 +71,10 @@ import { useProximoPago } from './useProximoPago'
 
 const Evolucion = lazy(() =>
   import('./Graficas').then((m) => ({ default: m.Evolucion })),
+)
+
+const FlujoTendencia = lazy(() =>
+  import('./Graficas').then((m) => ({ default: m.FlujoTendencia })),
 )
 
 const GastosCategoria = lazy(() =>
@@ -938,6 +947,56 @@ function CalendarioCard({
   )
 }
 
+// «¿Vas para arriba?»: el flujo libre del negocio de los últimos 12 meses con
+// su tendencia. Usa las filas de `useFlujo` directamente, sin `conLibro`:
+// Finanzas no tiene las filas del libro.
+function VasParaArribaCard({ mes }: { mes: string }) {
+  const flujo = useFlujo(mes, 0)
+  const v = flujo.state === 'listo' ? vasParaArriba(flujo.rows, flujo.receipts, mes) : null
+  const nota = v ? notaExcluidas(v.excluded) : null
+  return (
+    <section className="card fin-wide" aria-labelledby="fin-tendencia">
+      <h2 id="fin-tendencia">
+        <TrendingUp size={18} />
+        ¿Vas para arriba?
+      </h2>
+      <p className="sub">Flujo libre de tu negocio por mes: cobrado − proveedores − extranjero − SAT, con IVA</p>
+      {flujo.state === 'error' ? (
+        <div className="g-error">
+          <p role="alert">{flujo.error}</p>
+          <button className="secondary" onClick={flujo.retry}>
+            Reintentar
+          </button>
+        </div>
+      ) : !v ? (
+        <div className="g-skel tall" role="status" aria-label="Calculando flujo libre" />
+      ) : v.puntos.length === 0 ? (
+        <p className="quiet">Sin cobros ni pagos de facturas en los últimos 12 meses.</p>
+      ) : (
+        <>
+          {v.frase ? (
+            <p className="tendencia-frase">{v.frase}</p>
+          ) : (
+            <p className="quiet">Con 3 meses cerrados verás hacia dónde va tu flujo libre.</p>
+          )}
+          <Suspense fallback={<div className="g-skel tall" />}>
+            <FlujoTendencia
+              data={v.puntos.map((p) => ({
+                mes: p.mes,
+                libre: pesos(p.libre),
+                enCurso: p.enCurso,
+                tendencia: p.tendencia === null ? null : pesos(p.tendencia),
+              }))}
+            />
+          </Suspense>
+          <p className="hint">La tendencia solo usa meses cerrados; el mes en curso no entra.</p>
+          {nota && <p className="hint">{nota}</p>}
+        </>
+      )}
+    </section>
+  )
+}
+
 export function Finanzas({
   settings,
   saved,
@@ -1247,6 +1306,7 @@ export function Finanzas({
             porPagar={pagosParaElMes(sobres.tarjetas, finanzas.cuentas, mov.movimientos, hoy)}
             carga={{ state: mov.state, error: mov.error }}
             abrirMsi={setMsiDe}
+            vsMesPasado={textoNetoVsMesPasado(netoVsMesPasado(finanzas, mes))}
           />
           <section className="card fin-card" aria-labelledby="fin-total">
             <h2 id="fin-total">
@@ -1284,6 +1344,7 @@ export function Finanzas({
           />
           <GastosCard data={gastos} mes={mes} carga={cargaDeGastos} />
           <CalendarioCard cal={cal} cuentas={finanzas.cuentas} carga={cargaDeGastos} />
+          <VasParaArribaCard mes={mes} />
           <section className="card fin-wide" aria-labelledby="fin-evolucion">
             <h2 id="fin-evolucion">Evolución del total</h2>
             <p className="sub">Hasta 12 meses; en un mes sin saldo se usa el último de cada cuenta</p>

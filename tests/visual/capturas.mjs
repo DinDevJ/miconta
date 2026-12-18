@@ -10,7 +10,9 @@
 // con la lectura de avisos fallando: ninguna cifra de tarjetas y el error a la vista.
 // Con SIN_EXTRANJERO=1 los datos no traen gastos del extranjero.
 // Finanzas también guarda `finanzas-calendario-<tema>-<tamaño>-{hover,fijado}.png`:
-// el tooltip sobre el día de más gasto y un día fijado con su lista.
+// el tooltip sobre el día de más gasto y un día fijado con su lista, y
+// `finanzas-tendencia-<tema>-<tamaño>{,-hover}.png`: «¿Vas para arriba?» y el
+// tooltip de una barra.
 // `pendiente` abre el enlace de la notificación (`/?pendiente=<id>`) sin sesión,
 // inicia sesión y comprueba que el formulario de ese aviso de cajita tiene el foco;
 // `pendiente-registrado` abre el de un aviso ya respondido.
@@ -513,6 +515,55 @@ async function revisarCalendario(page, archivo, tam, problemas) {
     console.log(`ok ${archivo}-fijado.png`)
   } catch (e) {
     problemas.push('no se pudo revisar el calendario de gastos: ' + String(e.message).split('\n')[0])
+  }
+}
+
+// «¿Vas para arriba?»: la frase de la tendencia, al menos 4 meses cerrados y
+// el mes en curso marcado, la línea punteada y el tooltip al pasar el puntero
+// por una barra cerrada (mes, flujo libre y tendencia). Junto a Neto, «vs el
+// mes pasado» con su signo en el texto. `archivo` sin extensión: .png y -hover.png.
+async function revisarTendencia(page, archivo, problemas) {
+  try {
+    const seccion = page.locator('section[aria-labelledby="fin-tendencia"]')
+    await seccion.locator('.recharts-surface').waitFor({ timeout: 8000 })
+    const texto = (await seccion.innerText()).replace(/\s+/g, ' ')
+    if (!/Tu flujo libre va (subiendo ~\$[\d,]+ al mes|bajando ~\$[\d,]+ al mes|estable)/.test(texto))
+      problemas.push('«¿Vas para arriba?» no dice hacia dónde va el flujo libre: ' + texto.slice(0, 200))
+    if (!texto.includes('en curso')) problemas.push('«¿Vas para arriba?» no marca el mes en curso')
+    if (!texto.includes('Tendencia')) problemas.push('la leyenda de «¿Vas para arriba?» no dice «Tendencia»')
+    const barras = seccion.locator('.recharts-bar-rectangle')
+    const n = await barras.count()
+    if (n < 5) problemas.push(`«¿Vas para arriba?» tiene ${n} barras: hacen falta 4 meses cerrados y el mes en curso`)
+    if (!(await seccion.locator('.recharts-line path[stroke-dasharray]').count()))
+      problemas.push('«¿Vas para arriba?» no dibuja la línea punteada de tendencia')
+    if (await seccion.locator('.recharts-label-list').count()) problemas.push('«¿Vas para arriba?» no debe llevar etiquetas en las barras')
+    await seccion.scrollIntoViewIfNeeded()
+    await page.waitForTimeout(200)
+    await seccion.screenshot({ path: archivo + '.png' })
+    console.log(`ok ${archivo}.png`)
+    // La penúltima barra: el último mes cerrado.
+    await barras.nth(n - 2).hover()
+    const tip = seccion.locator('.g-tip')
+    await tip.waitFor({ timeout: 3000 })
+    const t = (await tip.innerText()).replace(/\s+/g, ' ')
+    if (!/^[A-ZÁÉÍÓÚ][a-záéíóú]+ de \d{4} Flujo libre [+−]?\$[\d,]+\.\d\d Tendencia [+−]?\$[\d,]+\.\d\d$/.test(t))
+      problemas.push('el tooltip de «¿Vas para arriba?» no dice mes, flujo libre y tendencia: ' + t)
+    await page.waitForTimeout(200)
+    await seccion.screenshot({ path: archivo + '-hover.png' })
+    console.log(`ok ${archivo}-hover.png`)
+    await barras.nth(n - 1).hover()
+    const actual = (await tip.innerText().catch(() => '')).replace(/\s+/g, ' ')
+    if (!actual.includes('mes en curso') || actual.includes('Tendencia'))
+      problemas.push('el tooltip del mes en curso debe decirlo y no traer tendencia: ' + actual)
+    await page.mouse.move(0, 0)
+    const debo = (await page.locator('section[aria-labelledby="fin-debo"] .debo-neto').innerText()).replace(/\s+/g, ' ')
+    if (!/Neto −?\$[\d,]+\.\d\d MXN · (\+|−)\$[\d,]+\.\d\d MXN vs el mes pasado/.test(debo))
+      problemas.push('junto a Neto falta «+$X vs el mes pasado» con su signo: ' + debo)
+    const nota = await page.locator('section[aria-labelledby="fin-debo"]').innerText()
+    if (!nota.includes('1 cuenta nueva no entra en la comparación'))
+      problemas.push('falta la nota de la cuenta nueva que no entra en la comparación')
+  } catch (e) {
+    problemas.push('no se pudo revisar «¿Vas para arriba?»: ' + String(e.message).split('\n')[0])
   }
 }
 
@@ -1234,6 +1285,7 @@ try {
         }
         if (vista === 'configuracion') await revisarConfiguracion(page, problemas, join(salida, `configuracion-${tema}-${tam}`))
         if (vista !== 'finanzas') await revisarDesborde(page, problemas)
+        if (vista === 'finanzas') await revisarTendencia(page, join(salida, `finanzas-tendencia-${tema}-${tam}`), problemas)
         if (vista === 'finanzas') await revisarCalendario(page, join(salida, `finanzas-calendario-${tema}-${tam}`), tam, problemas)
         if (vista === 'finanzas') await revisarTarjetaNueva(page, join(salida, `finanzas-tarjeta-${tema}-${tam}.png`), problemas)
         if (vista === 'finanzas') await revisarAnotarPago(page, estado, join(salida, `finanzas-pago-${tema}-${tam}.png`), problemas)

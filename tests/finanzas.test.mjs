@@ -748,3 +748,94 @@ test('conCuenta guarda el tope normalizado y lo quita al vaciarlo o al pasar a t
   assert.equal('tope' in conCuenta({ cuentas: [] }, 't', datos({ tipo: 'tarjeta', tope: '25000' })).cuentas[0], false)
   assert.throws(() => conCuenta({ cuentas: [] }, 'a', datos({ tipo: 'apartado', tope: '25000' })), /necesita un rendimiento anual/)
 })
+
+// Neto contra el mes pasado: solo saldos capturados, arrastrados como `saldoEn`.
+import { netoVsMesPasado } from '../src/finanzas.ts'
+
+test('netoVsMesPasado: cambio del Neto capturado entre los dos meses', () => {
+  const f = {
+    cuentas: [
+      cuenta('a', { saldos: [saldo('2026-11', '10000'), saldo('2026-12', '12500.50')] }),
+      cuenta('b', { tipo: 'apartado', saldos: [saldo('2026-10', '3000')] }),
+      cuenta('t', { tipo: 'tarjeta', saldos: [saldo('2026-11', '2000'), saldo('2026-12', '1500')] }),
+    ],
+  }
+  // Noviembre: 10000 + 3000 − 2000 = 11000; diciembre: 12500.50 + 3000 − 1500 = 14000.50
+  assert.deepEqual(netoVsMesPasado(f, '2026-12'), { estado: 'cambio', cambio: 3000500000n, nuevas: 0 })
+})
+
+test('netoVsMesPasado: una cuenta o tarjeta nueva no entra y se cuenta', () => {
+  const f = {
+    cuentas: [
+      cuenta('a', { saldos: [saldo('2026-11', '1000'), saldo('2026-12', '900')] }),
+      // Empezar a capturar una deuda este mes no fabrica una caída.
+      cuenta('t', { tipo: 'tarjeta', saldos: [saldo('2026-12', '50000')] }),
+      cuenta('c', { saldos: [saldo('2026-12', '70000')] }),
+    ],
+  }
+  assert.deepEqual(netoVsMesPasado(f, '2026-12'), { estado: 'cambio', cambio: -100n * M, nuevas: 2 })
+})
+
+test('netoVsMesPasado: pagar una tarjeta no fabrica una ganancia', () => {
+  const f = {
+    cuentas: [
+      cuenta('a', { saldos: [saldo('2026-11', '10000'), saldo('2026-12', '7000')] }),
+      cuenta('t', { tipo: 'tarjeta', saldos: [saldo('2026-11', '3000'), saldo('2026-12', '0')] }),
+    ],
+  }
+  assert.deepEqual(netoVsMesPasado(f, '2026-12'), { estado: 'cambio', cambio: 0n, nuevas: 0 })
+})
+
+test('netoVsMesPasado: sin capturas de este mes pide actualizar los saldos', () => {
+  const f = {
+    cuentas: [
+      cuenta('a', { saldos: [saldo('2026-10', '1000'), saldo('2026-11', '1200')] }),
+      cuenta('t', { tipo: 'tarjeta', saldos: [saldo('2026-11', '300')] }),
+      // Una cuenta nueva de este mes no se compara: no basta para comparar.
+      cuenta('c', { saldos: [saldo('2026-12', '5')] }),
+    ],
+  }
+  assert.deepEqual(netoVsMesPasado(f, '2026-12'), { estado: 'sinCapturas', nuevas: 1 })
+})
+
+test('netoVsMesPasado: sin cuentas comparables se oculta', () => {
+  assert.equal(netoVsMesPasado({ cuentas: [] }, '2026-12'), null)
+  const nuevas = {
+    cuentas: [
+      cuenta('a', { saldos: [saldo('2026-12', '1000')] }),
+      cuenta('t', { tipo: 'tarjeta', saldos: [saldo('2026-12', '300')] }),
+      cuenta('s'),
+    ],
+  }
+  assert.equal(netoVsMesPasado(nuevas, '2026-12'), null)
+  // Un saldo de un mes futuro (otro reloj) no cuenta como captura de este mes.
+  const futuro = { cuentas: [cuenta('a', { saldos: [saldo('2027-01', '1000')] })] }
+  assert.equal(netoVsMesPasado(futuro, '2026-12'), null)
+})
+
+test('netoVsMesPasado: enero se compara con diciembre del año anterior', () => {
+  const f = { cuentas: [cuenta('a', { saldos: [saldo('2026-12', '100'), saldo('2027-01', '150')] })] }
+  assert.deepEqual(netoVsMesPasado(f, '2027-01'), { estado: 'cambio', cambio: 50n * M, nuevas: 0 })
+})
+
+import { textoNetoVsMesPasado } from '../src/finanzas.ts'
+
+test('textoNetoVsMesPasado: el signo va en el texto', () => {
+  assert.deepEqual(textoNetoVsMesPasado({ estado: 'cambio', cambio: 1000n * M, nuevas: 0 }), {
+    cambio: '+$1,000.00 MXN vs el mes pasado',
+    nota: null,
+  })
+  assert.deepEqual(textoNetoVsMesPasado({ estado: 'cambio', cambio: -2500500000n, nuevas: 1 }), {
+    cambio: '−$2,500.50 MXN vs el mes pasado',
+    nota: '1 cuenta nueva no entra en la comparación',
+  })
+  assert.deepEqual(textoNetoVsMesPasado({ estado: 'cambio', cambio: 0n, nuevas: 3 }), {
+    cambio: 'Igual que el mes pasado',
+    nota: '3 cuentas nuevas no entran en la comparación',
+  })
+  assert.deepEqual(textoNetoVsMesPasado({ estado: 'sinCapturas', nuevas: 0 }), {
+    cambio: 'Actualiza tus saldos para comparar',
+    nota: null,
+  })
+  assert.equal(textoNetoVsMesPasado(null), null)
+})
