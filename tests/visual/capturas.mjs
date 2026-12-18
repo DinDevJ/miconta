@@ -94,6 +94,8 @@ const tipos = {
   '.woff': 'font/woff',
   '.json': 'application/json',
   '.wasm': 'application/wasm',
+  '.webmanifest': 'application/manifest+json',
+  '.png': 'image/png',
 }
 const servidor = createServer((req, res) => {
   const ruta = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname))
