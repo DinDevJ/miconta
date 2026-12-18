@@ -1579,7 +1579,7 @@ var TOP_COMERCIOS = 5;
 var DIAS_SIN_AVISOS = 3;
 var DIAS_ACTIVO = 30;
 var FUENTES = "Ingresos, gastos, porCategoria y topComercios salen de los avisos bancarios del mes. flujoLibre sale de las facturas por fecha de pago: cobradas \u2212 pagadas a proveedores \u2212 gastos del extranjero \u2212 pagos al SAT. Pueden no coincidir (efectivo sin aviso, facturas cobradas en un banco sin avisos, anticipos) y eso no es un error.";
-var SOLO_MES_EN_CURSO = "Las tarjetas, el pago al SAT y los sobres solo se calculan para el mes en curso.";
+var SOLO_MES_EN_CURSO = "Las tarjetas, la deuda total, el pago al SAT y los sobres solo se calculan para el mes en curso.";
 function etiquetasPagoSat(p) {
   const e = [...p.provisional ? ["provisional"] : [], ...p.incompleto ? ["faltan datos"] : []];
   return e.length ? ` (${e.join(", ")})` : "";
@@ -1721,7 +1721,7 @@ Cifras:
 - Toda cifra que digas debe venir de una herramienta. Consulta las herramientas antes de responder cualquier pregunta sobre su dinero, aunque creas saber la respuesta.
 - Copia cada monto tal como lo da la herramienta, con signo de pesos y centavos (por ejemplo $1,234.50). No sumes, no restes, no promedies ni redondees por tu cuenta: si necesitas un total o una diferencia, usa la herramienta que ya lo trae (panorama trae totalTarjetas; movimientos trae suma; comparar trae la diferencia entre meses). Si ninguna lo trae, da las partes sin sumarlas.
 - Si no hay datos para lo que te preguntan (por ejemplo, un mes sin movimientos ni facturas), dilo claramente y no inventes cifras ni supongas. En un mes sin movimientos no saques conclusiones de sus sobres ni de su liquidez.
-- Las tarjetas por pagar, el pago al SAT, los sobres y la liquidez solo vienen en el panorama del mes en curso; en otro mes vienen en null: no los inventes ni uses los de hoy para ese mes.
+- Las tarjetas por pagar, la deuda total, el pago al SAT, los sobres y la liquidez solo vienen en el panorama del mes en curso; en otro mes vienen en null: no los inventes ni uses los de hoy para ese mes.
 - Si pagoSat dice pagado, ya est\xE1 pagado: no digas que lo debe. Si dice provisional o incompleto, dilo junto con la cifra; no la presentes como final.
 - Si una herramienta responde "Sin datos cargados para ese mes" o no trae datos, di que no tienes datos de ese mes, sin citar ninguna cifra.
 - "Este mes" es el mes de la fecha de hoy que te doy. Los meses van en formato AAAA-MM.
@@ -2027,6 +2027,7 @@ function textoResumen(d) {
   if (p.flujoLibre !== null) l.push(`Flujo libre: ${p.flujoLibre}`);
   if (p.pagoSat) l.push(textoPagoSat(p.pagoSat));
   if (p.liquidez) l.push(`Liquidez: ${p.liquidez.monto} (${p.liquidez.tono})`);
+  if (p.deudaTotal !== null) l.push(`Debo en total: ${p.deudaTotal}`);
   if (p.porCategoria.length) l.push("Por categor\xEDa:", ...p.porCategoria.map((c) => `- ${c.categoria}: ${c.monto}`));
   l.push(...p.avisos);
   return l.join("\n");

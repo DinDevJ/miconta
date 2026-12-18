@@ -155,12 +155,13 @@ test('F14: pagoSat dice si ya está pagado (pago, fecha y folio) y si es provisi
 test('F13: un mes que no es el actual no trae tarjetas, pago al SAT, sobres ni liquidez de hoy', () => {
   for (const mes of ['2020-03', '2026-11']) {
     const p = panorama(datos(), mes)
+    assert.equal(p.deudaTotal, null, mes)
     assert.equal(p.tarjetas, null, mes)
     assert.equal(p.pagoSat, null, mes)
     assert.equal(p.sobres, null, mes)
     assert.equal(p.liquidez, null, mes)
     assert.ok(p.avisos.includes(SOLO_MES_EN_CURSO), mes)
-    assert.equal(SOLO_MES_EN_CURSO, 'Las tarjetas, el pago al SAT y los sobres solo se calculan para el mes en curso.')
+    assert.equal(SOLO_MES_EN_CURSO, 'Las tarjetas, la deuda total, el pago al SAT y los sobres solo se calculan para el mes en curso.')
   }
   // El mes en curso sí los trae y no lleva la nota.
   const hoy = panorama(datos(), '2026-12')

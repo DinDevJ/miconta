@@ -1575,7 +1575,7 @@ var TOP_COMERCIOS = 5;
 var DIAS_SIN_AVISOS = 3;
 var DIAS_ACTIVO = 30;
 var FUENTES = "Ingresos, gastos, porCategoria y topComercios salen de los avisos bancarios del mes. flujoLibre sale de las facturas por fecha de pago: cobradas \u2212 pagadas a proveedores \u2212 gastos del extranjero \u2212 pagos al SAT. Pueden no coincidir (efectivo sin aviso, facturas cobradas en un banco sin avisos, anticipos) y eso no es un error.";
-var SOLO_MES_EN_CURSO = "Las tarjetas, el pago al SAT y los sobres solo se calculan para el mes en curso.";
+var SOLO_MES_EN_CURSO = "Las tarjetas, la deuda total, el pago al SAT y los sobres solo se calculan para el mes en curso.";
 function pagoSatDe(d) {
   const mesPago = dueMonth(d.hoy);
   const resumen = pagoDelMes(d.facturas, d.acuses, d.settings, mesPago);

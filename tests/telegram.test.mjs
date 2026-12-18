@@ -181,3 +181,15 @@ test('E2E: /resumen dice una sola vez cuántos movimientos hay por revisar', () 
   assert.ok(t.includes('1 movimiento por revisar.'))
   assert.ok(!t.includes('Por revisar:'))
 })
+
+test('/resumen dice cuánto debo en total y avisa si la deuda está incompleta', () => {
+  // Deuda capturada de $3,000.00 el 2026-12-01 + la compra del 2026-12-06 ($40.00).
+  const tarjeta = (saldos) => readSettings({ finanzas: { cuentas: [{ id: 't1', nombre: 'Nu crédito', institucion: 'Nu', tipo: 'tarjeta', terminacion: '1234', corte: 10, limite: 28, saldos }] }, regimen: '626' })
+  const t = textoResumen({ ...datos, settings: tarjeta([{ mes: '2026-12', fecha: '2026-12-01', monto: '3000.00' }]) })
+  assert.deepEqual(t.split('\n').filter((l) => l.startsWith('Debo en total')), ['Debo en total: $3,040.00'], t)
+  assert.ok(!t.includes('está incompleta'), t)
+  // Un saldo anterior a los avisos cargados: la cifra sale con la nota de incompleta.
+  const viejo = textoResumen({ ...datos, ventana: { desde: '2026-12', hasta: '2026-12' }, settings: tarjeta([{ mes: '2026-10', fecha: '2026-10-15', monto: '1000.00' }]) })
+  assert.match(viejo, /^Debo en total: \$[\d,.]+$/m)
+  assert.ok(viejo.includes('La deuda de Nu crédito está incompleta: su saldo es anterior a los avisos cargados.'), viejo)
+})

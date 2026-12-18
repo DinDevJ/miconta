@@ -74,7 +74,7 @@ const DIAS_SIN_AVISOS = 3
 const DIAS_ACTIVO = 30
 export const FUENTES =
   'Ingresos, gastos, porCategoria y topComercios salen de los avisos bancarios del mes. flujoLibre sale de las facturas por fecha de pago: cobradas − pagadas a proveedores − gastos del extranjero − pagos al SAT. Pueden no coincidir (efectivo sin aviso, facturas cobradas en un banco sin avisos, anticipos) y eso no es un error.'
-export const SOLO_MES_EN_CURSO = 'Las tarjetas, el pago al SAT y los sobres solo se calculan para el mes en curso.'
+export const SOLO_MES_EN_CURSO = 'Las tarjetas, la deuda total, el pago al SAT y los sobres solo se calculan para el mes en curso.'
 
 // '(provisional, faltan datos)' o '' para acompañar un total del SAT.
 export function etiquetasPagoSat(p: PagoSat): string {
