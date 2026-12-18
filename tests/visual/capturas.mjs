@@ -415,6 +415,52 @@ async function revisarFinanzasAvisos(page, problemas) {
   else if (!(await categorias.locator('.recharts-legend-wrapper, .g-legend').count())) problemas.push('la gráfica de gastos por categoría no tiene leyenda')
 }
 
+// El foco del teclado debe verse completo en una fila deslizable: el li
+// (`.mov-item`) tiene overflow: hidden y recortaría un contorno dibujado por
+// fuera de la caja. Devuelve el problema, o null si el contorno cabe.
+async function focoDentroDeFila(page, que) {
+  return page.evaluate((que) => {
+    const el = document.activeElement
+    const li = el?.closest('.mov-item')
+    if (!li) return `${que}: el foco no quedó en una fila deslizable (${el?.className || el?.tagName})`
+    if (!el.matches(':focus-visible')) return `${que}: el foco no coincide con :focus-visible`
+    const cs = getComputedStyle(el)
+    const ancho = parseFloat(cs.outlineWidth) || 0
+    if (cs.outlineStyle === 'none' || ancho === 0) return `${que}: el foco no dibuja contorno`
+    const fuera = (parseFloat(cs.outlineOffset) || 0) + ancho
+    const b = el.getBoundingClientRect()
+    const c = li.getBoundingClientRect()
+    const cabe = b.left - fuera >= c.left - 0.5 && b.right + fuera <= c.right + 0.5 && b.top - fuera >= c.top - 0.5 && b.bottom + fuera <= c.bottom + 0.5
+    return cabe ? null : `${que}: el contorno de foco sale de la fila y el overflow: hidden lo recorta (offset ${cs.outlineOffset}, ancho ${cs.outlineWidth})`
+  }, que)
+}
+
+// Con el teclado, la fila de un aviso ignorado muestra su foco (WCAG 2.4.7).
+async function revisarFocoIgnorado(page, archivo, problemas) {
+  const ignorado = page
+    .locator('section[aria-labelledby="fin-movimientos"] li.mov-item.deslizable')
+    .filter({ has: page.locator('.chip', { hasText: /^Ignorado$/ }) })
+    .first()
+  if (!(await ignorado.waitFor({ timeout: 5000 }).then(() => true, () => false))) {
+    problemas.push('Movimientos no muestra ningún aviso ignorado para revisar el foco')
+    return
+  }
+  const fila = ignorado.locator('.mov-row')
+  await fila.scrollIntoViewIfNeeded()
+  // Shift+Tab y Tab: el foco llega por teclado y coincide con :focus-visible.
+  await fila.focus()
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Tab')
+  if (!(await fila.evaluate((b) => b === document.activeElement))) {
+    problemas.push('con Tab el foco no regresó a la fila del aviso ignorado')
+    return
+  }
+  const mal = await focoDentroDeFila(page, 'fila de aviso ignorado con Tab')
+  if (mal) problemas.push(mal)
+  await ignorado.screenshot({ path: archivo })
+  await fila.blur()
+}
+
 // Separación (px) entre los datos del aviso (`.mov-datos`) y lo primero que
 // sigue en el diálogo (la fila Tipo/Categoría o el monto de la cajita).
 async function separacionDatos(dialogo) {
@@ -655,6 +701,18 @@ async function revisarDeslizar() {
       if (Math.round(mov) !== -88) problemas.push(`la fila abierta se movió ${mov} px (se esperaban -88)`)
       await ignorado.screenshot({ path: `${base}-fila.png` })
       await page.screenshot({ path: `${base}.png` })
+
+      // Abierta, «Eliminar» (antes de la fila en el DOM) se alcanza con
+      // Shift+Tab y su foco se ve completo dentro de la fila.
+      await ignorado.locator('.mov-row').focus()
+      await page.keyboard.press('Shift+Tab')
+      if (!(await borrar.evaluate((b) => b === document.activeElement))) problemas.push('con la fila abierta, Shift+Tab no llega a «Eliminar»')
+      else {
+        const mal = await focoDentroDeFila(page, '«Eliminar» con Shift+Tab')
+        if (mal) problemas.push(mal)
+        await ignorado.screenshot({ path: `${base}-foco-eliminar.png` })
+      }
+      if (!(await abierta())) problemas.push('mover el foco con el teclado cerró la fila')
 
       // Un toque fuera la cierra sin abrir otro detalle.
       await seccion.locator('h2#fin-movimientos').tap()
@@ -992,6 +1050,7 @@ try {
         await page.screenshot({ path: archivo, fullPage: process.env.COMPLETA === '1' || vista === 'finanzas' || vista === 'configuracion' })
         if (vista === 'finanzas') {
           await revisarFinanzasAvisos(page, problemas)
+          await revisarFocoIgnorado(page, join(salida, `finanzas-foco-ignorado-${tema}-${tam}.png`), problemas)
           await revisarDesborde(page, problemas)
           await revisarCorreccion(page, estado, problemas)
         }

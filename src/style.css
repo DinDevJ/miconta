@@ -3222,6 +3222,17 @@ dialog .modal-head h2 {
   position: relative;
   overflow: hidden;
 }
+/* El overflow: hidden del li recortaría el contorno de foco global
+   (outline-offset: 2px, fuera de la caja); aquí se dibuja hacia dentro.
+   Sobre el rojo de «Eliminar» el contorno va del color de su texto, que ya
+   contrasta con --bad (el azul de --brand apenas se distingue del rojo). */
+.mov-item.deslizable > .mov-row:focus-visible {
+  outline-offset: -2px;
+}
+.mov-borrar:focus-visible {
+  outline-color: var(--surface);
+  outline-offset: -4px;
+}
 .mov-item.deslizable > .mov-row,
 .mov-item.deslizable > .mov-row:active:not(:disabled) {
   position: relative;
