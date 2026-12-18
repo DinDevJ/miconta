@@ -50,9 +50,10 @@ Dentro de la app: Configuración › «Notificaciones en este dispositivo» › 
 
 ## 7. Probar
 
-1. Captura el saldo de tu cajita **un día antes** (un aviso del mismo día que el saldo no sale como pendiente).
-2. Mete dinero a una cajita de Nu.
-3. Llega la notificación, sin montos. Al tocarla se abre el pendiente en Finanzas. Si la sesión estaba cerrada, primero inicias sesión y luego se abre.
+1. Revisa que la cajita esté registrada en Finanzas **como cajita de Nu**: un apartado cuya institución es Nu, o que cuelga de tu cuenta de Nu. Sin ninguna cajita de Nu registrada, el aviso se lista como «Cajita», no queda pendiente y **no llega notificación**.
+2. Captura el saldo de tu cajita **un día antes** (un aviso del mismo día que el saldo no sale como pendiente).
+3. Mete dinero a una cajita de Nu.
+4. Llega la notificación, sin montos. Al tocarla se abre el pendiente en Finanzas. Si la sesión estaba cerrada, primero inicias sesión y luego se abre.
 
 ## 8. Samsung
 
@@ -60,6 +61,10 @@ Si las notificaciones llegan tarde: Ajustes › Batería › «Aplicaciones que 
 
 ## 9. Si no llega
 
+- **El permiso**: en Configuración › «Notificaciones en este dispositivo» debe decir «Activadas en este dispositivo.». Si dice que las bloqueaste, permítelas en los permisos del sitio (en Chrome: el candado junto a la dirección › Permisos › Notificaciones) y pulsa «Activar» otra vez. Revisa también que Android no tenga apagadas las notificaciones de Chrome o de la app instalada.
+- **La lista de dispositivos**: en ese mismo panel, bajo «Dispositivos con notificaciones», debe aparecer tu celular marcado con «(este)». Si no aparece, pulsa «Activar». Con el logging apagado, esa lista es la única señal que tienes de que el celular quedó registrado.
+- **La cajita y el saldo**: la cajita debe estar registrada como cajita de Nu y su saldo capturado debe ser de un día anterior al aviso (paso 7).
+- **`VAPID_SUBJECT`**: tiene que empezar con `mailto:` (o ser una dirección `https://`). Un correo solo, sin `mailto:`, o una llave VAPID mal pegada dejan las notificaciones sin salir: `/api/push/aviso` responde 500 «Revisa VAPID_SUBJECT, VAPID_PUBLIC_KEY y VAPID_PRIVATE_KEY: alguna está mal escrita.» y el aviso de Message487 se guarda igual. Corrige la variable en Vercel y redespliega.
 - **Las variables**: revisa que estén las 4 de Vercel y las 2 de Appwrite, y que redesplegaste ambas cosas. Sin ellas la función no avisa (y el aviso de Message487 se guarda igual).
 - **Logging apagado**: la función tiene `"logging": false`, así que los errores de la push no se ven en la consola de Appwrite. Puedes encenderlo para diagnosticar y apagarlo después.
 - **Reintento (409)**: un aviso cuyo primer guardado perdió la respuesta llega como reintento y no notifica (una sola push por aviso, solo al crearse la fila).
