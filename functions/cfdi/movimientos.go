@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"mime"
+	"net/http"
+	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -138,8 +141,9 @@ func handleMovement(c client, method string, headers map[string]string, body []b
 		return 502, failure{"No se pudo guardar el aviso."}
 	}
 	local := occurred.In(mexico)
+	id := movementID(userID, m.EventID)
 	row := map[string]any{
-		"rowId": movementID(userID, m.EventID),
+		"rowId": id,
 		"data": map[string]any{
 			"month":   local.Format("2006-01"),
 			"fecha":   local.Format("2006-01-02"),
@@ -150,8 +154,45 @@ func handleMovement(c client, method string, headers map[string]string, body []b
 		"permissions": permissions(userID),
 	}
 	switch c.callJSON("POST", movementsPath, row, nil) {
-	case 200, 201, 409: // 409: reintento del mismo evento, ya estaba guardado
+	case 200, 201: // fila nueva: una sola push por aviso
+		avisarPush(id)
+		return 200, ack
+	case 409: // reintento del mismo evento, ya estaba guardado
 		return 200, ack
 	}
 	return 502, failure{"No se pudo guardar el aviso."}
+}
+
+// Sustituibles en pruebas. Main hace que pushLog escriba en el log de la ejecución.
+var (
+	pushTimeout = 3 * time.Second
+	pushLog     = func(string) {}
+)
+
+// avisarPush le avisa a Vercel que llegó un aviso nuevo para que mande la
+// notificación al celular. Sin MICONTA_PUSH_URL o MICONTA_PUSH_SECRET no hace
+// nada. Cualquier falla solo se registra: el ACK nunca depende de la push. El
+// log nunca lleva la URL, el secreto ni err.Error() (un url.Error trae la URL).
+func avisarPush(rowID string) {
+	url, secret := os.Getenv("MICONTA_PUSH_URL"), os.Getenv("MICONTA_PUSH_SECRET")
+	if url == "" || secret == "" {
+		return
+	}
+	raw, _ := json.Marshal(map[string]string{"id": rowID})
+	req, err := http.NewRequest("POST", url, bytes.NewReader(raw))
+	if err != nil {
+		pushLog("push: sin respuesta")
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+secret)
+	res, err := (&http.Client{Timeout: pushTimeout}).Do(req)
+	if err != nil {
+		pushLog("push: sin respuesta")
+		return
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode > 299 {
+		pushLog("push: estado " + strconv.Itoa(res.StatusCode))
+	}
 }

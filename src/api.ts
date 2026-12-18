@@ -34,6 +34,7 @@ import { readSettings, type Settings } from './settings'
 import { prefsConFinanzas, type Finanzas } from './finanzas'
 import { avisoDeFila, compararMovimientos, enMexico, leerPayload, prefsConReglas, type Aviso, type Correccion, type RespuestaCajita, type Regla } from './movimientos'
 import { importZip, zipInvoice, type ZipSummary } from './masivo'
+import { prefsConPush, type Suscripcion } from './push'
 import {
   complementName,
   planComplement,
@@ -455,6 +456,32 @@ export async function saveReglas(
   const merged = prefsConReglas(await account.getPrefs(), cambio)
   await account.updatePrefs({ prefs: merged })
   return readSettings(merged)
+}
+// `prefsConPush` always leaves a clean `push.suscripciones` list.
+const suscripcionesDe = (prefs: Record<string, unknown>) =>
+  (prefs.push as { suscripciones: Suscripcion[] }).suscripciones
+// Same as `saveFinanzas`, for this account's push subscriptions
+// (`prefs.push.suscripciones`); returns the new list.
+export async function savePush(
+  cambio: (l: Suscripcion[]) => Suscripcion[],
+): Promise<Suscripcion[]> {
+  const merged = prefsConPush(await account.getPrefs(), cambio)
+  await account.updatePrefs({ prefs: merged })
+  return suscripcionesDe(merged)
+}
+export async function loadSuscripciones(): Promise<Suscripcion[]> {
+  return suscripcionesDe(prefsConPush(await account.getPrefs(), (l) => l))
+}
+// The public VAPID key, read only when the owner presses «Activar».
+export async function leerClavePush(): Promise<string> {
+  const sinClave = 'Las notificaciones aún no están configuradas en el servidor.'
+  const res = await fetch('/api/push/clave').catch(() => {
+    throw new Error('No pude conectar con el servidor. Revisa tu conexión y vuelve a intentar.')
+  })
+  if (res.status !== 200) throw new Error(sinClave)
+  const cuerpo = (await res.json().catch(() => null)) as { clave?: unknown } | null
+  if (!cuerpo || typeof cuerpo.clave !== 'string' || !cuerpo.clave) throw new Error(sinClave)
+  return cuerpo.clave
 }
 export type Labels = { platform: string; category: string; general: boolean; linea: string }
 export async function updateLabels(entry: Entry, labels: Labels): Promise<Entry> {

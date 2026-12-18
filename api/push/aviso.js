@@ -1,0 +1,880 @@
+// Generado por scripts/empaquetar-api.mjs desde api-src/. No editar.
+
+// api-src/push/aviso.ts
+import { waitUntil } from "@vercel/functions";
+import { sendNotification, setVapidDetails } from "web-push";
+
+// src/push.ts
+var PUSH_TTL = 86400;
+var MAX_SUSCRIPCIONES = 5;
+var OTRO = "Otro dispositivo";
+var texto = (v) => typeof v === "string" && v.length > 0;
+var instante = (creada) => Date.parse(creada);
+function leerSuscripcion(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const o = v;
+  const keys = o.keys && typeof o.keys === "object" ? o.keys : {};
+  if (typeof o.endpoint !== "string" || !o.endpoint.startsWith("https://")) return null;
+  if (!texto(keys.p256dh) || !texto(keys.auth)) return null;
+  if (typeof o.creada !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(o.creada) || Number.isNaN(instante(o.creada))) return null;
+  const nombre = typeof o.nombre === "string" ? o.nombre.trim().slice(0, 60).trim() : "";
+  return { endpoint: o.endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth }, creada: o.creada, nombre: nombre || OTRO };
+}
+function recortar(lista) {
+  if (lista.length <= MAX_SUSCRIPCIONES) return lista;
+  const fuera = new Set(
+    [...lista].sort((a, b) => instante(a.creada) - instante(b.creada)).slice(0, lista.length - MAX_SUSCRIPCIONES)
+  );
+  return lista.filter((s) => !fuera.has(s));
+}
+function readSuscripciones(v) {
+  if (!Array.isArray(v)) return [];
+  const lista = [];
+  for (const item of v) {
+    const s = leerSuscripcion(item);
+    if (!s) continue;
+    const i = lista.findIndex((x) => x.endpoint === s.endpoint);
+    if (i < 0) lista.push(s);
+    else if (instante(s.creada) >= instante(lista[i].creada)) lista[i] = s;
+  }
+  return recortar(lista);
+}
+function sinSuscripciones(lista, endpoints) {
+  const fuera = new Set(endpoints);
+  return lista.filter((s) => !fuera.has(s.endpoint));
+}
+function prefsConPush(prefs, cambio) {
+  const stored = prefs && typeof prefs === "object" ? prefs : {};
+  const push = stored.push && typeof stored.push === "object" && !Array.isArray(stored.push) ? stored.push : {};
+  return { ...stored, push: { ...push, suscripciones: cambio(readSuscripciones(push.suscripciones)) } };
+}
+function contenidoPush(id) {
+  return {
+    titulo: "Movimiento en una cajita de Nu",
+    cuerpo: "\xBFCu\xE1nto y en cu\xE1l? Toca para registrarlo.",
+    url: `/?pendiente=${id}`,
+    etiqueta: `cajita-${id}`
+  };
+}
+
+// src/model.ts
+function units(amount) {
+  const [whole, fraction = ""] = amount.split(".");
+  return BigInt(whole) * 1000000n + BigInt(fraction.padEnd(6, "0"));
+}
+var taxAmount = /^\d{1,18}(\.\d{1,6})?$/;
+var CASH_LIMIT = 2000n * 1000000n * 1000000n;
+
+// src/movimientos.ts
+var CATEGORIAS = [
+  "Comida",
+  "S\xFAper",
+  "Transporte",
+  "Suscripciones",
+  "Compras en l\xEDnea",
+  "Servicios",
+  "Salud",
+  "Negocio",
+  "Entretenimiento",
+  "Efectivo",
+  "Otros"
+];
+var TIPOS_ELEGIBLES = ["gasto", "ingreso", "traspaso", "impuestos", "ignorado", "revisar"];
+function leerPayload(raw) {
+  if (typeof raw !== "string") return null;
+  let v;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const p = v;
+  const out = { ...p, texto: typeof p.texto === "string" ? p.texto : "" };
+  if ("titulo" in p && typeof p.titulo !== "string") out.titulo = "";
+  return out;
+}
+function avisoDeFila(row) {
+  const payload = leerPayload(row.payload);
+  if (!payload) return null;
+  return {
+    id: row.$id,
+    month: row.month,
+    fecha: row.fecha,
+    fuente: row.fuente,
+    estado: row.estado === "revisado" ? "revisado" : "nuevo",
+    payload
+  };
+}
+var ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i;
+var MEXICO = -6 * 36e5;
+function enMexico(recibido) {
+  if (typeof recibido !== "string" || !ISO.test(recibido.trim())) return null;
+  const instante2 = Date.parse(recibido.trim());
+  if (!Number.isFinite(instante2)) return null;
+  const local = new Date(instante2 + MEXICO).toISOString();
+  return { instante: instante2, fecha: local.slice(0, 10), hora: local.slice(11, 16) };
+}
+function compararMovimientos(a, b) {
+  if (a.fecha !== b.fecha) return a.fecha < b.fecha ? 1 : -1;
+  const ia = a.instante;
+  const ib = b.instante;
+  if (ia !== ib) {
+    if (ia === void 0) return 1;
+    if (ib === void 0) return -1;
+    return ib - ia;
+  }
+  return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+}
+function cajitaRespondida(m) {
+  return m.monto !== null || m.enSaldo === true;
+}
+function normalizarTexto(s) {
+  return s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+}
+var PAQUETES = {
+  "com.nu.production": "Nu",
+  "com.bancomer.mbanking": "BBVA",
+  "com.mercadopago.wallet": "Mercado Pago",
+  "com.citibanamex.banamexmobile": "Banamex"
+};
+var DOMINIOS = [
+  ["nu.com.mx", "Nu"],
+  ["bbva.mx", "BBVA"],
+  ["mercadopago.com", "Mercado Pago"]
+];
+function bancoDe(fuente) {
+  const f = fuente.trim().toLowerCase();
+  if (PAQUETES[f]) return PAQUETES[f];
+  if (f.includes("@")) {
+    const dominio = f.slice(f.lastIndexOf("@") + 1).replace(/[^a-z0-9.-]/g, "");
+    for (const [d, banco] of DOMINIOS) {
+      if (dominio === d || dominio.endsWith("." + d)) return banco;
+    }
+    return "Correo";
+  }
+  return "Otro";
+}
+var MONTO = /\$\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?/;
+var TOKEN_MONTO = /\$\s*\d/;
+function leerMonto(texto2) {
+  const m = MONTO.exec(texto2);
+  if (!m) return null;
+  const resto = texto2.slice(m.index + m[0].length);
+  if (/^([,.]?\d|\s\d{3}(?!\d))/.test(resto)) return null;
+  return units(m[1].replace(/,/g, "") + (m[2] ? "." + m[2] : ""));
+}
+var LECTORES = [
+  // Nu
+  {
+    banco: "Nu",
+    texto: /^Compraste en (?<c>.+?)(?: con tu tarjeta(?: con terminaci[oó]n (?<t>\d{3,4}))?)? por \$/i,
+    tipo: "gasto",
+    medio: "tarjeta",
+    clase: "compra"
+  },
+  { banco: "Nu", texto: /^Recibiste \$.* en tu Cuenta Nu/i, tipo: "ingreso", medio: "cuenta", clase: "transferencia" },
+  { banco: "Nu", texto: /^Enviaste \$\s?[\d,.]+ a (?<c>.+?)\.?$/i, tipo: "gasto", medio: "cuenta", clase: "transferencia" },
+  // La tarjeta Nu recibió un pago.
+  { banco: "Nu", texto: /^Recibimos tu pago por \$/i, tipo: "traspaso", medio: "tarjeta", clase: "pagoTarjeta" },
+  { banco: "Nu", texto: /^El pago de \$\s?[\d,.]+ a (?<c>.+?) fue exitoso/i, tipo: "gasto", medio: "cuenta", clase: "pago" },
+  // BBVA
+  { banco: "BBVA", texto: /^COMPRA TDC EN (?<c>.+?) \$/i, tipo: "gasto", medio: "tarjeta", clase: "compra" },
+  { banco: "BBVA", texto: /^Compra con TDD (?<t>\d{4}) en (?<c>.+?) \$/i, tipo: "gasto", medio: "tarjeta", clase: "compra" },
+  { banco: "BBVA", texto: /abono a tu cuenta \*?(?<t>\d{4}) de \$/i, tipo: "ingreso", medio: "cuenta", clase: "transferencia" },
+  // En BBVA el dueño solo tiene la tarjeta: lo que deposita en la cuenta sale
+  // para pagarla (traspaso) o para el SAT (lo marca el acuse). Un traspaso a
+  // otro banco se empareja con su ingreso.
+  { banco: "BBVA", texto: /cargo a tu cuenta \*?(?<t>\d{4}) de \$/i, tipo: "traspaso", medio: "cuenta", clase: "pagoTarjeta" },
+  // Mercado Pago: sin confirmar con avisos reales
+  { banco: "Mercado Pago", texto: /^Recibiste \$/i, tipo: "ingreso", medio: "cuenta", clase: "transferencia" },
+  // sin confirmar con avisos reales
+  { banco: "Mercado Pago", texto: /^Te enviaron \$/i, tipo: "ingreso", medio: "cuenta", clase: "transferencia" },
+  // sin confirmar con avisos reales
+  { banco: "Mercado Pago", texto: /^Pagaste \$\s?[\d,.]+ a (?<c>.+?)\.?$/i, tipo: "gasto", medio: "cuenta", clase: "pago" }
+  // sin confirmar con avisos reales
+];
+var CAJITA = /^(agregaste|retiraste) dinero (a|de) tu cajita/;
+var MONTO_CAJITA = /^\d{1,15}(\.\d{1,2})?$/;
+function montoCajitaError(monto) {
+  return MONTO_CAJITA.test(monto) && units(monto) > 0n ? null : "El monto debe ser mayor que 0, sin signo y con hasta 2 decimales, como 1,000.50.";
+}
+function respuestaCajita(r) {
+  if (!r || typeof r !== "object") return { monto: null };
+  const o = r;
+  if (typeof o.monto === "string" && montoCajitaError(o.monto) === null && typeof o.cuentaId === "string" && o.cuentaId) {
+    return { monto: units(o.monto), cajita: o.cuentaId };
+  }
+  if (o.enSaldo === true) return { monto: null, enSaldo: true };
+  return { monto: null };
+}
+var OCULTO = /contenido sensible|contenido oculto|contenido de la notificaci[oó]n/i;
+var PUBLICIDAD = /\b(gana|ganas|invita|invitas|invitar|promo|promocion|descuento|descuentos|cashback|oferta|ofertas|participa|sorteo|regalo|premio|cupon|aprovecha|obten|referido|referidos|meses sin intereses)\b/;
+var CLAVES = [
+  [/\b(uber eats|didi food|rappi)\b/, "Comida"],
+  [/\b(oxxo|walmart|soriana|chedraui)\b/, "S\xFAper"],
+  [/\b(uber|didi)\b/, "Transporte"],
+  [/\b(netflix|spotify|apple|google)\b/, "Suscripciones"],
+  [/\b(mercado libre|mercadolibre|amazon|aliexpress)\b/, "Compras en l\xEDnea"],
+  [/\b(cfe|telmex|totalplay)\b/, "Servicios"]
+];
+var EFECTIVO = /retiro (en|de) (cajero|efectivo)/;
+function categoriaDe(comercio, texto2) {
+  const c = normalizarTexto(comercio);
+  for (const [re, cat] of CLAVES) if (re.test(c)) return cat;
+  if (EFECTIVO.test(normalizarTexto(texto2))) return "Efectivo";
+  return "Otros";
+}
+function limpiar(s) {
+  return (s ?? "").trim().replace(/\.+$/, "").trim();
+}
+function leerAviso(a) {
+  const titulo = typeof a.payload.titulo === "string" ? a.payload.titulo : "";
+  const texto2 = typeof a.payload.texto === "string" ? a.payload.texto : "";
+  const banco = bancoDe(a.fuente);
+  const base = {
+    id: a.id,
+    fecha: a.fecha,
+    banco,
+    tipo: "ignorado",
+    monto: null,
+    comercio: "",
+    terminacion: "",
+    categoria: "",
+    origen: "lector",
+    texto: titulo && titulo !== texto2 ? `${titulo} \u2014 ${texto2}` : texto2,
+    nota: ""
+  };
+  const cuando = enMexico(a.payload.recibido);
+  if (cuando) {
+    base.instante = cuando.instante;
+    base.hora = cuando.hora;
+  }
+  const cajita = banco === "Nu" ? CAJITA.exec(normalizarTexto(titulo)) : null;
+  if (cajita) {
+    return {
+      ...base,
+      tipo: "cajita",
+      clase: "cajita",
+      direccion: cajita[1] === "agregaste" ? "entrada" : "salida",
+      ...respuestaCajita(a.payload.cajita)
+    };
+  }
+  const conocido = banco !== "Otro" && banco !== "Correo";
+  const cuerpo = texto2.trim();
+  if (conocido && (cuerpo === "" || OCULTO.test(cuerpo))) return { ...base, tipo: "revisar" };
+  const fuenteMonto = TOKEN_MONTO.test(cuerpo) ? cuerpo : titulo;
+  const hayMonto = TOKEN_MONTO.test(fuenteMonto);
+  if (!hayMonto) return base;
+  const monto = leerMonto(fuenteMonto);
+  const enCuerpo = leerCon(cuerpo, monto, base);
+  if (enCuerpo) return enCuerpo;
+  const publicidad = PUBLICIDAD.test(normalizarTexto(`${titulo} ${cuerpo}`));
+  const enTitulo = leerCon(titulo.trim(), leerMonto(titulo), base);
+  if (enTitulo) {
+    if (PUBLICIDAD.test(normalizarTexto(titulo))) return base;
+    if (publicidad) return { ...base, tipo: "revisar", monto: enTitulo.monto };
+    return enTitulo;
+  }
+  if (publicidad) return base;
+  return { ...base, tipo: "revisar", monto };
+}
+function leerCon(fuente, monto, base) {
+  if (!fuente) return null;
+  for (const l of LECTORES) {
+    if (l.banco !== base.banco) continue;
+    const m = l.texto.exec(fuente);
+    if (!m) continue;
+    const comercio = limpiar(m.groups?.c);
+    const terminacion = m.groups?.t ?? "";
+    const lectura = { ...base, comercio, terminacion, medio: l.medio, clase: l.clase };
+    if (monto === null) return { ...lectura, tipo: "revisar" };
+    return {
+      ...lectura,
+      tipo: l.tipo,
+      monto,
+      categoria: l.tipo === "gasto" ? categoriaDe(comercio, fuente) : ""
+    };
+  }
+  return null;
+}
+function aplicar(m, a, reglas) {
+  if (m.clase === "cajita") {
+    const c2 = a.payload.correccion;
+    if (!c2) return { ...m };
+    const r2 = { ...m, nota: c2.nota ?? m.nota };
+    return c2.tipo === "ignorado" ? { ...r2, tipo: "ignorado", origen: "correccion" } : r2;
+  }
+  let r = { ...m };
+  const t = normalizarTexto(`${a.payload.titulo ?? ""} ${a.payload.texto ?? ""}`);
+  for (const x of reglas) {
+    const clave = normalizarTexto(x.texto);
+    if (clave && t.includes(clave)) {
+      r = { ...r, tipo: x.tipo ?? r.tipo, categoria: x.categoria ?? r.categoria, origen: "regla" };
+      break;
+    }
+  }
+  const c = a.payload.correccion;
+  if (!c) return r;
+  r.nota = c.nota ?? r.nota;
+  const tipo = c.tipo && TIPOS_ELEGIBLES.includes(c.tipo) ? c.tipo : void 0;
+  if (tipo || c.categoria !== void 0) {
+    r = { ...r, tipo: tipo ?? r.tipo, categoria: c.categoria ?? r.categoria, origen: "correccion" };
+  }
+  return r;
+}
+function reglaError(r) {
+  const n = r.texto.trim().length;
+  if (n < 2 || n > 80) return "El texto de la regla debe tener entre 2 y 80 caracteres.";
+  if (r.categoria !== void 0 && !CATEGORIAS.includes(r.categoria)) {
+    return "Elige una categor\xEDa de la lista.";
+  }
+  if (r.tipo !== void 0 && !TIPOS_ELEGIBLES.includes(r.tipo)) return "Elige un tipo v\xE1lido.";
+  return null;
+}
+function readReglas(v) {
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  for (const x of v) {
+    if (out.length >= 200) break;
+    if (!x || typeof x !== "object") continue;
+    const o = x;
+    if (typeof o.texto !== "string") continue;
+    const regla = { texto: o.texto.trim() };
+    if (typeof o.tipo === "string" && TIPOS_ELEGIBLES.includes(o.tipo)) regla.tipo = o.tipo;
+    if (typeof o.categoria === "string") regla.categoria = o.categoria;
+    if (o.tipo !== void 0 && regla.tipo === void 0 && regla.categoria === void 0) continue;
+    if (reglaError(regla)) continue;
+    out.push(regla);
+  }
+  return out;
+}
+function dias(a, b) {
+  const t = (s) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
+  return Math.abs(t(a) - t(b)) / 864e5;
+}
+var salidaDeCuenta = (m) => m.medio === "cuenta" && (m.clase === "transferencia" && m.tipo === "gasto" || m.clase === "pagoTarjeta" && m.tipo === "traspaso");
+var entradaACuenta = (m) => m.medio === "cuenta" && m.clase === "transferencia" && m.tipo === "ingreso";
+function emparejarTraspasos(movs, acuses) {
+  const out = movs.map((m) => ({ ...m }));
+  const libre = (m) => m.origen !== "correccion" && m.monto !== null;
+  const usados = /* @__PURE__ */ new Set();
+  for (const g of out) {
+    if (!libre(g) || !salidaDeCuenta(g)) continue;
+    let mejor = null;
+    let distancia = 3;
+    for (const i of out) {
+      if (!libre(i) || !entradaACuenta(i) || usados.has(i.id)) continue;
+      if (i.monto !== g.monto || i.banco === g.banco) continue;
+      const d = dias(i.fecha, g.fecha);
+      if (d <= 2 && d < distancia) {
+        mejor = i;
+        distancia = d;
+      }
+    }
+    if (!mejor) continue;
+    usados.add(mejor.id);
+    g.tipo = mejor.tipo = "traspaso";
+    g.categoria = mejor.categoria = "";
+    g.origen = mejor.origen = "pareja";
+  }
+  const pagos = acuses.filter((r) => /^\d+(\.\d+)?$/.test(r.amount) && /^\d{4}-\d{2}-\d{2}/.test(r.paidOn)).map((r) => ({ monto: units(r.amount), fecha: r.paidOn.slice(0, 10) }));
+  const egreso = (m) => libre(m) && m.origen !== "pareja" && (m.tipo === "gasto" || m.tipo === "traspaso" && m.clase === "pagoTarjeta" && m.medio === "cuenta");
+  const marcados = /* @__PURE__ */ new Set();
+  for (const p of pagos) {
+    let mejor = null;
+    let rango = Infinity;
+    for (const m of out) {
+      if (!egreso(m) || marcados.has(m.id) || m.monto !== p.monto) continue;
+      const d = dias(p.fecha, m.fecha);
+      if (d > 3) continue;
+      const r = (m.medio === "cuenta" ? 0 : 10) + d;
+      if (r < rango) {
+        mejor = m;
+        rango = r;
+      }
+    }
+    if (!mejor) continue;
+    marcados.add(mejor.id);
+    mejor.tipo = "impuestos";
+    mejor.categoria = "";
+  }
+  return out;
+}
+function movimientosDe(avisos, reglas, acuses) {
+  const movs = avisos.map((a) => aplicar(leerAviso(a), a, reglas));
+  return emparejarTraspasos(movs, acuses).sort(compararMovimientos);
+}
+
+// src/settings.ts
+var tiposIngreso = ["Intereses", "Sueldos y salarios"];
+var defaultPlatforms = {
+  venta: ["Janua", "Tornofit", "Instalaci\xF3n general", "Desarrollo de software"],
+  compra: ["Mercado Libre", "Amazon", "Syscom", "Otra"]
+};
+function normalizeRFC(rfc) {
+  return rfc.trim().toUpperCase();
+}
+function rfcError(rfc) {
+  return /^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$/.test(normalizeRFC(rfc)) ? null : "El RFC debe tener 12 o 13 caracteres con el formato del SAT.";
+}
+function namesError(list, messages) {
+  const seen = /* @__PURE__ */ new Set();
+  for (const raw of list) {
+    const name = raw.trim();
+    if (name.length < 1 || name.length > 60) return messages.length;
+    const key = name.toLowerCase();
+    if (seen.has(key)) return messages.repeated;
+    seen.add(key);
+  }
+  return null;
+}
+function platformError(list) {
+  if (list.length === 0) return "Debe haber al menos una plataforma.";
+  return namesError(list, { length: "Cada plataforma debe tener de 1 a 60 caracteres.", repeated: "Hay plataformas repetidas." });
+}
+var esSinLinea = (name) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, "").toLowerCase() === "sinlinea";
+function lineasError(list) {
+  if (list.some(esSinLinea))
+    return "\xABSin l\xEDnea\xBB es el nombre de las facturas sin l\xEDnea; elige otro nombre.";
+  return namesError(list, { length: "Cada l\xEDnea debe tener de 1 a 60 caracteres.", repeated: "Hay l\xEDneas repetidas." });
+}
+function readLineas(value) {
+  if (!Array.isArray(value) || !value.every((v) => typeof v === "string")) return [];
+  const list = value.filter((v) => !esSinLinea(v));
+  return lineasError(list) === null ? list.map((v) => v.trim()) : [];
+}
+function readDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return "";
+  const d = /* @__PURE__ */ new Date(value + "T00:00:00Z");
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value ? value : "";
+}
+function ingresoError(i) {
+  if (!/^\d{4}$/.test(i.anio)) return "El a\xF1o debe tener 4 d\xEDgitos.";
+  if (!tiposIngreso.includes(i.tipo)) return "Elige el tipo de ingreso.";
+  if (!i.emisor.trim() || i.emisor.trim().length > 120)
+    return "Escribe qui\xE9n emite la constancia (hasta 120 caracteres).";
+  if (i.rfc && rfcError(i.rfc)) return rfcError(i.rfc);
+  if (!taxAmount.test(i.monto)) return "El monto debe ser un n\xFAmero positivo con hasta 6 decimales.";
+  if (i.isrRetenido && !taxAmount.test(i.isrRetenido))
+    return "El ISR retenido debe ser un n\xFAmero positivo con hasta 6 decimales, o quedar vac\xEDo.";
+  return null;
+}
+function readIngresos(value) {
+  if (!Array.isArray(value)) return [];
+  const list = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw;
+    const keys = ["id", "anio", "tipo", "emisor", "rfc", "monto", "isrRetenido"];
+    if (!keys.every((k) => typeof r[k] === "string") || !r.id) continue;
+    const i = {
+      id: r.id,
+      anio: r.anio,
+      tipo: r.tipo,
+      emisor: r.emisor.trim(),
+      rfc: normalizeRFC(r.rfc),
+      monto: r.monto,
+      isrRetenido: r.isrRetenido
+    };
+    if (ingresoError(i) === null) list.push(i);
+  }
+  return list;
+}
+function readList(value, fallback) {
+  if (!Array.isArray(value) || !value.every((v) => typeof v === "string")) return [...fallback];
+  const list = value;
+  return platformError(list) === null ? list.map((v) => v.trim()) : [...fallback];
+}
+function readToken(value) {
+  const t = value && typeof value === "object" ? value : null;
+  return t && typeof t.hash === "string" && typeof t.creado === "string" ? { hash: t.hash, creado: t.creado } : null;
+}
+function readSettings(prefs) {
+  const p = prefs && typeof prefs === "object" ? prefs : {};
+  const pl = p.plataformas && typeof p.plataformas === "object" ? p.plataformas : {};
+  const tok = p.apiToken && typeof p.apiToken === "object" ? p.apiToken : null;
+  const saldo = p.saldoInicial && typeof p.saldoInicial === "object" ? p.saldoInicial : null;
+  return {
+    rfc: typeof p.rfc === "string" ? normalizeRFC(p.rfc) : "",
+    regimen: p.regimen === "626" ? "626" : "",
+    plataformas: {
+      venta: readList(pl.venta, defaultPlatforms.venta),
+      compra: readList(pl.compra, defaultPlatforms.compra)
+    },
+    apiToken: tok && typeof tok.hash === "string" && typeof tok.creado === "string" ? { hash: tok.hash, creado: tok.creado } : null,
+    saldoInicial: saldo && typeof saldo.mes === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(saldo.mes) && typeof saldo.monto === "string" && taxAmount.test(saldo.monto) ? { mes: saldo.mes, monto: saldo.monto } : null,
+    fechaAlta: readDate(p.fechaAlta),
+    ingresosAdicionales: readIngresos(p.ingresosAdicionales),
+    lineas: readLineas(p.lineas),
+    finanzas: readFinanzas(p.finanzas),
+    notifToken: readToken(p.notifToken),
+    mcpToken: readToken(p.mcpToken),
+    reglas: readReglas(p.movimientos && typeof p.movimientos === "object" ? p.movimientos.reglas : void 0)
+  };
+}
+
+// src/tarjetas.ts
+function bancoTarjeta(t) {
+  const i = ` ${normalizarTexto(t.institucion).replace(/[^a-z0-9]+/g, " ")} `;
+  const junto = i.replace(/ /g, "");
+  if (i.includes(" nu ") || junto.includes("nubank")) return "Nu";
+  if (i.includes(" bbva ") || i.includes(" bancomer ")) return "BBVA";
+  if (junto.includes("mercadopago")) return "Mercado Pago";
+  if (junto.includes("banamex") || i.includes(" banco nacional de mexico ")) return "Banamex";
+  return null;
+}
+
+// src/finanzas.ts
+var tipos = ["cuenta", "apartado", "tarjeta"];
+var terminacionValida = /^\d{4}$/;
+var diaValido = (n) => typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 31;
+var mesValido = /^\d{4}-(0[1-9]|1[0-2])$/;
+var saldoMonto = /^\d{1,15}(\.\d{1,2})?$/;
+var rendimientoValido = (r) => typeof r === "number" && r > 0 && r <= 100 && Math.abs(Math.round(r * 100) - r * 100) < 1e-6;
+var MAX_MSI = 60;
+function saldoError(monto) {
+  return saldoMonto.test(monto) ? null : "El saldo debe ser un n\xFAmero sin signo con hasta 2 decimales.";
+}
+function msiError(m) {
+  const concepto = m.concepto.trim();
+  if (concepto.length < 1 || concepto.length > 60) return "El concepto debe tener de 1 a 60 caracteres.";
+  if (saldoError(m.monto) !== null) return "El monto debe ser un n\xFAmero sin signo con hasta 2 decimales.";
+  if (!Number.isInteger(m.meses) || m.meses < 2 || m.meses > 48) return "Los meses deben ser de 2 a 48.";
+  if (!readDate(m.fecha)) return "La fecha de compra no es v\xE1lida.";
+  if (!mesValido.test(m.primerMes)) return "El primer mes no es v\xE1lido.";
+  return null;
+}
+function repartoError(r, cuentas) {
+  const vistas = /* @__PURE__ */ new Set();
+  let suma = 0;
+  for (const x of r) {
+    if (!cuentas.some((c) => c.id === x.cuentaId)) return "El reparto usa una cuenta que no existe.";
+    if (vistas.has(x.cuentaId)) return "Una cuenta aparece m\xE1s de una vez en el reparto.";
+    vistas.add(x.cuentaId);
+    if (!Number.isInteger(x.porcentaje) || x.porcentaje < 0 || x.porcentaje > 100)
+      return "Cada porcentaje debe ser un entero de 0 a 100.";
+    suma += x.porcentaje;
+  }
+  return suma === 100 ? null : "Los porcentajes deben sumar 100.";
+}
+function readReparto(value, cuentas) {
+  if (!Array.isArray(value)) return void 0;
+  const r = [];
+  for (const x of value) {
+    if (!x || typeof x !== "object") return void 0;
+    const o = x;
+    if (typeof o.cuentaId !== "string" || typeof o.porcentaje !== "number") return void 0;
+    r.push({ cuentaId: o.cuentaId, porcentaje: o.porcentaje });
+  }
+  return repartoError(r, cuentas) === null ? r : void 0;
+}
+function readSaldos(value) {
+  if (!Array.isArray(value)) return [];
+  const porMes = /* @__PURE__ */ new Map();
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw;
+    if (typeof r.mes !== "string" || !mesValido.test(r.mes)) continue;
+    if (typeof r.monto !== "string" || saldoError(r.monto) !== null) continue;
+    const fecha = readDate(r.fecha);
+    if (!fecha) continue;
+    const previo = porMes.get(r.mes);
+    if (!previo || fecha > previo.fecha) porMes.set(r.mes, { mes: r.mes, fecha, monto: r.monto });
+  }
+  return [...porMes.values()].sort((a, b) => a.mes.localeCompare(b.mes));
+}
+function readMsi(value) {
+  if (!Array.isArray(value)) return [];
+  const msi = [];
+  for (const raw of value) {
+    if (msi.length >= MAX_MSI) break;
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw;
+    if (typeof r.id !== "string" || !r.id || msi.some((m2) => m2.id === r.id)) continue;
+    if (typeof r.concepto !== "string" || typeof r.monto !== "string" || typeof r.meses !== "number") continue;
+    if (typeof r.fecha !== "string" || typeof r.primerMes !== "string") continue;
+    const m = {
+      id: r.id,
+      concepto: r.concepto,
+      monto: r.monto,
+      meses: r.meses,
+      fecha: r.fecha,
+      primerMes: r.primerMes
+    };
+    if (msiError(m) !== null) continue;
+    if (typeof r.movimientoId === "string" && r.movimientoId) m.movimientoId = r.movimientoId;
+    msi.push(m);
+  }
+  return msi;
+}
+function readFinanzas(value) {
+  const v = value && typeof value === "object" ? value : {};
+  if (!Array.isArray(v.cuentas)) return { cuentas: [] };
+  const cuentas = [];
+  const madres = /* @__PURE__ */ new Map();
+  for (const raw of v.cuentas) {
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw;
+    if (typeof r.id !== "string" || !r.id || cuentas.some((c2) => c2.id === r.id)) continue;
+    if (typeof r.nombre !== "string" || typeof r.tipo !== "string" || !tipos.includes(r.tipo)) continue;
+    const corto = (t) => t.trim().slice(0, 60).trim();
+    const c = {
+      id: r.id,
+      nombre: corto(r.nombre),
+      institucion: typeof r.institucion === "string" ? corto(r.institucion) : "",
+      tipo: r.tipo,
+      saldos: readSaldos(r.saldos)
+    };
+    if (c.nombre.length < 1) continue;
+    if (r.impuestos === true) c.impuestos = true;
+    if (c.tipo === "tarjeta") {
+      if (typeof r.terminacion === "string" && terminacionValida.test(r.terminacion)) c.terminacion = r.terminacion;
+      if (diaValido(r.corte)) c.corte = r.corte;
+      if (diaValido(r.limite)) c.limite = r.limite;
+      if (typeof r.primerCorte === "string" && mesValido.test(r.primerCorte)) c.primerCorte = r.primerCorte;
+      const msi = readMsi(r.msi);
+      if (msi.length) c.msi = msi;
+    } else if (rendimientoValido(r.rendimiento)) c.rendimiento = r.rendimiento;
+    if (r.operacion === true && !cuentas.some((o) => o.operacion)) c.operacion = true;
+    madres.set(c.id, r.madre);
+    cuentas.push(c);
+  }
+  for (const c of cuentas) {
+    const madre = madres.get(c.id);
+    if (c.tipo === "apartado" && cuentas.some((o) => o.id === madre && o.tipo === "cuenta"))
+      c.madre = madre;
+  }
+  const reparto = readReparto(v.reparto, cuentas);
+  return reparto ? { cuentas, reparto } : { cuentas };
+}
+function ultimoSaldo(c, mes) {
+  let ultimo = null;
+  for (const s of c.saldos) if (s.mes <= mes && (!ultimo || s.mes > ultimo.mes)) ultimo = s;
+  return ultimo;
+}
+function fechaBase(s) {
+  const y = +s.mes.slice(0, 4);
+  const m = +s.mes.slice(5, 7);
+  const ultimo = `${s.mes}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`;
+  return s.fecha < ultimo ? s.fecha : ultimo;
+}
+function esCajitaNu(c, cuentas) {
+  if (c.tipo !== "apartado") return false;
+  if (bancoTarjeta(c) === "Nu") return true;
+  const madre = cuentas.find((o) => o.id === c.madre && o.tipo === "cuenta");
+  return !!madre && bancoTarjeta(madre) === "Nu";
+}
+function madreDe(c, cuentas) {
+  const madre = c.madre ? cuentas.find((o) => o.id === c.madre && o.tipo === "cuenta") : void 0;
+  if (madre) return madre;
+  if (!esCajitaNu(c, cuentas)) return null;
+  const nu = cuentas.filter((o) => o.tipo === "cuenta" && bancoTarjeta(o) === "Nu");
+  return nu.length === 1 ? nu[0] : null;
+}
+
+// src/cajitas.ts
+function cajitasNu(f) {
+  return f.cuentas.filter((c) => esCajitaNu(c, f.cuentas));
+}
+function baseNu(f, hoy) {
+  const mes = hoy.slice(0, 7);
+  const cuentas = /* @__PURE__ */ new Set();
+  for (const c of cajitasNu(f)) {
+    cuentas.add(c);
+    const madre = madreDe(c, f.cuentas);
+    if (madre) cuentas.add(madre);
+  }
+  let base = "";
+  for (const c of cuentas) {
+    const s = ultimoSaldo(c, mes);
+    if (!s) return "";
+    const b = fechaBase(s);
+    if (!base || b < base) base = b;
+  }
+  return base;
+}
+function pendientesCajita(movs, f, hoy) {
+  if (cajitasNu(f).length === 0) return [];
+  const base = baseNu(f, hoy);
+  return movs.filter((m) => m.clase === "cajita" && m.tipo === "cajita" && !cajitaRespondida(m) && m.fecha > base).sort((a, b) => a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : a.id < b.id ? 1 : -1);
+}
+
+// server/appwrite.ts
+var BASE_DATOS = "miconta";
+var DURACION_JWT = 900;
+var headers = (env, json2 = false) => ({
+  "X-Appwrite-Project": env.project,
+  "X-Appwrite-Key": env.key,
+  ...json2 ? { "Content-Type": "application/json" } : {}
+});
+var headersJwt = (env, jwt) => ({
+  "X-Appwrite-Project": env.project,
+  "X-Appwrite-JWT": jwt
+});
+async function leerJson(res, recurso) {
+  if (!res.ok) throw new Error(`No se pudo leer ${recurso} de Appwrite (HTTP ${res.status}).`);
+  try {
+    return await res.json();
+  } catch {
+    throw new Error(`Appwrite devolvi\xF3 una respuesta ilegible al leer ${recurso}.`);
+  }
+}
+async function crearJwt(env, fetchImpl = fetch) {
+  const res = await fetchImpl(`${env.endpoint}/users/${env.userId}/jwts`, {
+    method: "POST",
+    headers: headers(env, true),
+    body: JSON.stringify({ duration: DURACION_JWT })
+  });
+  const cuerpo = await leerJson(res, "el acceso del usuario");
+  if (!cuerpo || typeof cuerpo.jwt !== "string" || !cuerpo.jwt)
+    throw new Error("Appwrite no devolvi\xF3 el acceso del usuario.");
+  return cuerpo.jwt;
+}
+async function leerFilaAviso(env, id, fetchImpl = fetch) {
+  const jwt = await crearJwt(env, fetchImpl);
+  const url = `${env.endpoint}/tablesdb/${BASE_DATOS}/tables/movimientos/rows/${encodeURIComponent(id)}`;
+  const res = await fetchImpl(url, { headers: headersJwt(env, jwt) });
+  if (res.status === 404) return null;
+  const row = await leerJson(res, "el aviso");
+  if (!row || typeof row !== "object" || typeof row.$id !== "string") return null;
+  return avisoDeFila(row);
+}
+async function leerPrefs(env, fetchImpl = fetch) {
+  const res = await fetchImpl(`${env.endpoint}/users/${env.userId}/prefs`, { headers: headers(env) });
+  const prefs = await leerJson(res, "las preferencias del usuario");
+  return prefs && typeof prefs === "object" && !Array.isArray(prefs) ? prefs : {};
+}
+async function guardarPrefs(env, cambio, fetchImpl = fetch) {
+  const actuales = await leerPrefs(env, fetchImpl);
+  const res = await fetchImpl(`${env.endpoint}/users/${env.userId}/prefs`, {
+    method: "PATCH",
+    headers: headers(env, true),
+    body: JSON.stringify({ prefs: cambio(actuales) })
+  });
+  if (!res.ok) throw new Error(`No se pudieron guardar las preferencias del usuario en Appwrite (HTTP ${res.status}).`);
+}
+
+// server/telegram.ts
+import { timingSafeEqual } from "node:crypto";
+
+// src/inicio.ts
+var longDate = new Intl.DateTimeFormat("es-MX", {
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: "UTC"
+});
+var weekdayDate = new Intl.DateTimeFormat("es-MX", {
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: "UTC"
+});
+
+// server/telegram.ts
+var MAX_HISTORIAL = 8 * 1024;
+function secretoIgual(recibido, esperado) {
+  const a = Buffer.from(recibido ?? "");
+  const b = Buffer.from(esperado);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+function faltante(env, nombres) {
+  return nombres.find((n) => !env[n]) ?? null;
+}
+function hoyMexico(ahora = /* @__PURE__ */ new Date()) {
+  return new Date(ahora.getTime() - 6 * 36e5).toISOString().slice(0, 10);
+}
+function mensajeSeguro(e, secretos = []) {
+  let m = e instanceof Error ? e.message : "error desconocido";
+  for (const s of secretos) if (s && s.length >= 4) m = m.split(s).join("***");
+  return m;
+}
+
+// server/push.ts
+var caducada = (e) => {
+  const status = e && typeof e === "object" ? e.statusCode : void 0;
+  return status === 404 || status === 410;
+};
+async function avisarPendiente(id, deps) {
+  const { env, enviar, hoy, fetchImpl = fetch, registrar } = deps;
+  const aviso = await leerFilaAviso(env, id, fetchImpl);
+  if (!aviso) return { enviados: 0, borradas: 0, motivo: "no existe" };
+  const prefs = await leerPrefs(env, fetchImpl);
+  const settings = readSettings(prefs);
+  const movs = movimientosDe([aviso], settings.reglas, []);
+  const pendientes = pendientesCajita(movs, settings.finanzas, hoy).filter((m) => m.id === id);
+  if (pendientes.length !== 1) return { enviados: 0, borradas: 0, motivo: "no es pendiente" };
+  const push = prefs.push && typeof prefs.push === "object" ? prefs.push : {};
+  const suscripciones = readSuscripciones(push.suscripciones);
+  if (suscripciones.length === 0) return { enviados: 0, borradas: 0, motivo: "sin suscripciones" };
+  const cuerpo = JSON.stringify(contenidoPush(id));
+  const resultados = await Promise.allSettled(
+    suscripciones.map((s) => enviar(s, cuerpo, { TTL: PUSH_TTL, urgency: "high" }))
+  );
+  const caducados = [];
+  let enviados = 0;
+  resultados.forEach((r, i) => {
+    if (r.status === "fulfilled") enviados++;
+    else if (caducada(r.reason)) caducados.push(suscripciones[i].endpoint);
+    else registrar?.(mensajeSeguro(r.reason));
+  });
+  if (caducados.length > 0)
+    await guardarPrefs(env, (p) => prefsConPush(p, (l) => sinSuscripciones(l, caducados)), fetchImpl);
+  return { enviados, borradas: caducados.length };
+}
+
+// api-src/push/aviso.ts
+var VARIABLES = [
+  "APPWRITE_ENDPOINT",
+  "APPWRITE_PROJECT_ID",
+  "APPWRITE_API_KEY",
+  "MICONTA_USER_ID",
+  "VAPID_PUBLIC_KEY",
+  "VAPID_PRIVATE_KEY",
+  "VAPID_SUBJECT",
+  "PUSH_HOOK_SECRET"
+];
+var ID = /^[A-Za-z0-9_-]{1,36}$/;
+var json = (cuerpo, status) => new Response(JSON.stringify(cuerpo), { status, headers: { "Content-Type": "application/json" } });
+async function POST(req) {
+  const falta = faltante(process.env, VARIABLES);
+  if (falta) return json({ error: `Falta configurar ${falta}.` }, 500);
+  const e = process.env;
+  const auth = req.headers.get("authorization") ?? "";
+  if (!secretoIgual(auth, `Bearer ${e.PUSH_HOOK_SECRET}`)) return json({ error: "No autorizado." }, 401);
+  let id;
+  try {
+    id = (await req.json())?.id;
+  } catch {
+    return json({ error: "Cuerpo inv\xE1lido." }, 400);
+  }
+  if (typeof id !== "string" || !ID.test(id)) return json({ error: "Cuerpo inv\xE1lido." }, 400);
+  const env = {
+    endpoint: e.APPWRITE_ENDPOINT,
+    project: e.APPWRITE_PROJECT_ID,
+    key: e.APPWRITE_API_KEY,
+    userId: e.MICONTA_USER_ID
+  };
+  const secretos = VARIABLES.map((v) => e[v]);
+  const registrar = (err) => console.error("Push:", mensajeSeguro(err, secretos));
+  try {
+    setVapidDetails(e.VAPID_SUBJECT, e.VAPID_PUBLIC_KEY, e.VAPID_PRIVATE_KEY);
+  } catch (err) {
+    registrar(err);
+    return json({ error: "Revisa VAPID_SUBJECT, VAPID_PUBLIC_KEY y VAPID_PRIVATE_KEY: alguna est\xE1 mal escrita." }, 500);
+  }
+  waitUntil(
+    avisarPendiente(id, {
+      env,
+      enviar: (s, c, o) => sendNotification(s, c, o),
+      hoy: hoyMexico(),
+      registrar: (m) => registrar(new Error(m))
+    }).catch(registrar)
+  );
+  return json({ ok: true }, 202);
+}
+export {
+  POST
+};

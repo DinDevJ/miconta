@@ -4,6 +4,7 @@ import { listMovimientos, saveSettings, sessionMissing } from './api'
 import { fullDate } from './inicio'
 import { lineasUltimoAviso, type Aviso } from './movimientos'
 import { GUIA_PUESTA_EN_MARCHA, PASOS_TELEGRAM, partesPaso } from './pasosTelegram'
+import { NotificacionesDispositivo } from './NotificacionesDispositivo'
 import { TemaSelector } from './Tema'
 import {
   message,
@@ -1027,6 +1028,8 @@ export function SettingsPanel({
           <code>{GUIA_PUESTA_EN_MARCHA}</code>.
         </p>
       </TokenSection>
+
+      <NotificacionesDispositivo />
 
       <section className="panel">
         <h2>Apariencia</h2>

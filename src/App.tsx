@@ -80,6 +80,7 @@ import AdminPanel from './AdminPanel'
 import { SettingsPanel } from './Settings'
 import { Anual } from './Anual'
 import { Finanzas } from './Finanzas'
+import { leerPendiente, sinPendiente } from './enlace'
 import { Receipts } from './Receipts'
 import { TaxEditor, TaxReport } from './Taxes'
 import { Access, readRecovery, type Recovery } from './Access'
@@ -654,8 +655,11 @@ function Detail({
 }
 
 function Ledger({ user, logout }: { user: User; logout: () => void }) {
+  // El enlace de la notificación (`?pendiente=`) se lee ya con sesión, así que
+  // sobrevive al inicio de sesión, y abre Finanzas.
+  const [pendiente, setPendiente] = useState(() => leerPendiente(location.search))
   const [month, setMonth] = useState(today().slice(0, 7)),
-    [view, setView] = useState<View>('Inicio')
+    [view, setView] = useState<View>(pendiente ? 'Finanzas' : 'Inicio')
   const [rows, setRows] = useState<Entry[]>([]),
     [loaded, setLoaded] = useState(''),
     [error, setError] = useState('')
@@ -946,7 +950,15 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                   </>
                 )
               ) : view === 'Finanzas' ? (
-                <Finanzas settings={settings} saved={setSettings} />
+                <Finanzas
+                  settings={settings}
+                  saved={setSettings}
+                  enfocar={pendiente ?? undefined}
+                  enfocado={() => {
+                    history.replaceState(null, '', location.pathname + sinPendiente(location.search))
+                    setPendiente(null)
+                  }}
+                />
               ) : (
                 <Anual
                   settings={settings}

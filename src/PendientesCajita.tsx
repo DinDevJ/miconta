@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { PiggyBank } from 'lucide-react'
 import { corregirMovimiento, responderCajita } from './api'
 import { cajitaYaIncluida, montoEditable, registroCajita } from './cajitas'
@@ -21,6 +21,8 @@ export function RespuestaCajita({
   nota = '',
   ocupado,
   bloqueado = false,
+  destacado = false,
+  campoId,
 }: {
   m: Movimiento
   aviso: Aviso
@@ -34,12 +36,21 @@ export function RespuestaCajita({
   ocupado?: (busy: boolean) => void
   // Otro formulario del mismo diálogo está guardando.
   bloqueado?: boolean
+  // El pendiente que abrió la notificación: el cursor queda en Monto.
+  destacado?: boolean
+  campoId?: string
 }) {
   const inicial = [m.cajita, ultimaCajita].find((id) => id && cajitas.some((c) => c.id === id))
   const [monto, setMonto] = useState(m.monto === null ? '' : montoEditable(m.monto)),
     [cuentaId, setCuentaId] = useState(inicial ?? cajitas[0]?.id ?? ''),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
+  const campo = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (!destacado) return
+    campo.current?.focus()
+    campo.current?.scrollIntoView({ block: 'center' })
+  }, [destacado])
   async function hacer(accion: () => Promise<unknown>) {
     setBusy(true)
     ocupado?.(true)
@@ -99,6 +110,8 @@ export function RespuestaCajita({
           <label>
             Monto
             <input
+              id={campoId}
+              ref={campo}
               inputMode="decimal"
               placeholder="1,000.50"
               value={monto}
@@ -144,27 +157,34 @@ function Pendiente({
   aviso,
   cajitas,
   ultimaCajita,
+  destacado,
   cambio,
 }: {
   m: Movimiento
   aviso: Aviso
   cajitas: Cuenta[]
   ultimaCajita?: string
+  destacado: boolean
   cambio: () => void
 }) {
   return (
-    <li>
+    <li className={destacado ? 'pend-destacado' : undefined}>
       <RespuestaCajita
         m={m}
         aviso={aviso}
         cajitas={cajitas}
         ultimaCajita={ultimaCajita}
         cambio={cambio}
+        destacado={destacado}
+        campoId={'pend-' + m.id}
         encabezado={
-          <b>
+          <>
+            {destacado && <span className="chip brand">Este es el que tocaste</span>}
+            <b>
             {m.direccion === 'salida' ? 'Sacaste dinero de' : 'Agregaste dinero a'} una cajita de Nu ·{' '}
-            {fechaLarga(m.fecha)}
-          </b>
+              {fechaLarga(m.fecha)}
+            </b>
+          </>
         }
       />
     </li>
@@ -176,12 +196,15 @@ export function PendientesCajita({
   avisos,
   cajitas,
   ultimaCajita,
+  enfocar,
   cambio,
 }: {
   pendientes: Movimiento[]
   avisos: Aviso[]
   cajitas: Cuenta[]
   ultimaCajita?: string
+  // Id del pendiente que pidió la notificación.
+  enfocar?: string
   cambio: () => void
 }) {
   const filas = pendientes.flatMap((m) => {
@@ -207,6 +230,7 @@ export function PendientesCajita({
             aviso={aviso}
             cajitas={cajitas}
             ultimaCajita={ultimaCajita}
+            destacado={enfocar === m.id}
             cambio={cambio}
           />
         ))}

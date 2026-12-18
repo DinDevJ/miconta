@@ -55,8 +55,12 @@ En Vercel, Settings › Environment Variables (entorno Production). Son exactame
 | `TELEGRAM_WEBHOOK_SECRET` | otra cadena aleatoria (`openssl rand -hex 24`) |
 | `TELEGRAM_BOT_TOKEN` | se agrega en el paso 4, cuando BotFather te lo da |
 | `TELEGRAM_CHAT_ID` | se agrega en el paso 4, cuando lo lees con `getUpdates` |
+| `VAPID_PUBLIC_KEY` | la llave pública VAPID de las notificaciones del celular |
+| `VAPID_PRIVATE_KEY` | la llave privada VAPID, del mismo par que la pública |
+| `VAPID_SUBJECT` | un `mailto:` que eliges tú, por ejemplo `mailto:<TU_CORREO>` |
+| `PUSH_HOOK_SECRET` | otra cadena aleatoria (`openssl rand -hex 24`); el mismo valor va en `MICONTA_PUSH_SECRET` de la función de Appwrite |
 
-Después vuelve a desplegar (Deployments › el de producción › ⋯ › Redeploy) para que las funciones lean las variables. Mientras falte alguna, sus rutas responden 401 o 500 `Falta configurar …`. Si prefieres desplegar una sola vez, haz antes los pasos 4.1 a 4.3 y agrega las 9 variables juntas.
+Después vuelve a desplegar (Deployments › el de producción › ⋯ › Redeploy) para que las funciones lean las variables. Mientras falte alguna, sus rutas responden 401 o 500 `Falta configurar …`. Si prefieres desplegar una sola vez, haz antes los pasos 4.1 a 4.3 y agrega las 13 variables juntas. Las cuatro de las notificaciones (`VAPID_*` y `PUSH_HOOK_SECRET`) se explican en [la guía de la app y las notificaciones](paso6-app-y-notificaciones.md).
 
 ## 4. Bot de Telegram
 

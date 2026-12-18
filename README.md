@@ -78,6 +78,10 @@ Los avisos bancarios del celular (Message487) entran como movimientos clasificad
 
 Limitación de esta versión: cada sobre muestra lo que debió ir según tu reparto, pero no lo compara con lo que de verdad se movió; todos los traspasos salen como «Sin identificar».
 
+## App y notificaciones
+
+miconta se puede instalar en el celular (Chrome › ⋮ › «Instalar app»). En Configuración › «Notificaciones en este dispositivo» › «Activar» recibes una notificación, sin montos, por cada aviso de cajita de Nu que queda pendiente; al tocarla se abre Finanzas en ese pendiente. Puesta en marcha en [docs/paso6-app-y-notificaciones.md](docs/paso6-app-y-notificaciones.md).
+
 ## Apariencia
 
 La app sigue el diseño de una app de banco y tiene modo claro y oscuro. La preferencia de tema (`Sistema`, `Claro` u `Oscuro`) se guarda solo en el dispositivo (`localStorage['miconta-tema']`), se cambia con el botón de la barra superior o en **Configuración › Apariencia**, y se aplica antes de que cargue React para evitar parpadeos.
@@ -98,7 +102,7 @@ node tests/visual/capturas.mjs --cifras                         # cifras fiscale
 node tests/visual/capturas.mjs --comprobar                      # cifras idénticas con y sin extranjeros
 ```
 
-Vistas: `acceso`, `inicio`, `mensual` (incluye `mensual-graficas-*`), `anual`, `finanzas` y `configuracion`. `finanzas` siempre se captura en página completa; también abre **Actualizar saldos** (`finanzas-saldos-*`) y guarda un saldo, que la simulación de las preferencias conserva en memoria. Además captura el mapa de cuentas (`finanzas-mapa-*`), revisa que los apartados queden a la altura de su cuenta madre (escritorio) o con sangría debajo de ella (celular) y pulsa «Bajar Cuenta Demo»: el orden nuevo debe verse, guardarse y dejar el foco en un botón de esa cuenta. En las capturas de página completa en celular, la barra inferior fija aparece a media página: es un artefacto de la captura.
+Vistas: `acceso`, `inicio`, `mensual` (incluye `mensual-graficas-*`), `anual`, `finanzas` y `configuracion`. `finanzas` siempre se captura en página completa; también abre **Actualizar saldos** (`finanzas-saldos-*`) y guarda un saldo, que la simulación de las preferencias conserva en memoria. Además captura el mapa de cuentas (`finanzas-mapa-*`), revisa que los apartados queden a la altura de su cuenta madre (escritorio) o con sangría debajo de ella (celular) y pulsa «Bajar Cuenta Demo»: el orden nuevo debe verse, guardarse y dejar el foco en un botón de esa cuenta. En las capturas de página completa en celular, la barra inferior fija aparece a media página: es un artefacto de la captura. Además, `pendiente` y `pendiente-registrado` abren el enlace `/?pendiente=<id>` de la notificación sin sesión (un pendiente por contestar y uno ya registrado). El servidor del arnés sirve `.webmanifest` como `application/manifest+json` y `.png` como `image/png`, igual que Vercel.
 
 Los datos falsos traen dos líneas de negocio, un gasto extranjero en USD con tipo de cambio y otro en MXN, un acuse pagado con folio, y una cuenta con un apartado hijo y un apartado para impuestos, con saldos en 3 meses. `--cifras` lee las cifras fiscales que se ven en pantalla: Inicio (próximo pago al SAT, Ventas, Compras, Por cobrar), Compras, Ventas, IVA acumulado y A pagar al SAT de los 6 meses del Libro mensual, y la tabla, el simulador y los avisos del Libro anual. No lee los conteos de comprobantes, porque un gasto extranjero se lista entre las compras. `--comprobar` corre `--cifras` con y sin `SIN_EXTRANJERO=1` y falla si alguna cifra cambia o si los datos no traen gastos extranjeros.
 
