@@ -2,6 +2,8 @@
 // misma lógica pura que usa la pantalla. Toda cifra sale de un cálculo sobre
 // `Datos`; si no hay de dónde sacarla, es null o no aparece.
 import type { Receipt } from '../src/api.ts'
+import { pendientesCajita } from '../src/cajitas.ts'
+import { encabezado } from '../src/deuda.ts'
 import { aCentavos, flujoLibre, flujoTono } from '../src/flujo.ts'
 import { antesDeAlta, daysLeft, defaultDue, dueMonth } from '../src/inicio.ts'
 import type { Entry } from '../src/model.ts'
@@ -49,12 +51,16 @@ export type Panorama = {
   porCategoria: { categoria: string; monto: string }[]
   topComercios: { comercio: string; monto: string; veces: number }[]
   flujoLibre: string | null
-  // Tarjetas, pago al SAT, sobres y liquidez son de hoy: solo en el mes en curso.
+  // Tarjetas, pago al SAT, sobres, liquidez y deuda son de hoy: solo en el mes en curso.
   pagoSat: PagoSat | null
   tarjetas: { nombre: string; monto: string; fechaLimite: string; dias: number }[] | null
   sobres: { cuenta: string; debio: string; movido: string }[] | null
   liquidez: { monto: string; tono: Tono } | null
+  /** "Debo en total" de Finanzas (deuda capturada o estimada de las tarjetas). */
+  deudaTotal: string | null
   revisar: number
+  /** Avisos de cajita de Nu sin contestar (aparte de "por revisar"). */
+  cajitasSinRegistrar: number
   sinAvisos: { banco: string; desde: string }[]
   avisos: string[]
   /** De dónde sale cada cifra: avisos bancarios y facturas pueden no coincidir. */
@@ -112,6 +118,14 @@ export function panorama(d: Datos, mes: string): Panorama {
     notas.push(
       resumen.revisar === 1 ? '1 movimiento por revisar.' : `${resumen.revisar} movimientos por revisar.`,
     )
+  // Pendientes de hoy, como en Finanzas: no dependen del mes que se pide.
+  const cajitasSinRegistrar = pendientesCajita(movs, d.settings.finanzas, d.hoy).length
+  if (cajitasSinRegistrar > 0)
+    notas.push(
+      cajitasSinRegistrar === 1
+        ? '1 movimiento de cajita sin registrar.'
+        : `${cajitasSinRegistrar} movimientos de cajita sin registrar.`,
+    )
 
   const comercios = new Map<string, { monto: bigint; veces: number }>()
   for (const m of delMes) {
@@ -134,13 +148,14 @@ export function panorama(d: Datos, mes: string): Panorama {
       `${flujo.excluded} ${flujo.excluded === 1 ? 'factura' : 'facturas'} sin tipo de cambio no ${flujo.excluded === 1 ? 'cuenta' : 'cuentan'} en el flujo libre.`,
     )
 
-  // Tarjetas, pago al SAT, sobres y liquidez dependen de hoy: en otro mes
+  // Tarjetas, pago al SAT, sobres, liquidez y deuda dependen de hoy: en otro mes
   // parecerían de ese mes, así que no se calculan.
   const enCurso = mes === d.hoy.slice(0, 7)
   let pagoSat: PagoSat | null = null
   let tarjetas: Panorama['tarjetas'] = null
   let sobres: Panorama['sobres'] = null
   let liquidez: Panorama['liquidez'] = null
+  let deudaTotal: string | null = null
   if (!enCurso) notas.push(SOLO_MES_EN_CURSO)
   else {
     const sat = pagoSatDe(d)
@@ -152,6 +167,13 @@ export function panorama(d: Datos, mes: string): Panorama {
       fechaLimite: t.fechaLimite,
       dias: t.dias,
     }))
+    // La misma cuenta que "Debo en total"; un saldo anterior a los avisos
+    // cargados no pudo sumar las compras de antes: se dice que está incompleta.
+    const enc = encabezado(d.settings.finanzas, movs, d.hoy, d.ventana?.desde)
+    deudaTotal = MXN(enc.debo)
+    for (const t of enc.tarjetas)
+      if (t.sinAjustesAnteriores)
+        notas.push(`La deuda de ${t.tarjeta.nombre} está incompleta: su saldo es anterior a los avisos cargados.`)
     const s = sobresDelMes({
       cuentas: d.settings.finanzas.cuentas,
       reparto: d.settings.finanzas.reparto,
@@ -190,7 +212,9 @@ export function panorama(d: Datos, mes: string): Panorama {
     tarjetas,
     sobres,
     liquidez,
+    deudaTotal,
     revisar: resumen.revisar,
+    cajitasSinRegistrar,
     sinAvisos,
     avisos: notas,
     fuentes: FUENTES,

@@ -191,3 +191,17 @@ test('F16: si Telegram falla al mandar la nota, se registra y no truena', async 
   assert.deepEqual(r, [])
   assert.deepEqual(errores, ['a', 'Telegram rechazó el mensaje (HTTP 500).'])
 })
+
+test('un movimiento de cajita sin registrar avisa en singular, aparte de por revisar', () => {
+  // Cuenta Nu con su cajita, capturadas el 2026-12-01; un aviso de cajita después.
+  const saldos = [{ mes: '2026-12', fecha: '2026-12-01', monto: '1000.00' }]
+  const cuentas = [
+    { id: 'nu', nombre: 'Nu Débito', institucion: 'Nu', tipo: 'cuenta', saldos },
+    { id: 'cj', nombre: 'Cajita', institucion: 'Nu', tipo: 'apartado', madre: 'nu', saldos },
+  ]
+  const cajita = aviso('Lo haremos crecer.', '2026-12-18')
+  cajita.payload.titulo = 'Agregaste dinero a tu Cajita 💰'
+  const a = alertasDelDia(datos({ cuentas, avisos: [cajita] }), '2026-12-20')
+  assert.ok(a.includes('Tienes 1 movimiento de cajita sin registrar.'), a.join('|'))
+  assert.ok(!a.some((x) => x.includes('por revisar')), a.join('|'))
+})

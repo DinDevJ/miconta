@@ -18,6 +18,7 @@ import {
   movimientosDe,
   normalizarTexto,
   resumenMovimientos,
+  TIPOS_ELEGIBLES,
   type Movimiento,
   type TipoMov,
 } from '../src/movimientos.ts'
@@ -41,6 +42,7 @@ Cifras:
 
 Criterios:
 - Los traspasos entre cuentas propias y los pagos al SAT no son gastos; no los cuentes ni los critiques como gasto.
+- Los movimientos de cajita mueven dinero entre su cuenta y sus cajitas: no son gastos ni ingresos.
 - El efectivo cobrado sin factura debe ir en la factura global (LISR 113-G); si aparece, recuérdalo y recomienda confirmarlo con su contador. No des asesoría legal ni fiscal definitiva.
 - Los movimientos "por revisar" no cuentan en las cifras hasta que el dueño los corrija; si hay, menciónalo.
 
@@ -49,7 +51,7 @@ Formato: respuestas cortas para Telegram, de máximo 1500 caracteres, en texto p
 // ---------------------------------------------------------------- herramientas
 
 const MES = { type: 'string', description: 'Mes en formato AAAA-MM, por ejemplo 2026-12.' } as const
-const TIPOS: TipoMov[] = ['gasto', 'ingreso', 'traspaso', 'impuestos', 'ignorado', 'revisar']
+const TIPOS: TipoMov[] = [...TIPOS_ELEGIBLES, 'cajita']
 
 export const HERRAMIENTAS: Anthropic.Beta.BetaTool[] = [
   {
@@ -57,7 +59,7 @@ export const HERRAMIENTAS: Anthropic.Beta.BetaTool[] = [
     description:
       'Foto del mes: ingresos y gastos de los avisos bancarios, gastos por categoría, comercios con más gasto, flujo libre, movimientos por revisar, bancos sin avisos y avisos. ' +
       FUENTES +
-      ' Solo en el mes en curso trae además, con cifras de hoy, el próximo pago al SAT (con su fecha y si ya está pagado, es provisional o le faltan datos), las tarjetas por pagar con fecha límite y su total, los sobres y la liquidez; en otro mes esos campos vienen en null. Úsala primero para casi cualquier pregunta.',
+      ' Solo en el mes en curso trae además, con cifras de hoy, el próximo pago al SAT (con su fecha y si ya está pagado, es provisional o le faltan datos), las tarjetas por pagar con fecha límite y su total, la deuda total de las tarjetas (deudaTotal), los sobres y la liquidez; en otro mes esos campos vienen en null. Úsala primero para casi cualquier pregunta.',
     input_schema: {
       type: 'object',
       properties: { mes: MES },
@@ -124,8 +126,10 @@ function herramientaMovimientos(movs: Movimiento[], input: Entrada, mes: string)
       (!categoria || normalizarTexto(m.categoria) === categoria) &&
       (!buscar || normalizarTexto(`${m.comercio} ${m.texto}`).includes(buscar)),
   )
+  // La cajita mueve dinero entre cuentas propias: no se suma como gasto ni ingreso.
   const sumas = new Map<TipoMov, bigint>()
-  for (const m of encontrados) if (m.monto !== null) sumas.set(m.tipo, (sumas.get(m.tipo) ?? 0n) + m.monto)
+  for (const m of encontrados)
+    if (m.monto !== null && m.tipo !== 'cajita') sumas.set(m.tipo, (sumas.get(m.tipo) ?? 0n) + m.monto)
   return {
     mes,
     encontrados: encontrados.length,
@@ -138,6 +142,7 @@ function herramientaMovimientos(movs: Movimiento[], input: Entrada, mes: string)
       monto: m.monto === null ? null : MXN(m.monto),
       comercio: m.comercio,
       categoria: m.categoria,
+      ...(m.direccion ? { direccion: m.direccion } : {}),
     })),
   }
 }

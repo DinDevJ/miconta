@@ -380,3 +380,40 @@ test('E2E: el prompt no ceba «$0» y las herramientas explican las fuentes', ()
   assert.match(desc('comparar'), /facturas/)
   assert.equal(ejecutarHerramienta('panorama', { mes: '2026-12' }, datos()).fuentes, FUENTES)
 })
+
+test('movimientos: los de cajita se filtran por tipo, no entran en suma y traen su dirección', () => {
+  const cajita = (titulo, fecha) => {
+    const a = aviso('Contenido sensible oculto', fecha)
+    a.payload.titulo = titulo
+    return a
+  }
+  const respondida = cajita('Retiraste dinero de tu Cajita 🤑', '2026-12-09')
+  respondida.payload.cajita = { monto: '700.00', cuentaId: 'cj' }
+  const d = datos({ avisos: [...datos().avisos, cajita('Agregaste dinero a tu Cajita 💰', '2026-12-10'), respondida] })
+  const todos = ejecutarHerramienta('movimientos', { mes: '2026-12' }, d)
+  // Con monto contestado ($700.00) tampoco cuenta en ninguna suma.
+  assert.deepEqual(todos.suma, { gasto: '$360.50', ingreso: '$5,000.00' })
+  const r = ejecutarHerramienta('movimientos', { mes: '2026-12', tipo: 'cajita' }, d)
+  assert.equal(r.encontrados, 2)
+  assert.deepEqual(r.suma, {})
+  assert.deepEqual(
+    r.filas.map((f) => [f.fecha, f.tipo, f.direccion, f.monto]),
+    [
+      ['2026-12-10', 'cajita', 'entrada', null],
+      ['2026-12-09', 'cajita', 'salida', '$700.00'],
+    ],
+  )
+  // Un movimiento que no es de cajita no trae dirección.
+  assert.ok(!('direccion' in todos.filas.find((f) => f.tipo === 'gasto')))
+  const tipos = HERRAMIENTAS.find((h) => h.name === 'movimientos').input_schema.properties.tipo.enum
+  assert.deepEqual(tipos, ['gasto', 'ingreso', 'traspaso', 'impuestos', 'ignorado', 'revisar', 'cajita'])
+})
+
+test('el prompt dice que la cajita no es gasto ni ingreso y panorama trae la deuda total', () => {
+  assert.ok(
+    SISTEMA.includes('- Los movimientos de cajita mueven dinero entre su cuenta y sus cajitas: no son gastos ni ingresos.'),
+  )
+  assert.match(HERRAMIENTAS[0].description, /deuda total/)
+  assert.equal(ejecutarHerramienta('panorama', { mes: '2026-12' }, datos()).deudaTotal, '$0.00')
+  assert.equal(ejecutarHerramienta('panorama', { mes: '2026-11' }, datos()).deudaTotal, null)
+})

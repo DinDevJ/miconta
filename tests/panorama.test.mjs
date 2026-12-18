@@ -5,6 +5,7 @@ import { cargarDatos, guardarPrefs } from '../server/appwrite.ts'
 import { movimientosDe, resumenMovimientos } from '../src/movimientos.ts'
 import { flujoLibre } from '../src/flujo.ts'
 import { proximosPagos } from '../src/tarjetas.ts'
+import { encabezado } from '../src/deuda.ts'
 import { pagoDelMes } from '../src/saldo.ts'
 import { dueMonth } from '../src/inicio.ts'
 import { readSettings } from '../src/settings.ts'
@@ -398,4 +399,71 @@ test('E2E: el panorama dice de dónde sale cada cifra (avisos contra facturas)',
   assert.match(FUENTES, /no es un error/)
   // Es una nota para Claude, no un aviso del mes: no sale en /resumen ni en las alertas.
   assert.ok(!panorama(datos(), '2026-12').avisos.includes(FUENTES))
+})
+
+// ---------------------------------------------------------------- deuda y cajitas (paso 6)
+
+const conTarjeta = (saldos, extra = []) => {
+  const p = prefs()
+  return readSettings({
+    ...p,
+    finanzas: {
+      ...p.finanzas,
+      cuentas: [...p.finanzas.cuentas.map((c) => (c.id === 'tc' ? { ...c, saldos } : c)), ...extra],
+    },
+  })
+}
+
+test('deudaTotal: en el mes en curso es el Debo del encabezado; en otro mes es null', () => {
+  // Deuda capturada de $3,000.00 el 2026-12-01 + compras con la tarjeta posteriores ($400.50).
+  const settings = conTarjeta([{ mes: '2026-12', fecha: '2026-12-01', monto: '3000.00' }])
+  const d = datos({ settings })
+  const p = panorama(d, '2026-12')
+  const movs = movimientosDe(d.avisos, d.settings.reglas, d.acuses)
+  assert.equal(p.deudaTotal, money(encabezado(d.settings.finanzas, movs, d.hoy).debo))
+  assert.equal(p.deudaTotal, '$3,400.50')
+  assert.ok(!p.avisos.some((a) => a.startsWith('La deuda de')))
+  for (const mes of ['2026-11', '2020-03']) assert.equal(panorama(d, mes).deudaTotal, null, mes)
+})
+
+test('deudaTotal: un saldo anterior a los avisos cargados deja la nota de deuda incompleta', () => {
+  const settings = conTarjeta([{ mes: '2026-10', fecha: '2026-10-15', monto: '1000.00' }])
+  const p = panorama(datos({ settings, ventana: { desde: '2026-12', hasta: '2026-12' } }), '2026-12')
+  assert.equal(p.deudaTotal, '$1,400.50')
+  assert.ok(
+    p.avisos.includes('La deuda de Nu crédito está incompleta: su saldo es anterior a los avisos cargados.'),
+    p.avisos.join('|'),
+  )
+  // Sin ventana se supone que están todos los avisos: no hay nota.
+  assert.ok(!panorama(datos({ settings }), '2026-12').avisos.some((a) => a.startsWith('La deuda de')))
+})
+
+test('cajitas sin registrar: dos avisos de cajita pendientes dan la nota en plural y no son por revisar', () => {
+  // Una cajita de Nu (apartado de la cuenta Ahorro) capturada el 2026-12-01.
+  const cajita = { id: 'cj', nombre: 'Cajita', institucion: 'Nu', tipo: 'apartado', madre: 'ah', saldos: [{ mes: '2026-12', fecha: '2026-12-01', monto: '2000.00' }] }
+  const p0 = prefs()
+  const settings = readSettings({
+    ...p0,
+    finanzas: {
+      ...p0.finanzas,
+      cuentas: p0.finanzas.cuentas.map((c) => (c.id === 'ah' ? { ...c, saldos: [{ mes: '2026-12', fecha: '2026-12-01', monto: '500.00' }] } : c)).concat(cajita),
+    },
+  })
+  const cajitas = [
+    aviso(NU, 'Lo haremos crecer.', '2026-12-11', 'Agregaste dinero a tu Cajita 💰'),
+    aviso(NU, 'Tus ahorros ya están disponibles.', '2026-12-12', 'Retiraste dinero de tu Cajita 🤑'),
+  ]
+  const p = panorama(datos({ settings, avisos: [...avisos, ...cajitas] }), '2026-12')
+  assert.equal(p.cajitasSinRegistrar, 2)
+  assert.ok(p.avisos.includes('2 movimientos de cajita sin registrar.'), p.avisos.join('|'))
+  // Los de cajita no inflan "por revisar": sigue siendo el único aviso que no se entiende.
+  assert.equal(p.revisar, 1)
+  // Uno solo, en singular.
+  const uno = panorama(datos({ settings, avisos: [...avisos, cajitas[0]] }), '2026-12')
+  assert.equal(uno.cajitasSinRegistrar, 1)
+  assert.ok(uno.avisos.includes('1 movimiento de cajita sin registrar.'), uno.avisos.join('|'))
+  // Sin cajitas de Nu registradas no hay pendientes ni nota.
+  const sin = panorama(datos({ avisos: [...avisos, ...cajitas] }), '2026-12')
+  assert.equal(sin.cajitasSinRegistrar, 0)
+  assert.ok(!sin.avisos.some((a) => a.includes('cajita')))
 })

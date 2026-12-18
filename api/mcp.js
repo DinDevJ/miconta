@@ -111,6 +111,9 @@ function avisoDeFila(row) {
     payload
   };
 }
+function cajitaRespondida(m) {
+  return m.monto !== null || m.enSaldo === true;
+}
 function normalizarTexto(s) {
   return s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 }
@@ -176,6 +179,9 @@ var LECTORES = [
   { banco: "Mercado Pago", texto: /^Pagaste \$\s?[\d,.]+ a (?<c>.+?)\.?$/i, tipo: "gasto", medio: "cuenta", clase: "pago" }
   // sin confirmar con avisos reales
 ];
+function bancoConComprasTarjeta(b) {
+  return LECTORES.some((l) => l.banco === b && l.medio === "tarjeta" && l.clase === "compra");
+}
 var CAJITA = /^(agregaste|retiraste) dinero (a|de) tu cajita/;
 var MONTO_CAJITA = /^\d{1,15}(\.\d{1,2})?$/;
 function respuestaCajita(r) {
@@ -523,6 +529,16 @@ function aPagarEstimado(t, movs, hoy, unicaDelBanco) {
   const resto = monto + meses - pagado;
   return { monto: resto > 0n ? resto : 0n, periodo, avisos, pagado, meses };
 }
+function pagoConOrigen(m, cuentas) {
+  if (m.tipo !== "traspaso" || m.clase !== "pagoTarjeta" || m.medio !== "cuenta") return null;
+  if (m.monto === null || m.origen === "pareja") return null;
+  const delBanco = (tipo) => cuentas.filter((c) => c.tipo === tipo && bancoTarjeta(c) === m.banco);
+  const propias = delBanco("cuenta");
+  if (propias.length !== 1) return null;
+  let tarjetas = delBanco("tarjeta");
+  if (tarjetas.length > 1) tarjetas = m.terminacion ? tarjetas.filter((t) => t.terminacion === m.terminacion) : [];
+  return tarjetas.length === 1 ? { cuenta: propias[0], tarjeta: tarjetas[0] } : null;
+}
 function proximosPagos(cuentas, movs, hoy) {
   const tarjetas = cuentas.filter((c) => c.tipo === "tarjeta" && c.corte !== void 0 && c.limite !== void 0);
   return tarjetas.map((tarjeta) => {
@@ -660,6 +676,30 @@ function readFinanzas(value) {
   }
   const reparto2 = readReparto(v.reparto, cuentas);
   return reparto2 ? { cuentas, reparto: reparto2 } : { cuentas };
+}
+function ultimoSaldo(c, mes) {
+  let ultimo = null;
+  for (const s of c.saldos) if (s.mes <= mes && (!ultimo || s.mes > ultimo.mes)) ultimo = s;
+  return ultimo;
+}
+function fechaBase(s) {
+  const y = +s.mes.slice(0, 4);
+  const m = +s.mes.slice(5, 7);
+  const ultimo = `${s.mes}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`;
+  return s.fecha < ultimo ? s.fecha : ultimo;
+}
+function esCajitaNu(c, cuentas) {
+  if (c.tipo !== "apartado") return false;
+  if (bancoTarjeta(c) === "Nu") return true;
+  const madre = cuentas.find((o) => o.id === c.madre && o.tipo === "cuenta");
+  return !!madre && bancoTarjeta(madre) === "Nu";
+}
+function madreDe(c, cuentas) {
+  const madre = c.madre ? cuentas.find((o) => o.id === c.madre && o.tipo === "cuenta") : void 0;
+  if (madre) return madre;
+  if (!esCajitaNu(c, cuentas)) return null;
+  const nu = cuentas.filter((o) => o.tipo === "cuenta" && bancoTarjeta(o) === "Nu");
+  return nu.length === 1 ? nu[0] : null;
 }
 
 // src/settings.ts
@@ -873,6 +913,212 @@ import {
   CallToolRequestSchema,
   ListToolsRequestSchema
 } from "@modelcontextprotocol/sdk/types.js";
+
+// src/cajitas.ts
+function cajitasNu(f) {
+  return f.cuentas.filter((c) => esCajitaNu(c, f.cuentas));
+}
+function baseNu(f, hoy) {
+  const mes = hoy.slice(0, 7);
+  const cuentas = /* @__PURE__ */ new Set();
+  for (const c of cajitasNu(f)) {
+    cuentas.add(c);
+    const madre = madreDe(c, f.cuentas);
+    if (madre) cuentas.add(madre);
+  }
+  let base = "";
+  for (const c of cuentas) {
+    const s = ultimoSaldo(c, mes);
+    if (!s) return "";
+    const b = fechaBase(s);
+    if (!base || b < base) base = b;
+  }
+  return base;
+}
+function pendientesCajita(movs, f, hoy) {
+  if (cajitasNu(f).length === 0) return [];
+  const base = baseNu(f, hoy);
+  return movs.filter((m) => m.clase === "cajita" && m.tipo === "cajita" && !cajitaRespondida(m) && m.fecha > base).sort((a, b) => a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : a.id < b.id ? 1 : -1);
+}
+
+// src/rendimiento.ts
+var MS_DIA2 = 864e5;
+var utc2 = (f) => Date.UTC(+f.slice(0, 4), +f.slice(5, 7) - 1, +f.slice(8, 10));
+var dias2 = (desde, hasta) => Math.max(0, Math.round((utc2(hasta) - utc2(desde)) / MS_DIA2));
+function factor(r, dias3) {
+  return (1 + r / 36500) ** dias3;
+}
+var conFactor = (monto, f) => monto * BigInt(Math.round(f * 1e9)) / 1000000000n;
+function sinAjustesAnteriores(base, avisosDesde) {
+  return avisosDesde !== void 0 && dias2(base, avisosDesde + "-01") > 1;
+}
+function estimados(f, movs, hoy, avisosDesde) {
+  const mes = hoy.slice(0, 7);
+  const inicioMes = `${mes}-01`;
+  const eventos = /* @__PURE__ */ new Map();
+  const agrega = (c, fecha, delta) => {
+    if (!c) return;
+    const lista = eventos.get(c.id) ?? [];
+    lista.push({ fecha, delta });
+    eventos.set(c.id, lista);
+  };
+  for (const m of movs) {
+    if (m.monto === null || m.fecha > hoy) continue;
+    if (m.clase === "cajita" && m.tipo === "cajita" && m.cajita) {
+      const cajita = f.cuentas.find((c) => c.id === m.cajita && c.tipo === "apartado");
+      if (!cajita) continue;
+      const signo = m.direccion === "salida" ? -1n : 1n;
+      agrega(cajita, m.fecha, signo * m.monto);
+      agrega(madreDe(cajita, f.cuentas), m.fecha, -signo * m.monto);
+      continue;
+    }
+    const pago = pagoConOrigen(m, f.cuentas);
+    if (pago) agrega(pago.cuenta, m.fecha, -m.monto);
+  }
+  const pendientes = pendientesCajita(movs, f, hoy);
+  const deNu = /* @__PURE__ */ new Set();
+  for (const c of f.cuentas) {
+    if (!esCajitaNu(c, f.cuentas)) continue;
+    deNu.add(c.id);
+    const madre = madreDe(c, f.cuentas);
+    if (madre) deNu.add(madre.id);
+  }
+  const out = /* @__PURE__ */ new Map();
+  for (const c of f.cuentas) {
+    if (c.tipo === "tarjeta") continue;
+    const s = ultimoSaldo(c, mes);
+    if (!s) continue;
+    const base = fechaBase(s);
+    const r = c.rendimiento;
+    let monto = units(s.monto);
+    let rendimientoMes = 0n;
+    let interes = false;
+    let ajustes = false;
+    let enCero = false;
+    const crece = (desde, hasta) => {
+      if (r === void 0 || dias2(desde, hasta) === 0) return;
+      interes = true;
+      if (desde < inicioMes && inicioMes < hasta) {
+        monto = conFactor(monto, factor(r, dias2(desde, inicioMes)));
+        desde = inicioMes;
+      }
+      const antes = monto;
+      monto = conFactor(monto, factor(r, dias2(desde, hasta)));
+      if (desde >= inicioMes) rendimientoMes += monto - antes;
+    };
+    let cursor = base;
+    const propios = (eventos.get(c.id) ?? []).filter((e) => e.fecha > base).sort((a, b) => a.fecha.localeCompare(b.fecha));
+    for (const e of propios) {
+      crece(cursor, e.fecha);
+      cursor = e.fecha;
+      monto += e.delta;
+      ajustes = true;
+      if (monto < 0n) {
+        monto = 0n;
+        enCero = true;
+      }
+    }
+    crece(cursor, hoy);
+    const pendiente = deNu.has(c.id) && pendientes.some((m) => m.fecha > base);
+    const anteriores = sinAjustesAnteriores(base, avisosDesde);
+    out.set(c.id, {
+      monto,
+      base,
+      estado: enCero || pendiente ? "desactualizado" : interes || ajustes || anteriores ? "estimado" : "capturado",
+      rendimientoMes,
+      rendimiento30d: r === void 0 ? 0n : conFactor(monto, factor(r, 30)) - monto,
+      enCero,
+      sinAjustesAnteriores: anteriores
+    });
+  }
+  return out;
+}
+
+// src/deuda.ts
+function estadoMsi(m, ultimoCorte2) {
+  const lista = mensualidades(m);
+  const pendientes = lista.filter((k) => k.mes > ultimoCorte2);
+  return {
+    mensualidad: lista[0].monto,
+    facturadas: lista.length - pendientes.length,
+    restantes: pendientes.length,
+    porFacturar: pendientes.reduce((s, k) => s + k.monto, 0n),
+    termina: lista[lista.length - 1].mes
+  };
+}
+function ultimoCorte(t, hoy) {
+  return t.corte !== void 0 && t.limite !== void 0 ? periodoTarjeta(t, hoy).hasta.slice(0, 7) : hoy.slice(0, 7);
+}
+function porFacturar(t, hoy) {
+  const corte = ultimoCorte(t, hoy);
+  return (t.msi ?? []).reduce((s, m) => s + estadoMsi(m, corte).porFacturar, 0n);
+}
+function deudaTarjeta(t, cuentas, movs, hoy, avisosDesde) {
+  const banco = bancoTarjeta(t);
+  const sinAvisos = banco === null || !bancoConComprasTarjeta(banco);
+  const aMeses = porFacturar(t, hoy);
+  const s = ultimoSaldo(t, hoy.slice(0, 7));
+  if (!s) return { tarjeta: t, monto: null, estado: "sinCaptura", aMeses, sinAvisos, sinAjustesAnteriores: false };
+  let monto = units(s.monto);
+  if (sinAvisos) return { tarjeta: t, monto, estado: "capturado", aMeses, sinAvisos, sinAjustesAnteriores: false };
+  const base = fechaBase(s);
+  const anteriores = sinAjustesAnteriores(base, avisosDesde);
+  const unica = cuentas.filter((c) => c.tipo === "tarjeta" && bancoTarjeta(c) === banco).length === 1;
+  const deEsta = (m) => m.terminacion ? m.terminacion === t.terminacion : unica;
+  let aplicados = 0;
+  let desactualizado = false;
+  for (const m of movs) {
+    if (m.fecha <= base || m.fecha > hoy || m.banco !== banco) continue;
+    if (m.tipo === "gasto" && m.medio === "tarjeta" && m.monto !== null && deEsta(m)) {
+      monto += m.monto;
+      aplicados++;
+    } else if (pagoConOrigen(m, cuentas)?.tarjeta.id === t.id) {
+      monto -= m.monto ?? 0n;
+      aplicados++;
+    } else if (m.tipo === "traspaso" && m.clase === "pagoTarjeta" && m.medio === "tarjeta" && deEsta(m)) {
+      desactualizado = true;
+    }
+  }
+  return {
+    tarjeta: t,
+    monto: monto > 0n ? monto : 0n,
+    estado: desactualizado ? "desactualizado" : aplicados > 0 || anteriores ? "estimado" : "capturado",
+    aMeses,
+    sinAvisos,
+    sinAjustesAnteriores: anteriores
+  };
+}
+function encabezado(f, movs, hoy, avisosDesde) {
+  const tarjetas = f.cuentas.filter((c) => c.tipo === "tarjeta").map((t) => deudaTarjeta(t, f.cuentas, movs, hoy, avisosDesde));
+  const debo = tarjetas.reduce((s, d) => s + (d.monto ?? 0n), 0n);
+  const est = estimados(f, movs, hoy, avisosDesde);
+  const mes = hoy.slice(0, 7);
+  let tengo = 0n;
+  let incompleto = false;
+  let generan30d = 0n;
+  for (const c of f.cuentas) {
+    if (c.tipo === "tarjeta") continue;
+    const e = est.get(c.id);
+    if (e) {
+      tengo += e.monto;
+      generan30d += e.rendimiento30d;
+      if (e.enCero || e.estado === "desactualizado") incompleto = true;
+      continue;
+    }
+    const s = ultimoSaldo(c, mes);
+    if (s) tengo += units(s.monto);
+  }
+  return {
+    debo,
+    tengo,
+    neto: tengo - debo,
+    tarjetas,
+    sinCaptura: tarjetas.filter((d) => d.estado === "sinCaptura").length,
+    incompleto,
+    generan30d,
+    sinAjustesAnteriores: tarjetas.filter((d) => d.sinAjustesAnteriores).length + [...est.values()].filter((e) => e.sinAjustesAnteriores).length
+  };
+}
 
 // src/cierre.ts
 var ONE = 1000000n;
@@ -1362,6 +1608,11 @@ function panorama(d, mes) {
     notas.push(
       resumen.revisar === 1 ? "1 movimiento por revisar." : `${resumen.revisar} movimientos por revisar.`
     );
+  const cajitasSinRegistrar = pendientesCajita(movs, d.settings.finanzas, d.hoy).length;
+  if (cajitasSinRegistrar > 0)
+    notas.push(
+      cajitasSinRegistrar === 1 ? "1 movimiento de cajita sin registrar." : `${cajitasSinRegistrar} movimientos de cajita sin registrar.`
+    );
   const comercios = /* @__PURE__ */ new Map();
   for (const m of delMes) {
     if (m.tipo !== "gasto" || m.monto === null || !m.comercio) continue;
@@ -1382,6 +1633,7 @@ function panorama(d, mes) {
   let tarjetas = null;
   let sobres = null;
   let liquidez2 = null;
+  let deudaTotal = null;
   if (!enCurso) notas.push(SOLO_MES_EN_CURSO);
   else {
     const sat = pagoSatDe(d);
@@ -1393,6 +1645,11 @@ function panorama(d, mes) {
       fechaLimite: t.fechaLimite,
       dias: t.dias
     }));
+    const enc = encabezado(d.settings.finanzas, movs, d.hoy, d.ventana?.desde);
+    deudaTotal = MXN(enc.debo);
+    for (const t of enc.tarjetas)
+      if (t.sinAjustesAnteriores)
+        notas.push(`La deuda de ${t.tarjeta.nombre} est\xE1 incompleta: su saldo es anterior a los avisos cargados.`);
     const s = sobresDelMes({
       cuentas: d.settings.finanzas.cuentas,
       reparto: d.settings.finanzas.reparto,
@@ -1413,8 +1670,8 @@ function panorama(d, mes) {
   for (const [banco, fecha] of ultimoAvisoPorBanco(d.avisos)) {
     if (banco === "Correo" || banco === "Otro") continue;
     const desde = fecha.slice(0, 10);
-    const dias2 = daysLeft(desde, d.hoy);
-    if (dias2 >= DIAS_SIN_AVISOS && dias2 <= DIAS_ACTIVO) sinAvisos.push({ banco, desde });
+    const dias3 = daysLeft(desde, d.hoy);
+    if (dias3 >= DIAS_SIN_AVISOS && dias3 <= DIAS_ACTIVO) sinAvisos.push({ banco, desde });
   }
   sinAvisos.sort((a, b) => a.banco.localeCompare(b.banco));
   return {
@@ -1428,7 +1685,9 @@ function panorama(d, mes) {
     tarjetas,
     sobres,
     liquidez: liquidez2,
+    deudaTotal,
     revisar: resumen.revisar,
+    cajitasSinRegistrar,
     sinAvisos,
     avisos: notas,
     fuentes: FUENTES
@@ -1447,11 +1706,11 @@ function ventanaAvisos(hoy) {
 // server/consejero.ts
 var MAX_FILAS = 100;
 var MES = { type: "string", description: "Mes en formato AAAA-MM, por ejemplo 2026-12." };
-var TIPOS = ["gasto", "ingreso", "traspaso", "impuestos", "ignorado", "revisar"];
+var TIPOS = [...TIPOS_ELEGIBLES, "cajita"];
 var HERRAMIENTAS = [
   {
     name: "panorama",
-    description: "Foto del mes: ingresos y gastos de los avisos bancarios, gastos por categor\xEDa, comercios con m\xE1s gasto, flujo libre, movimientos por revisar, bancos sin avisos y avisos. " + FUENTES + " Solo en el mes en curso trae adem\xE1s, con cifras de hoy, el pr\xF3ximo pago al SAT (con su fecha y si ya est\xE1 pagado, es provisional o le faltan datos), las tarjetas por pagar con fecha l\xEDmite y su total, los sobres y la liquidez; en otro mes esos campos vienen en null. \xDAsala primero para casi cualquier pregunta.",
+    description: "Foto del mes: ingresos y gastos de los avisos bancarios, gastos por categor\xEDa, comercios con m\xE1s gasto, flujo libre, movimientos por revisar, bancos sin avisos y avisos. " + FUENTES + " Solo en el mes en curso trae adem\xE1s, con cifras de hoy, el pr\xF3ximo pago al SAT (con su fecha y si ya est\xE1 pagado, es provisional o le faltan datos), las tarjetas por pagar con fecha l\xEDmite y su total, la deuda total de las tarjetas (deudaTotal), los sobres y la liquidez; en otro mes esos campos vienen en null. \xDAsala primero para casi cualquier pregunta.",
     input_schema: {
       type: "object",
       properties: { mes: MES },
@@ -1508,7 +1767,8 @@ function herramientaMovimientos(movs, input, mes) {
     (m) => m.fecha.slice(0, 7) === mes && (!tipo || m.tipo === tipo) && (!categoria || normalizarTexto(m.categoria) === categoria) && (!buscar || normalizarTexto(`${m.comercio} ${m.texto}`).includes(buscar))
   );
   const sumas = /* @__PURE__ */ new Map();
-  for (const m of encontrados) if (m.monto !== null) sumas.set(m.tipo, (sumas.get(m.tipo) ?? 0n) + m.monto);
+  for (const m of encontrados)
+    if (m.monto !== null && m.tipo !== "cajita") sumas.set(m.tipo, (sumas.get(m.tipo) ?? 0n) + m.monto);
   return {
     mes,
     encontrados: encontrados.length,
@@ -1520,7 +1780,8 @@ function herramientaMovimientos(movs, input, mes) {
       tipo: m.tipo,
       monto: m.monto === null ? null : MXN2(m.monto),
       comercio: m.comercio,
-      categoria: m.categoria
+      categoria: m.categoria,
+      ...m.direccion ? { direccion: m.direccion } : {}
     }))
   };
 }
