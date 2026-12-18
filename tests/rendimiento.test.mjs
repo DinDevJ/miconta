@@ -1,0 +1,177 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { estimados, factor } from '../src/rendimiento.ts'
+import { units } from '../src/model.ts'
+
+// Datos falsos: una cuenta Nu con su cajita "turbo", una cuenta BBVA con su
+// tarjeta, y una cuenta y un apartado de Mercado Pago.
+const saldo = (fecha, monto) => ({ mes: fecha.slice(0, 7), fecha, monto })
+const finanzas = ({ turbo = {}, nu = {}, mp = {}, bbva = {} } = {}) => ({
+  cuentas: [
+    { id: 'nu', nombre: 'Nu Débito', institucion: 'Nu', tipo: 'cuenta', saldos: [saldo('2026-12-01', '5000.00')], ...nu },
+    {
+      id: 'turbo',
+      nombre: 'Cajita Turbo',
+      institucion: 'Nu',
+      tipo: 'apartado',
+      madre: 'nu',
+      rendimiento: 13,
+      saldos: [saldo('2026-12-01', '10000.00')],
+      ...turbo,
+    },
+    { id: 'bbva', nombre: 'BBVA Nómina', institucion: 'BBVA', tipo: 'cuenta', saldos: [saldo('2026-12-01', '3000.00')], ...bbva },
+    { id: 'oro', nombre: 'Tarjeta Oro', institucion: 'BBVA', tipo: 'tarjeta', saldos: [saldo('2026-12-01', '800.00')] },
+    { id: 'mp', nombre: 'Mercado Pago', institucion: 'Mercado Pago', tipo: 'cuenta', saldos: [saldo('2026-12-01', '2000.00')] },
+    {
+      id: 'mpa',
+      nombre: 'Reserva',
+      institucion: 'Mercado Pago',
+      tipo: 'apartado',
+      madre: 'mp',
+      rendimiento: 10,
+      saldos: [saldo('2026-12-01', '1000.00')],
+      ...mp,
+    },
+  ],
+})
+const base = {
+  banco: 'Nu', comercio: '', terminacion: '', categoria: '', origen: 'lector', texto: '', nota: '',
+}
+// Un aviso de cajita de Nu; con `monto` (pesos) ya está contestado a `cajita`.
+const cajita = (fecha, direccion, monto, o = {}) => ({
+  ...base,
+  id: 'c' + fecha + direccion,
+  fecha,
+  tipo: 'cajita',
+  clase: 'cajita',
+  direccion,
+  monto: monto === null ? null : units(monto),
+  ...(monto === null ? {} : { cajita: 'turbo' }),
+  ...o,
+})
+const HOY = '2026-12-18'
+// Redondea millonésimas a centavos.
+const aCentavos = (v) => ((v + 5_000n) / 10_000n) * 10_000n
+
+test('13% compuesto diario por 365 días da la GAT de 13.88%', () => {
+  // cajita de $10,000 capturada el 2025-12-18 con rendimiento 13, hoy 2026-12-18
+  const f = finanzas({ turbo: { saldos: [saldo('2025-12-18', '10000.00')] } })
+  const e = estimados(f, [], '2026-12-18').get('turbo')
+  assert.equal(aCentavos(e.monto), units('11388.02'))
+  assert.equal(e.base, '2025-12-18')
+  assert.equal(e.estado, 'estimado')
+  // Del 1 al 18 de diciembre: 17 días sobre lo acumulado al 1 de diciembre.
+  const alInicio = 10000 * factor(13, 348)
+  assert.equal(aCentavos(e.rendimientoMes), units((alInicio * (factor(13, 17) - 1)).toFixed(2)))
+  // 30 días más sobre el estimado de hoy: $122.31.
+  assert.equal(aCentavos(e.rendimiento30d), units('122.31'))
+})
+
+test('un depósito a mitad del tramo suma a la cajita, resta a la madre y sigue rindiendo', () => {
+  // Captura el 2026-12-01; depósito de $1,000 el 2026-12-10; hoy 2026-12-18.
+  const m = estimados(finanzas(), [cajita('2026-12-10', 'entrada', '1000.00')], HOY)
+  const turbo = m.get('turbo')
+  // (10,000 × factor(9) + 1,000) × factor(8)
+  assert.equal(aCentavos(turbo.monto), units('11063.57'))
+  assert.equal(aCentavos(turbo.rendimientoMes), units('63.57'))
+  assert.equal(turbo.estado, 'estimado')
+  const nu = m.get('nu')
+  assert.equal(nu.monto, units('4000.00'))
+  assert.equal(nu.rendimientoMes, 0n)
+  assert.equal(nu.estado, 'estimado')
+  assert.equal(nu.enCero, false)
+})
+
+test('un retiro de la cajita suma a la madre', () => {
+  const m = estimados(finanzas({ turbo: { rendimiento: undefined } }), [cajita('2026-12-10', 'salida', '2500.00')], HOY)
+  assert.equal(m.get('turbo').monto, units('7500.00'))
+  assert.equal(m.get('nu').monto, units('7500.00'))
+})
+
+test('un retiro mayor que el saldo deja la cajita en 0 y desactualizada', () => {
+  const e = estimados(finanzas(), [cajita('2026-12-10', 'salida', '900000')], HOY).get('turbo')
+  assert.equal(e.monto, 0n)
+  assert.equal(e.estado, 'desactualizado')
+  assert.equal(e.enCero, true)
+  assert.equal(e.rendimiento30d, 0n)
+})
+
+test('un depósito mayor que el saldo de la madre la deja en 0 y desactualizada', () => {
+  const nu = estimados(finanzas(), [cajita('2026-12-10', 'entrada', '6000.00')], HOY).get('nu')
+  assert.equal(nu.monto, 0n)
+  assert.equal(nu.enCero, true)
+  assert.equal(nu.estado, 'desactualizado')
+})
+
+test('sin rendimiento ni eventos el estado es capturado', () => {
+  const m = estimados(finanzas({ turbo: { rendimiento: undefined } }), [], HOY)
+  for (const id of ['nu', 'turbo', 'bbva', 'mp']) {
+    const e = m.get(id)
+    assert.equal(e.estado, 'capturado', id)
+    assert.equal(e.rendimientoMes, 0n)
+    assert.equal(e.rendimiento30d, 0n)
+    assert.equal(e.enCero, false)
+  }
+  assert.equal(m.get('turbo').monto, units('10000.00'))
+  // Las tarjetas no tienen estimado.
+  assert.equal(m.has('oro'), false)
+})
+
+test('con rendimiento pero capturado hoy no hay interés: capturado', () => {
+  const e = estimados(finanzas({ turbo: { saldos: [saldo(HOY, '10000.00')] } }), [], HOY).get('turbo')
+  assert.equal(e.monto, units('10000.00'))
+  assert.equal(e.estado, 'capturado')
+  assert.ok(e.rendimiento30d > 0n)
+})
+
+test('una cuenta sin saldo capturado no tiene estimado', () => {
+  const m = estimados(finanzas({ bbva: { saldos: [] } }), [], HOY)
+  assert.equal(m.has('bbva'), false)
+})
+
+test('un pendiente de cajita de Nu marca desactualizadas las cajitas de Nu y su madre, no las de Mercado Pago', () => {
+  const m = estimados(finanzas(), [cajita('2026-12-12', 'entrada', null)], HOY)
+  assert.equal(m.get('turbo').estado, 'desactualizado')
+  assert.equal(m.get('nu').estado, 'desactualizado')
+  // El pendiente no cambia montos: no tiene monto.
+  assert.equal(m.get('nu').monto, units('5000.00'))
+  assert.equal(m.get('mpa').estado, 'estimado')
+  assert.equal(m.get('mp').estado, 'capturado')
+  assert.equal(m.get('bbva').estado, 'capturado')
+})
+
+test('un pendiente anterior a la captura de una cuenta no la marca desactualizada', () => {
+  // La madre se capturó el 2026-12-15, después del aviso del 2026-12-12.
+  const f = finanzas({ nu: { saldos: [saldo('2026-12-15', '5000.00')] } })
+  const m = estimados(f, [cajita('2026-12-12', 'entrada', null)], HOY)
+  assert.equal(m.get('nu').estado, 'capturado')
+  assert.equal(m.get('turbo').estado, 'desactualizado')
+})
+
+test('el aviso del mismo día de la captura no se aplica', () => {
+  const f = finanzas({ turbo: { rendimiento: undefined } })
+  const m = estimados(f, [cajita('2026-12-01', 'entrada', '1000.00')], HOY)
+  assert.equal(m.get('turbo').monto, units('10000.00'))
+  assert.equal(m.get('turbo').estado, 'capturado')
+  assert.equal(m.get('nu').monto, units('5000.00'))
+  assert.equal(m.get('nu').estado, 'capturado')
+})
+
+test('una captura atrasada de un mes pasado cuenta desde el último día de su mes', () => {
+  // Saldo de noviembre capturado el 2026-12-05: la base es el 2026-11-30, así
+  // que el depósito del 2026-12-03 sí se aplica.
+  const f = finanzas({ turbo: { rendimiento: undefined, saldos: [{ mes: '2026-11', fecha: '2026-12-05', monto: '10000.00' }] } })
+  const e = estimados(f, [cajita('2026-12-03', 'entrada', '500.00')], HOY).get('turbo')
+  assert.equal(e.base, '2026-11-30')
+  assert.equal(e.monto, units('10500.00'))
+})
+
+test('un pago a tarjeta de origen conocido resta a la cuenta que pagó', () => {
+  const pago = {
+    ...base, id: 'p', fecha: '2026-12-05', banco: 'BBVA', tipo: 'traspaso', clase: 'pagoTarjeta', medio: 'cuenta',
+    monto: units('700.00'),
+  }
+  const m = estimados(finanzas(), [pago, { ...pago, id: 'q', fecha: '2026-11-20' }], HOY)
+  assert.equal(m.get('bbva').monto, units('2300.00'))
+  assert.equal(m.get('bbva').estado, 'estimado')
+})

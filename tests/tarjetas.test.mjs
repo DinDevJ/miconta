@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { periodoTarjeta, aPagarEstimado, proximosPagos, bancoTarjeta, cuentaDelMovimiento } from '../src/tarjetas.ts'
+import { periodoTarjeta, aPagarEstimado, proximosPagos, bancoTarjeta, cuentaDelMovimiento, pagoConOrigen } from '../src/tarjetas.ts'
 
 const M = 1000000n
 const tarjeta = (id, o = {}) => ({
@@ -249,4 +249,29 @@ test('cuentaDelMovimiento: transferencia desde la cuenta, sin tarjetas ni aparta
   assert.equal(cuentaDelMovimiento(mov({ medio: 'cuenta', banco: 'BBVA', terminacion: '0001' }), []), 'Cuenta 0001')
   // Por revisar o ignorado: sin medio, sin cuenta.
   assert.equal(cuentaDelMovimiento(mov({ medio: undefined, tipo: 'revisar' }), [cuentaNu]), '')
+})
+
+test('pagoConOrigen: cargo de BBVA a la cuenta con una sola cuenta BBVA → cuenta y tarjeta; ambiguo → null', () => {
+  const cuenta = (id, institucion = 'BBVA') => ({ id, nombre: 'Cuenta ' + id, institucion, tipo: 'cuenta', saldos: [] })
+  const oro = tarjeta('oro', { institucion: 'BBVA', terminacion: '1111' })
+  const azul = tarjeta('azul', { institucion: 'BBVA', terminacion: '2222' })
+  const pago = mov({ banco: 'BBVA', tipo: 'traspaso', clase: 'pagoTarjeta', medio: 'cuenta', terminacion: '' })
+  const cuentas = [cuenta('n'), cuenta('x', 'Nu'), oro, tarjeta('nu', { institucion: 'Nu' })]
+  const r = pagoConOrigen(pago, cuentas)
+  assert.equal(r.cuenta.id, 'n')
+  assert.equal(r.tarjeta.id, 'oro')
+  // Dos tarjetas BBVA: decide la terminación; sin ella es ambiguo.
+  assert.equal(pagoConOrigen({ ...pago, terminacion: '2222' }, [...cuentas, azul]).tarjeta.id, 'azul')
+  assert.equal(pagoConOrigen(pago, [...cuentas, azul]), null)
+  // Dos cuentas BBVA, o ninguna: no se sabe de dónde salió.
+  assert.equal(pagoConOrigen(pago, [...cuentas, cuenta('m')]), null)
+  assert.equal(pagoConOrigen(pago, [oro]), null)
+  // Sin tarjeta de ese banco tampoco.
+  assert.equal(pagoConOrigen(pago, [cuenta('n')]), null)
+  // Solo pagos desde la cuenta, con monto y sin pareja.
+  assert.equal(pagoConOrigen({ ...pago, medio: 'tarjeta' }, cuentas), null)
+  assert.equal(pagoConOrigen({ ...pago, monto: null }, cuentas), null)
+  assert.equal(pagoConOrigen({ ...pago, origen: 'pareja' }, cuentas), null)
+  assert.equal(pagoConOrigen({ ...pago, clase: 'transferencia' }, cuentas), null)
+  assert.equal(pagoConOrigen({ ...pago, tipo: 'gasto' }, cuentas), null)
 })

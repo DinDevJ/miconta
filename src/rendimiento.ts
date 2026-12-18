@@ -1,0 +1,123 @@
+// Saldo estimado de cuentas y apartados: el último saldo capturado más el
+// rendimiento diario y los movimientos posteriores a su fecha base (cajitas de
+// Nu contestadas y pagos a tarjeta de origen conocido). Puro y probado; fechas
+// AAAA-MM-DD, montos en millonésimas `bigint`. Es un estimado: usa la tasa
+// actual para todo el tramo.
+import { pendientesCajita } from './cajitas.ts'
+import { esCajitaNu, fechaBase, madreDe, ultimoSaldo, type Cuenta, type Finanzas } from './finanzas.ts'
+import { units } from './model.ts'
+import type { Movimiento } from './movimientos.ts'
+import { pagoConOrigen } from './tarjetas.ts'
+
+export type EstadoSaldo = 'capturado' | 'estimado' | 'desactualizado'
+export type Estimado = {
+  monto: bigint
+  base: string
+  estado: EstadoSaldo
+  rendimientoMes: bigint
+  rendimiento30d: bigint
+  enCero: boolean
+}
+
+const MS_DIA = 86_400_000
+const utc = (f: string) => Date.UTC(+f.slice(0, 4), +f.slice(5, 7) - 1, +f.slice(8, 10))
+const dias = (desde: string, hasta: string) => Math.max(0, Math.round((utc(hasta) - utc(desde)) / MS_DIA))
+
+// Capitalización diaria de una tasa anual `r` (%) durante `dias` días.
+export function factor(r: number, dias: number): number {
+  return (1 + r / 36500) ** dias
+}
+
+// `monto` × factor, en millonésimas (el factor se redondea a 9 decimales).
+const conFactor = (monto: bigint, f: number) => (monto * BigInt(Math.round(f * 1e9))) / 1_000_000_000n
+
+type Evento = { fecha: string; delta: bigint }
+
+// Una entrada por cuenta o apartado con saldo capturado hasta el mes de `hoy`
+// (las tarjetas no). Solo cuentan los movimientos con fecha estrictamente
+// posterior a la base de cada cuenta y hasta `hoy`. Un saldo que quedaría
+// debajo de 0 se deja en 0 y pasa a "desactualizado".
+export function estimados(f: Finanzas, movs: Movimiento[], hoy: string): Map<string, Estimado> {
+  const mes = hoy.slice(0, 7)
+  const inicioMes = `${mes}-01`
+  const eventos = new Map<string, Evento[]>()
+  const agrega = (c: Cuenta | null | undefined, fecha: string, delta: bigint) => {
+    if (!c) return
+    const lista = eventos.get(c.id) ?? []
+    lista.push({ fecha, delta })
+    eventos.set(c.id, lista)
+  }
+  for (const m of movs) {
+    if (m.monto === null || m.fecha > hoy) continue
+    if (m.clase === 'cajita' && m.tipo === 'cajita' && m.cajita) {
+      const cajita = f.cuentas.find((c) => c.id === m.cajita && c.tipo === 'apartado')
+      if (!cajita) continue
+      const signo = m.direccion === 'salida' ? -1n : 1n
+      agrega(cajita, m.fecha, signo * m.monto)
+      agrega(madreDe(cajita, f.cuentas), m.fecha, -signo * m.monto)
+      continue
+    }
+    const pago = pagoConOrigen(m, f.cuentas)
+    if (pago) agrega(pago.cuenta, m.fecha, -m.monto)
+  }
+
+  // Las cajitas de Nu y sus madres, para los pendientes sin contestar.
+  const pendientes = pendientesCajita(movs, f, hoy)
+  const deNu = new Set<string>()
+  for (const c of f.cuentas) {
+    if (!esCajitaNu(c, f.cuentas)) continue
+    deNu.add(c.id)
+    const madre = madreDe(c, f.cuentas)
+    if (madre) deNu.add(madre.id)
+  }
+
+  const out = new Map<string, Estimado>()
+  for (const c of f.cuentas) {
+    if (c.tipo === 'tarjeta') continue
+    const s = ultimoSaldo(c, mes)
+    if (!s) continue
+    const base = fechaBase(s)
+    const r = c.rendimiento
+    let monto = units(s.monto)
+    let rendimientoMes = 0n
+    let interes = false
+    let ajustes = false
+    let enCero = false
+    // Capitaliza de `desde` a `hasta`; lo generado desde el inicio del mes de
+    // hoy cuenta en `rendimientoMes`.
+    const crece = (desde: string, hasta: string) => {
+      if (r === undefined || dias(desde, hasta) === 0) return
+      interes = true
+      if (desde < inicioMes && inicioMes < hasta) {
+        monto = conFactor(monto, factor(r, dias(desde, inicioMes)))
+        desde = inicioMes
+      }
+      const antes = monto
+      monto = conFactor(monto, factor(r, dias(desde, hasta)))
+      if (desde >= inicioMes) rendimientoMes += monto - antes
+    }
+    let cursor = base
+    const propios = (eventos.get(c.id) ?? []).filter((e) => e.fecha > base).sort((a, b) => a.fecha.localeCompare(b.fecha))
+    for (const e of propios) {
+      crece(cursor, e.fecha)
+      cursor = e.fecha
+      monto += e.delta
+      ajustes = true
+      if (monto < 0n) {
+        monto = 0n
+        enCero = true
+      }
+    }
+    crece(cursor, hoy)
+    const pendiente = deNu.has(c.id) && pendientes.some((m) => m.fecha > base)
+    out.set(c.id, {
+      monto,
+      base,
+      estado: enCero || pendiente ? 'desactualizado' : interes || ajustes ? 'estimado' : 'capturado',
+      rendimientoMes,
+      rendimiento30d: r === undefined ? 0n : conFactor(monto, factor(r, 30)) - monto,
+      enCero,
+    })
+  }
+  return out
+}

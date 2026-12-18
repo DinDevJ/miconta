@@ -128,6 +128,21 @@ export function aPagarEstimado(
   return { monto: resto > 0n ? resto : 0n, periodo, avisos, pagado }
 }
 
+// Un pago a tarjeta visto del lado de la cuenta (cargo a la cuenta, sin pareja)
+// cuya cuenta de origen se conoce: la única cuenta de ese banco. La tarjeta es
+// la única de ese banco o la que coincide en terminación. null si no es un pago
+// así o si algo es ambiguo.
+export function pagoConOrigen(m: Movimiento, cuentas: Cuenta[]): { cuenta: Cuenta; tarjeta: Cuenta } | null {
+  if (m.tipo !== 'traspaso' || m.clase !== 'pagoTarjeta' || m.medio !== 'cuenta') return null
+  if (m.monto === null || m.origen === 'pareja') return null
+  const delBanco = (tipo: Cuenta['tipo']) => cuentas.filter((c) => c.tipo === tipo && bancoTarjeta(c) === m.banco)
+  const propias = delBanco('cuenta')
+  if (propias.length !== 1) return null
+  let tarjetas = delBanco('tarjeta')
+  if (tarjetas.length > 1) tarjetas = m.terminacion ? tarjetas.filter((t) => t.terminacion === m.terminacion) : []
+  return tarjetas.length === 1 ? { cuenta: propias[0], tarjeta: tarjetas[0] } : null
+}
+
 export function proximosPagos(
   cuentas: Cuenta[],
   movs: Movimiento[],
