@@ -21,7 +21,7 @@ import {
 } from './movimientos'
 import type { Settings } from './settings'
 import type { Cuenta } from './finanzas'
-import { cuentaDelMovimiento } from './tarjetas'
+import { cuentaDelMovimiento, pagosDeTarjeta } from './tarjetas'
 import { useMovimientos } from './useMovimientos'
 
 const FILTROS: [FiltroMov, string][] = [
@@ -259,6 +259,8 @@ export function Movimientos({
     // Solo al cambiar la señal: `recargar` es una función nueva en cada render.
   }, [recarga])
   const lista = filtrarMovimientos(movimientos, filtro)
+  // Los pagos de tarjeta del mes, para decir de qué cuenta a qué tarjeta.
+  const pagos = pagosDeTarjeta(movimientos, cuentas)
   const actual = movimientos.find((m) => m.id === abierto)
   const aviso = avisos.find((a) => a.id === abierto)
   return (
@@ -316,7 +318,7 @@ export function Movimientos({
         <ul className="fin-list mov-list">
           {lista.map((m) => {
             const [, etiqueta, tono] = tipoInfo(m.tipo)
-            const cuenta = cuentaDelMovimiento(m, cuentas)
+            const cuenta = cuentaDelMovimiento(m, cuentas, pagos)
             return (
               <li key={m.id}>
                 <button className="mov-row" onClick={() => setAbierto(m.id)}>

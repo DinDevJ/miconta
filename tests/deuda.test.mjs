@@ -75,8 +75,13 @@ test('deuda estimada: captura + compras posteriores − pagos de origen conocido
   const grande = mov({ fecha: '2026-12-11', tipo: 'traspaso', medio: 'cuenta', clase: 'pagoTarjeta', monto: units('99999') })
   assert.equal(deudaTarjeta(oro, cuentas, [...movs, grande], HOY).monto, 0n)
 
-  // Con dos cuentas BBVA no se sabe de dónde salió el pago: no se resta.
-  assert.equal(deudaTarjeta(oro, [...cuentas, cuenta('otra', 'BBVA')], movs, HOY).monto, units('6200'))
+  // Con dos cuentas BBVA no se sabe de dónde salió el pago, pero sí que pagó la
+  // única tarjeta BBVA: se resta igual.
+  assert.equal(deudaTarjeta(oro, [...cuentas, cuenta('otra', 'BBVA')], movs, HOY).monto, units('4700'))
+  // Con dos tarjetas BBVA y el cargo sin su terminación no se sabe cuál se pagó:
+  // no se resta (y la compra sin terminación ya no es de oro): 5000 + 1000.
+  const azul = tarjeta('azul', 'BBVA', { terminacion: '2222' })
+  assert.equal(deudaTarjeta(oro, [...cuentas, azul], movs, HOY).monto, units('6000'))
 
   // Sin avisos posteriores la deuda sale como capturada.
   const sola = deudaTarjeta(oro, cuentas, movs.slice(2, 4), HOY)
@@ -88,19 +93,110 @@ test('deuda estimada: captura + compras posteriores − pagos de origen conocido
   assert.equal(deudaTarjeta(atrasada, cuentas, [mov({ fecha: '2026-12-01', terminacion: '1111' })], HOY).monto, units('5100'))
 })
 
-test('"Recibimos tu pago" posterior no se resta y deja la tarjeta desactualizada', () => {
+test('"Recibimos tu pago" posterior se resta de la única tarjeta Nu y la deja estimada', () => {
   const nu = tarjeta('nu', 'Nu', { corte: 13, limite: 3, saldos: [saldo('2026-12-05', '3000.00')] })
   const cuentas = [cuenta('debito', 'Nu'), nu]
   const compra = mov({ banco: 'Nu', fecha: '2026-12-07', monto: units('500') })
-  const recibimos = (fecha) =>
-    mov({ banco: 'Nu', fecha, tipo: 'traspaso', medio: 'tarjeta', clase: 'pagoTarjeta', monto: units('3000') })
+  const recibimos = (fecha, o = {}) =>
+    mov({ banco: 'Nu', fecha, tipo: 'traspaso', medio: 'tarjeta', clase: 'pagoTarjeta', monto: units('3000'), ...o })
   const d = deudaTarjeta(nu, cuentas, [compra, recibimos('2026-12-10')], HOY)
-  assert.equal(d.monto, units('3500'))
-  assert.equal(d.estado, 'desactualizado')
+  assert.equal(d.monto, units('500'))
+  assert.equal(d.estado, 'estimado')
   // Si el pago es del día de la captura o antes, la captura ya lo incluye.
   const antes = deudaTarjeta(nu, cuentas, [compra, recibimos('2026-12-05')], HOY)
   assert.equal(antes.monto, units('3500'))
   assert.equal(antes.estado, 'estimado')
+  // Después de hoy todavía no cuenta.
+  assert.equal(deudaTarjeta(nu, cuentas, [compra, recibimos('2026-12-19')], HOY).monto, units('3500'))
+})
+
+test('un pago del lado de la tarjeta que no se liga a ninguna tarjeta deja desactualizadas las que pudo pagar', () => {
+  const nu = tarjeta('nu', 'Nu', { terminacion: '1111', corte: 13, limite: 3, saldos: [saldo('2026-12-05', '3000.00')] })
+  const otra = tarjeta('otra', 'Nu', { terminacion: '2222', corte: 13, limite: 3, saldos: [saldo('2026-12-05', '1000.00')] })
+  const cuentas = [cuenta('debito', 'Nu'), nu, otra]
+  const recibimos = (o = {}) =>
+    mov({ banco: 'Nu', fecha: '2026-12-10', tipo: 'traspaso', medio: 'tarjeta', clase: 'pagoTarjeta', monto: units('500'), ...o })
+  // Sin terminación: pudo ser cualquiera de las dos. No se resta y las dos quedan desactualizadas.
+  for (const t of [nu, otra]) {
+    const d = deudaTarjeta(t, cuentas, [recibimos()], HOY)
+    assert.equal(d.monto, units(t.id === 'nu' ? '3000' : '1000'))
+    assert.equal(d.estado, 'desactualizado')
+  }
+  // Con la terminación de una: se resta de esa y la otra ni se entera.
+  assert.equal(deudaTarjeta(nu, cuentas, [recibimos({ terminacion: '1111' })], HOY).monto, units('2500'))
+  assert.equal(deudaTarjeta(otra, cuentas, [recibimos({ terminacion: '1111' })], HOY).estado, 'capturado')
+  // Con una terminación que no es de ninguna: no es de estas tarjetas.
+  assert.equal(deudaTarjeta(nu, cuentas, [recibimos({ terminacion: '9999' })], HOY).estado, 'capturado')
+})
+
+// Caso del dueño (datos falsos): pagó su tarjeta Nu desde su cuenta Nu y solo
+// llegó «Recibimos tu pago».
+const debitoNu = cuenta('dnu', 'Nu', { saldos: [saldo('2026-12-16', '20000.00')] })
+const creditoNu = tarjeta('cnu', 'Nu', { terminacion: '4321', corte: 13, limite: 28, saldos: [saldo('2026-12-16', '16023.69')] })
+const ctaBbva = cuenta('cbb', 'BBVA', { saldos: [saldo('2026-12-16', '15000.00')] })
+const tdcBbva = tarjeta('tbb', 'BBVA', { corte: 13, limite: 4, saldos: [saldo('2026-12-16', '14000.00')] })
+const pagoNu = (o = {}) =>
+  mov({ id: 'r', banco: 'Nu', fecha: '2026-12-17', tipo: 'traspaso', medio: 'tarjeta', clase: 'pagoTarjeta', monto: units('13518.69'), ...o })
+const cargoBbva = (o = {}) =>
+  mov({ id: 'k', banco: 'BBVA', fecha: '2026-12-17', tipo: 'traspaso', medio: 'cuenta', clase: 'pagoTarjeta', terminacion: '5678', monto: units('13518.69'), ...o })
+
+test('caso del dueño: «Recibimos tu pago» baja la deuda Nu a $2,505.00 (estimado) y el saldo de la cuenta Nu', () => {
+  const cuentas = [debitoNu, creditoNu]
+  const d = deudaTarjeta(creditoNu, cuentas, [pagoNu()], HOY)
+  assert.equal(d.monto, units('2505.00'))
+  assert.equal(d.estado, 'estimado')
+  const e = encabezado({ cuentas }, [pagoNu()], HOY)
+  assert.equal(e.debo, units('2505.00'))
+  assert.equal(e.tengo, units('20000.00') - units('13518.69'))
+})
+
+test('pago visto de los dos lados del mismo banco: se resta una vez de la deuda y de la cuenta', () => {
+  const cuentas = [debitoNu, creditoNu]
+  const movs = [pagoNu(), cargoBbva({ banco: 'Nu', terminacion: '' })]
+  const d = deudaTarjeta(creditoNu, cuentas, movs, HOY)
+  assert.equal(d.monto, units('2505.00'))
+  assert.equal(d.estado, 'estimado')
+  assert.equal(encabezado({ cuentas }, movs, HOY).tengo, units('20000.00') - units('13518.69'))
+})
+
+test('bancos distintos: cargo a la cuenta BBVA + «Recibimos tu pago» de Nu el mismo día', () => {
+  const cuentas = [debitoNu, creditoNu, ctaBbva, tdcBbva]
+  const movs = [pagoNu(), cargoBbva()]
+  assert.equal(deudaTarjeta(creditoNu, cuentas, movs, HOY).monto, units('2505.00'))
+  const bbva = deudaTarjeta(tdcBbva, cuentas, movs, HOY)
+  assert.equal(bbva.monto, units('14000.00'))
+  assert.equal(bbva.estado, 'capturado')
+  // Sale de la cuenta BBVA, no de la cuenta Nu.
+  assert.equal(encabezado({ cuentas }, movs, HOY).tengo, units('35000.00') - units('13518.69'))
+  assert.equal(encabezado({ cuentas: [debitoNu, creditoNu, tdcBbva] }, movs, HOY).tengo, units('20000.00'))
+})
+
+test('pareja a 3 días o con montos distintos: cada aviso cuenta por su lado', () => {
+  // Capturas del 10 para que los dos avisos caigan después de la fecha base.
+  const al10 = (c, monto) => ({ ...c, saldos: [saldo('2026-12-10', monto)] })
+  const cuentas = [al10(debitoNu, '20000.00'), al10(creditoNu, '16023.69'), al10(ctaBbva, '15000.00'), al10(tdcBbva, '14000.00')]
+  const [, nu, , bbva] = cuentas
+  const casos = [
+    [cargoBbva({ fecha: '2026-12-14' }), units('14000.00') - units('13518.69')],
+    [cargoBbva({ monto: units('1000.00') }), units('13000.00')],
+  ]
+  for (const [k, deudaBbva] of casos) {
+    const movs = [pagoNu(), k]
+    assert.equal(deudaTarjeta(nu, cuentas, movs, HOY).monto, units('2505.00'))
+    assert.equal(deudaTarjeta(bbva, cuentas, movs, HOY).monto, deudaBbva)
+    // Cada cuenta paga lo suyo: Nu el «Recibimos tu pago» y BBVA su cargo.
+    assert.equal(encabezado({ cuentas }, movs, HOY).tengo, units('35000.00') - units('13518.69') - k.monto)
+  }
+})
+
+test('sin cuenta deducible: se resta de la deuda y no se toca ninguna cuenta', () => {
+  const otraNu = cuenta('onu', 'Nu', { saldos: [saldo('2026-12-16', '100.00')] })
+  const dos = [debitoNu, otraNu, creditoNu]
+  assert.equal(deudaTarjeta(creditoNu, dos, [pagoNu()], HOY).monto, units('2505.00'))
+  assert.equal(encabezado({ cuentas: dos }, [pagoNu()], HOY).tengo, units('20100.00'))
+  const ninguna = [ctaBbva, creditoNu]
+  assert.equal(deudaTarjeta(creditoNu, ninguna, [pagoNu()], HOY).monto, units('2505.00'))
+  assert.equal(encabezado({ cuentas: ninguna }, [pagoNu()], HOY).tengo, units('15000.00'))
 })
 
 test('tarjeta sin corte ni límite con deuda capturada no truena', () => {

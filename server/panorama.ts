@@ -181,9 +181,13 @@ export function panorama(d: Datos, mes: string): Panorama {
     for (const t of enc.tarjetas) {
       if (t.sinAjustesAnteriores)
         notas.push(`La deuda de ${t.tarjeta.nombre} está incompleta: su saldo es anterior a los avisos cargados.`)
-      // Un pago visto solo del lado de la tarjeta no se resta (`deudaTarjeta`).
+      // Los pagos resueltos ya se restaron (`pagosDeTarjeta`). Solo un «Recibimos
+      // tu pago» que no se pudo ligar a una sola tarjeta de su banco la deja
+      // desactualizada (`deudaTarjeta`).
       if (t.estado === 'desactualizado')
-        notas.push(`Pagaste ${t.tarjeta.nombre}: actualiza su saldo; la deuda puede estar de más.`)
+        notas.push(
+          `No sé a qué tarjeta fue un pago reciente: actualiza el saldo de ${t.tarjeta.nombre}; su deuda puede estar de más.`,
+        )
     }
     const s = sobresDelMes({
       cuentas: d.settings.finanzas.cuentas,

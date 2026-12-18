@@ -8,7 +8,7 @@ import { units } from './model.ts'
 import { readDate } from './settings.ts'
 import { bancoConComprasTarjeta, type Movimiento } from './movimientos.ts'
 import { estimados, sinAjustesAnteriores } from './rendimiento.ts'
-import { aPagarEstimado, bancoTarjeta, corteQueContiene, mensualidades, pagoConOrigen, periodoTarjeta } from './tarjetas.ts'
+import { aPagarEstimado, bancoTarjeta, corteQueContiene, mensualidades, pagosDeTarjeta, periodoTarjeta } from './tarjetas.ts'
 
 // `mensualidades` vive en tarjetas.ts (la usa `aPagarEstimado`) para no crear
 // un ciclo de imports entre los dos módulos.
@@ -66,13 +66,16 @@ function porFacturar(t: Cuenta, hoy: string): bigint {
 }
 
 // Deuda estimada hoy: la última deuda capturada + las compras con tarjeta de
-// esta tarjeta (mismo criterio que `aPagarEstimado`) − los pagos desde una
-// cuenta conocida (`pagoConOrigen`), solo los avisos estrictamente posteriores
-// a la fecha base y hasta hoy; mínimo 0. Un pago visto solo del lado de la
-// tarjeta ("Recibimos tu pago") no se resta: deja la tarjeta desactualizada.
-// Si su banco no tiene lector de compras con tarjeta, queda lo capturado. Con
-// `avisosDesde` (AAAA-MM, primer mes de avisos cargados), una captura anterior
-// a ellos es al menos "estimado": "estimado sin ajustes anteriores".
+// esta tarjeta (mismo criterio que `aPagarEstimado`) − los pagos resueltos a
+// esta tarjeta (`pagosDeTarjeta`, en la fecha en que la tarjeta los recibió),
+// tengan o no cuenta de origen; solo los avisos estrictamente posteriores a la
+// fecha base y hasta hoy; mínimo 0. Un pago visto del lado de la
+// tarjeta ("Recibimos tu pago") que no se puede ligar a una sola tarjeta (varias
+// tarjetas del banco y el aviso sin terminación) no se resta: deja
+// desactualizada cada tarjeta de ese banco. Si su banco no tiene lector de compras con
+// tarjeta, queda lo capturado. Con `avisosDesde` (AAAA-MM, primer mes de
+// avisos cargados), una captura anterior a ellos es al menos "estimado":
+// "estimado sin ajustes anteriores".
 export function deudaTarjeta(
   t: Cuenta,
   cuentas: Cuenta[],
@@ -103,10 +106,17 @@ export function deudaTarjeta(
       monto += m.monto
       aplicados++
       if (banco === 'Nu' && !m.terminacion) posibleDebito = true
-    } else if (pagoConOrigen(m, cuentas)?.tarjeta.id === t.id) {
-      monto -= m.monto ?? 0n
+    }
+  }
+  const enRango = (fecha: string) => fecha > base && fecha <= hoy
+  for (const p of pagosDeTarjeta(movs, cuentas).values()) {
+    if (!enRango(p.fechaTarjeta)) continue
+    if (p.tarjeta?.id === t.id) {
+      monto -= p.monto
       aplicados++
-    } else if (m.tipo === 'traspaso' && m.clase === 'pagoTarjeta' && m.medio === 'tarjeta' && deEsta(m)) {
+    } else if (p.tarjeta === null && p.ladoTarjeta?.banco === banco && !p.ladoTarjeta.terminacion) {
+      // Sin terminación y con varias tarjetas del banco: pudo ser esta. (Con
+      // terminación, `pagosDeTarjeta` ya la habría ligado si fuera la suya.)
       desactualizado = true
     }
   }
@@ -218,5 +228,5 @@ export function msiSinLigar(t: Cuenta, cuentas: Cuenta[], movs: Movimiento[], ho
     cuentas.filter(
       (c) => c.tipo === 'tarjeta' && c.corte !== undefined && c.limite !== undefined && bancoTarjeta(c) === banco,
     ).length === 1
-  return aPagarEstimado(t, movs, hoy, unica).sinLigar
+  return aPagarEstimado(t, movs, hoy, unica, cuentas).sinLigar
 }

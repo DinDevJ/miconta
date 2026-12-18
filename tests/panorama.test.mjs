@@ -495,17 +495,32 @@ test('deudaTotal: las tarjetas sin deuda capturada se cuentan en una nota', () =
   assert.ok(!todas.avisos.some((a) => a.includes('sin deuda capturada')))
 })
 
-test('deudaTotal: un pago visto solo del lado de la tarjeta deja la nota de desactualizada', () => {
+test('deudaTotal: el pago visto solo del lado de la tarjeta (caso del dueño) se resta y no sale desactualizado', () => {
   const settings = conTarjeta([{ mes: '2026-12', fecha: '2026-12-01', monto: '3000.00' }])
+  // Como llega de Nu: la frase y el monto en el título, un agradecimiento en el cuerpo.
+  const pago = aviso(NU, '¡Muchas gracias! Con tu pago puntual cuidas tu historial…', '2026-12-12', 'Recibimos tu pago por $3,000.00')
+  const d = datos({ settings, avisos: [...avisos, pago] })
+  const movs = movimientosDe(d.avisos, d.settings.reglas, d.acuses)
+  assert.equal(encabezado(d.settings.finanzas, movs, d.hoy).tarjetas[0].estado, 'estimado')
+  const p = panorama(d, '2026-12')
+  assert.equal(p.deudaTotal, '$400.50')
+  assert.equal(p.revisar, 1) // solo el aviso de BBVA que no se entiende
+  assert.ok(!p.avisos.some((a) => a.includes('actualiza') || a.includes('desactualiz')), p.avisos.join('|'))
+})
+
+test('deudaTotal: un pago que no se puede ligar a una tarjeta deja la nota en las que pudo pagar', () => {
+  const otra = { id: 't2', nombre: 'Nu oro', institucion: 'Nu', tipo: 'tarjeta', terminacion: '9999', saldos: [{ mes: '2026-12', fecha: '2026-12-01', monto: '500.00' }] }
+  const settings = conTarjeta([{ mes: '2026-12', fecha: '2026-12-01', monto: '3000.00' }], [otra])
   const pago = aviso(NU, 'Recibimos tu pago por $3,000.00', '2026-12-12')
   const d = datos({ settings, avisos: [...avisos, pago] })
   const movs = movimientosDe(d.avisos, d.settings.reglas, d.acuses)
-  assert.equal(encabezado(d.settings.finanzas, movs, d.hoy).tarjetas[0].estado, 'desactualizado')
+  assert.deepEqual(encabezado(d.settings.finanzas, movs, d.hoy).tarjetas.map((t) => t.estado), ['desactualizado', 'desactualizado'])
   const p = panorama(d, '2026-12')
-  assert.equal(p.deudaTotal, '$3,400.50')
-  assert.ok(
-    p.avisos.includes('Pagaste Nu crédito: actualiza su saldo; la deuda puede estar de más.'),
-    p.avisos.join('|'),
-  )
-  assert.ok(!panorama(datos({ settings }), '2026-12').avisos.some((a) => a.startsWith('Pagaste ')))
+  assert.equal(p.deudaTotal, '$3,900.50')
+  for (const nombre of ['Nu crédito', 'Nu oro'])
+    assert.ok(
+      p.avisos.includes(`No sé a qué tarjeta fue un pago reciente: actualiza el saldo de ${nombre}; su deuda puede estar de más.`),
+      p.avisos.join('|'),
+    )
+  assert.ok(!panorama(datos({ settings }), '2026-12').avisos.some((a) => a.startsWith('No sé a qué tarjeta')))
 })

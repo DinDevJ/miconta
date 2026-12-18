@@ -176,6 +176,28 @@ test('un pago a tarjeta de origen conocido resta a la cuenta que pagó', () => {
   assert.equal(m.get('bbva').estado, 'estimado')
 })
 
+test('un pago visto solo del lado de la tarjeta resta a la única cuenta de su banco', () => {
+  const pago = {
+    ...base, id: 'r', fecha: '2026-12-17', banco: 'Nu', tipo: 'traspaso', clase: 'pagoTarjeta', medio: 'tarjeta',
+    monto: units('1500.00'),
+  }
+  const conTarjetaNu = (f) => ({
+    cuentas: [...f.cuentas, { id: 'cnu', nombre: 'Crédito Nu', institucion: 'Nu', tipo: 'tarjeta', saldos: [] }],
+  })
+  const m = estimados(conTarjetaNu(finanzas()), [pago], HOY)
+  assert.equal(m.get('nu').monto, units('3500.00'))
+  assert.equal(m.get('nu').estado, 'estimado')
+  // Del día de la captura o antes ya está en el saldo.
+  assert.equal(estimados(conTarjetaNu(finanzas()), [{ ...pago, fecha: '2026-12-01' }], HOY).get('nu').monto, units('5000.00'))
+  // Visto también del lado de la cuenta (mismo monto, ≤ 2 días): se resta una vez, de la cuenta que pagó.
+  const cargo = { ...pago, id: 'k', fecha: '2026-12-16', banco: 'BBVA', medio: 'cuenta' }
+  const ambos = estimados(conTarjetaNu(finanzas()), [pago, cargo], HOY)
+  assert.equal(ambos.get('bbva').monto, units('1500.00'))
+  assert.equal(ambos.get('nu').monto, units('5000.00'))
+  // Sin la tarjeta en Finanzas también: la cuenta sale del banco del aviso.
+  assert.equal(estimados(finanzas(), [pago], HOY).get('nu').monto, units('3500.00'))
+})
+
 test('saldo anterior a los avisos cargados: estimado sin ajustes anteriores', () => {
   // Avisos cargados desde 2025-12 (13 meses hasta 2026-12). Sin rendimiento ni
   // avisos, un saldo de noviembre de 2025 sería "capturado".

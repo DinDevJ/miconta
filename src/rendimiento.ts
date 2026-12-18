@@ -1,13 +1,14 @@
 // Saldo estimado de cuentas y apartados: el último saldo capturado más el
 // rendimiento diario y los movimientos posteriores a su fecha base (cajitas de
-// Nu contestadas y pagos a tarjeta de origen conocido). Puro y probado; fechas
+// Nu contestadas y pagos a tarjeta con cuenta de origen resuelta,
+// `pagosDeTarjeta`). Puro y probado; fechas
 // AAAA-MM-DD, montos en millonésimas `bigint`. Es un estimado: usa la tasa
 // actual para todo el tramo.
 import { pendientesCajita } from './cajitas.ts'
 import { esCajitaNu, fechaBase, madreDe, ultimoSaldo, type Cuenta, type Finanzas } from './finanzas.ts'
 import { units } from './model.ts'
 import type { Movimiento } from './movimientos.ts'
-import { pagoConOrigen } from './tarjetas.ts'
+import { pagosDeTarjeta } from './tarjetas.ts'
 
 export type EstadoSaldo = 'capturado' | 'estimado' | 'desactualizado'
 export type Estimado = {
@@ -72,11 +73,13 @@ export function estimados(
       const signo = m.direccion === 'salida' ? -1n : 1n
       agrega(cajita, m.fecha, signo * m.monto)
       agrega(madreDe(cajita, f.cuentas), m.fecha, -signo * m.monto)
-      continue
     }
-    const pago = pagoConOrigen(m, f.cuentas)
-    if (pago) agrega(pago.cuenta, m.fecha, -m.monto)
   }
+  // Cada pago a tarjeta resta una vez de la cuenta que pagó, en la fecha en que
+  // salió el dinero (la del lado cuenta, o la del aviso de la tarjeta si solo
+  // llegó ese). Sin cuenta deducible no toca ninguna.
+  for (const p of pagosDeTarjeta(movs, f.cuentas).values())
+    if (p.cuenta && p.fecha <= hoy) agrega(p.cuenta, p.fecha, -p.monto)
 
   // Las cajitas de Nu y sus madres, para los pendientes sin contestar.
   const pendientes = pendientesCajita(movs, f, hoy)

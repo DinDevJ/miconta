@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { periodoTarjeta, aPagarEstimado, proximosPagos, bancoTarjeta, cuentaDelMovimiento, pagoConOrigen } from '../src/tarjetas.ts'
+import { periodoTarjeta, aPagarEstimado, proximosPagos, bancoTarjeta, cuentaDelMovimiento, pagosDeTarjeta } from '../src/tarjetas.ts'
 
 const M = 1000000n
 const tarjeta = (id, o = {}) => ({
@@ -262,29 +262,131 @@ test('cuentaDelMovimiento: transferencia desde la cuenta, sin tarjetas ni aparta
   assert.equal(cuentaDelMovimiento(mov({ medio: undefined, tipo: 'revisar' }), [cuentaNu]), '')
 })
 
-test('pagoConOrigen: cargo de BBVA a la cuenta con una sola cuenta BBVA → cuenta y tarjeta; ambiguo → null', () => {
+test('pagosDeTarjeta: cargo de BBVA a la cuenta sin pareja → única cuenta y tarjeta del banco', () => {
   const cuenta = (id, institucion = 'BBVA') => ({ id, nombre: 'Cuenta ' + id, institucion, tipo: 'cuenta', saldos: [] })
   const oro = tarjeta('oro', { institucion: 'BBVA', terminacion: '1111' })
   const azul = tarjeta('azul', { institucion: 'BBVA', terminacion: '2222' })
-  const pago = mov({ banco: 'BBVA', tipo: 'traspaso', clase: 'pagoTarjeta', medio: 'cuenta', terminacion: '' })
+  const pago = mov({ id: 'p', banco: 'BBVA', tipo: 'traspaso', clase: 'pagoTarjeta', medio: 'cuenta', terminacion: '' })
   const cuentas = [cuenta('n'), cuenta('x', 'Nu'), oro, tarjeta('nu', { institucion: 'Nu' })]
-  const r = pagoConOrigen(pago, cuentas)
+  const uno = (movs, cs) => {
+    const r = pagosDeTarjeta(movs, cs)
+    return r.size === 0 ? null : r.get('p')
+  }
+  const r = uno([pago], cuentas)
   assert.equal(r.cuenta.id, 'n')
   assert.equal(r.tarjeta.id, 'oro')
-  // Dos tarjetas BBVA: decide la terminación; sin ella es ambiguo.
-  assert.equal(pagoConOrigen({ ...pago, terminacion: '2222' }, [...cuentas, azul]).tarjeta.id, 'azul')
-  assert.equal(pagoConOrigen(pago, [...cuentas, azul]), null)
-  // Dos cuentas BBVA, o ninguna: no se sabe de dónde salió.
-  assert.equal(pagoConOrigen(pago, [...cuentas, cuenta('m')]), null)
-  assert.equal(pagoConOrigen(pago, [oro]), null)
-  // Sin tarjeta de ese banco tampoco.
-  assert.equal(pagoConOrigen(pago, [cuenta('n')]), null)
-  // Solo pagos desde la cuenta, con monto y sin pareja.
-  assert.equal(pagoConOrigen({ ...pago, medio: 'tarjeta' }, cuentas), null)
-  assert.equal(pagoConOrigen({ ...pago, monto: null }, cuentas), null)
-  assert.equal(pagoConOrigen({ ...pago, origen: 'pareja' }, cuentas), null)
-  assert.equal(pagoConOrigen({ ...pago, clase: 'transferencia' }, cuentas), null)
-  assert.equal(pagoConOrigen({ ...pago, tipo: 'gasto' }, cuentas), null)
+  assert.equal(r.monto, 100n * M)
+  assert.equal(r.fecha, '2026-12-01')
+  // Dos tarjetas BBVA: decide la terminación; sin ella no se sabe cuál.
+  assert.equal(uno([{ ...pago, terminacion: '2222' }], [...cuentas, azul]).tarjeta.id, 'azul')
+  assert.equal(uno([pago], [...cuentas, azul]).tarjeta, null)
+  // Dos cuentas BBVA, o ninguna: no se sabe de dónde salió, pero sí qué tarjeta se pagó.
+  assert.equal(uno([pago], [...cuentas, cuenta('m')]).cuenta, null)
+  assert.equal(uno([pago], [...cuentas, cuenta('m')]).tarjeta.id, 'oro')
+  assert.equal(uno([pago], [oro]).cuenta, null)
+  // Sin tarjeta de ese banco: se sabe la cuenta, no la tarjeta.
+  assert.equal(uno([pago], [cuenta('n')]).tarjeta, null)
+  // Solo traspasos de pago de tarjeta, con monto y sin pareja de transferencia.
+  assert.equal(uno([{ ...pago, monto: null }], cuentas), null)
+  assert.equal(uno([{ ...pago, origen: 'pareja' }], cuentas), null)
+  assert.equal(uno([{ ...pago, clase: 'transferencia' }], cuentas), null)
+  assert.equal(uno([{ ...pago, tipo: 'gasto', origen: 'correccion' }], cuentas), null)
+})
+
+// Datos falsos del caso del dueño: cuenta y tarjeta Nu, cuenta y tarjeta BBVA.
+const cta = (id, institucion, o = {}) => ({ id, nombre: 'Cuenta ' + id, institucion, tipo: 'cuenta', saldos: [], ...o })
+const debitoNu = cta('dnu', 'Nu')
+const creditoNu = tarjeta('cnu', { institucion: 'Nu', terminacion: '4321', corte: 13, limite: 28 })
+const ctaBbva = cta('cbb', 'BBVA')
+const tdcBbva = tarjeta('tbb', { institucion: 'BBVA', corte: 13, limite: 4 })
+const todas = [debitoNu, creditoNu, ctaBbva, tdcBbva]
+const recibimos = (o = {}) =>
+  mov({ id: 'r', fecha: '2026-12-17', banco: 'Nu', tipo: 'traspaso', medio: 'tarjeta', clase: 'pagoTarjeta', monto: 13518_690000n, ...o })
+const cargo = (o = {}) =>
+  mov({ id: 'k', fecha: '2026-12-17', banco: 'BBVA', tipo: 'traspaso', medio: 'cuenta', clase: 'pagoTarjeta', terminacion: '5678', monto: 13518_690000n, ...o })
+const resumen = (pagos) =>
+  [...pagos].map(([id, p]) => [id, p.cuenta?.id ?? null, p.tarjeta?.id ?? null, p.monto])
+
+test('pagosDeTarjeta: «Recibimos tu pago» solo del lado de la tarjeta → la única cuenta del mismo banco', () => {
+  const r = pagosDeTarjeta([recibimos()], todas)
+  assert.deepEqual(resumen(r), [['r', 'dnu', 'cnu', 13518_690000n]])
+  assert.equal(r.get('r').fecha, '2026-12-17')
+  // Dos cuentas Nu, o ninguna: la tarjeta sí, la cuenta no.
+  assert.deepEqual(resumen(pagosDeTarjeta([recibimos()], [...todas, cta('otra', 'Nu')])), [['r', null, 'cnu', 13518_690000n]])
+  assert.deepEqual(resumen(pagosDeTarjeta([recibimos()], [creditoNu])), [['r', null, 'cnu', 13518_690000n]])
+  // Dos tarjetas Nu y el aviso sin terminación: no se sabe cuál.
+  const dos = [...todas, tarjeta('n2', { institucion: 'Nu', terminacion: '9999' })]
+  assert.deepEqual(resumen(pagosDeTarjeta([recibimos()], dos)), [['r', 'dnu', null, 13518_690000n]])
+  assert.deepEqual(resumen(pagosDeTarjeta([recibimos({ terminacion: '9999' })], dos)), [['r', 'dnu', 'n2', 13518_690000n]])
+})
+
+test('pagosDeTarjeta: los dos lados del mismo banco son un solo pago', () => {
+  const ladoCuenta = cargo({ banco: 'Nu', terminacion: '' })
+  const r = pagosDeTarjeta([recibimos({ fecha: '2026-12-18' }), ladoCuenta], todas)
+  assert.deepEqual(resumen(r), [['k', 'dnu', 'cnu', 13518_690000n]])
+  // La fecha del dinero que salió y la de la tarjeta, cada una de su lado.
+  assert.equal(r.get('k').fecha, '2026-12-17')
+  assert.equal(r.get('k').fechaTarjeta, '2026-12-18')
+})
+
+test('pagosDeTarjeta: cargo a la cuenta BBVA + «Recibimos tu pago» de Nu → cuenta BBVA y tarjeta Nu', () => {
+  const r = pagosDeTarjeta([recibimos(), cargo()], todas)
+  assert.deepEqual(resumen(r), [['k', 'cbb', 'cnu', 13518_690000n]])
+  // A 2 días todavía es pareja; a 3 días ya no: cada uno por su lado.
+  assert.deepEqual(resumen(pagosDeTarjeta([recibimos(), cargo({ fecha: '2026-12-15' })], todas)), [['k', 'cbb', 'cnu', 13518_690000n]])
+  const lejos = pagosDeTarjeta([recibimos(), cargo({ fecha: '2026-12-14' })], todas)
+  assert.deepEqual(resumen(lejos).sort(), [['k', 'cbb', 'tbb', 13518_690000n], ['r', 'dnu', 'cnu', 13518_690000n]])
+  // Montos distintos: tampoco.
+  const otro = pagosDeTarjeta([recibimos(), cargo({ monto: 13000_000000n })], todas)
+  assert.deepEqual(resumen(otro).sort(), [['k', 'cbb', 'tbb', 13000_000000n], ['r', 'dnu', 'cnu', 13518_690000n]])
+  // Un cargo emparejado como transferencia entre cuentas propias no es pago de tarjeta.
+  assert.deepEqual(resumen(pagosDeTarjeta([recibimos(), cargo({ origen: 'pareja' })], todas)), [['r', 'dnu', 'cnu', 13518_690000n]])
+})
+
+test('pagosDeTarjeta: cada aviso se usa una vez; gana el más cercano y, en empate, el de menor id', () => {
+  const r = pagosDeTarjeta(
+    [recibimos({ id: 'r1', fecha: '2026-12-17' }), cargo({ id: 'k1', fecha: '2026-12-16' }), cargo({ id: 'k2', fecha: '2026-12-17' })],
+    todas,
+  )
+  // El más cercano gana aunque su id sea mayor; el otro cargo queda solo, para la tarjeta BBVA.
+  assert.deepEqual(resumen(r).sort(), [['k1', 'cbb', 'tbb', 13518_690000n], ['k2', 'cbb', 'cnu', 13518_690000n]])
+  const empate = pagosDeTarjeta(
+    [recibimos({ id: 'r1' }), cargo({ id: 'k2', fecha: '2026-12-16' }), cargo({ id: 'k1', fecha: '2026-12-18' })],
+    todas,
+  )
+  assert.deepEqual(resumen(empate).sort(), [['k1', 'cbb', 'cnu', 13518_690000n], ['k2', 'cbb', 'tbb', 13518_690000n]])
+  // El orden de entrada no cambia el resultado.
+  const alReves = pagosDeTarjeta(
+    [cargo({ id: 'k1', fecha: '2026-12-18' }), cargo({ id: 'k2', fecha: '2026-12-16' }), recibimos({ id: 'r1' })],
+    todas,
+  )
+  assert.deepEqual(resumen(alReves).sort(), resumen(empate).sort())
+})
+
+test('aPagarEstimado: un pago visto de los dos lados se resta una vez', () => {
+  const compra = mov({ id: 'c', fecha: '2026-12-10', terminacion: '4321', monto: 20000n * M })
+  const movs = [compra, recibimos(), cargo({ banco: 'Nu', terminacion: '' })]
+  const [nu] = proximosPagos([debitoNu, creditoNu], movs, '2026-12-18').filter((p) => p.tarjeta.id === 'cnu')
+  assert.equal(nu.monto, 20000n * M - 13518_690000n)
+  // De bancos distintos: se resta de la tarjeta Nu y no de la BBVA.
+  const compraBbva = mov({ id: 'b', banco: 'BBVA', fecha: '2026-12-10', monto: 500n * M })
+  const p = proximosPagos(todas, [compra, compraBbva, recibimos(), cargo()], '2026-12-18')
+  assert.equal(p.find((x) => x.tarjeta.id === 'cnu').monto, 20000n * M - 13518_690000n)
+  assert.equal(p.find((x) => x.tarjeta.id === 'tbb').monto, 500n * M)
+})
+
+test('cuentaDelMovimiento: un pago de tarjeta resuelto dice de qué cuenta a qué tarjeta', () => {
+  const movs = [recibimos()]
+  const pagos = pagosDeTarjeta(movs, todas)
+  assert.equal(cuentaDelMovimiento(movs[0], todas, pagos), 'Cuenta dnu → Tarjeta cnu')
+  // Los dos lados: los dos avisos lo dicen.
+  const ambos = [recibimos(), cargo()]
+  const p2 = pagosDeTarjeta(ambos, todas)
+  assert.equal(cuentaDelMovimiento(ambos[0], todas, p2), 'Cuenta cbb → Tarjeta cnu')
+  assert.equal(cuentaDelMovimiento(ambos[1], todas, p2), 'Cuenta cbb → Tarjeta cnu')
+  // Sin cuenta deducible, como antes: solo la tarjeta.
+  const sin = pagosDeTarjeta(movs, [creditoNu])
+  assert.equal(cuentaDelMovimiento(movs[0], [creditoNu], sin), 'Tarjeta cnu')
 })
 
 test('aPagarEstimado con una MSI ligada y una sin ligar en el mismo periodo', () => {

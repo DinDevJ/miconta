@@ -50,7 +50,7 @@ function Fila({
           <small className="help">(de eso, {mxn(d.aMeses)} a meses por facturar)</small>
         )}
         {d.estado === 'desactualizado' && (
-          <small className="help">Pagaste tu tarjeta: actualiza tus saldos</small>
+          <small className="help">No sé a qué tarjeta fue un pago reciente: actualiza su saldo</small>
         )}
         {d.sinAvisos && <small className="help">Sin avisos de compras de esta tarjeta</small>}
         {d.sinAjustesAnteriores && <small className="help">{SIN_AJUSTES}</small>}

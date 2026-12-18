@@ -205,3 +205,17 @@ test('un movimiento de cajita sin registrar avisa en singular, aparte de por rev
   assert.ok(a.includes('Tienes 1 movimiento de cajita sin registrar.'), a.join('|'))
   assert.ok(!a.some((x) => x.includes('por revisar')), a.join('|'))
 })
+
+test('caso del dueño: «Recibimos tu pago» en el título baja lo que falta pagar y nada sale desactualizado', () => {
+  const debito = { id: 'd1', nombre: 'Débito Nu', institucion: 'Nu', tipo: 'cuenta', saldos: [{ mes: '2026-12', fecha: '2026-12-01', monto: '20000.00' }] }
+  const tarjeta = { ...cuentaTarjeta, saldos: [{ mes: '2026-12', fecha: '2026-12-01', monto: '5000.00' }] }
+  const pago = aviso('¡Muchas gracias! Con tu pago puntual cuidas tu historial…', '2026-12-15')
+  pago.payload.titulo = 'Recibimos tu pago por $3,000.00'
+  const d = datos({
+    cuentas: [debito, tarjeta],
+    avisos: [aviso('Compraste en Tienda con tu tarjeta con terminación 1234 por $5,000.00', '2026-11-20'), pago],
+  })
+  const a = alertasDelDia(d, '2026-12-25')
+  assert.ok(a.includes('Tarjeta Nu crédito: vence en 3 días (2026-12-28), a pagar $2,000.00.'), a.join('|'))
+  assert.ok(!a.some((x) => x.includes('revisar') || x.includes('actualiza')), a.join('|'))
+})

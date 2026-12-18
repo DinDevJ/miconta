@@ -160,14 +160,17 @@ export function bancoTarjeta(t: Cuenta): Banco | null {
 // de esta tarjeta con monto a ±1%, uno por compra) ya está sumada completa: su
 // mensualidad no se suma y sale en `sinLigar` para pedir que se ligue. Sin ese
 // aviso (el banco no avisa de compras con tarjeta, o no llegó) la mensualidad
-// sí se suma. Luego resta los pagos a la tarjeta (`clase`
-// 'pagoTarjeta', traspaso no emparejado) de ese banco hechos después del corte
-// y hasta hoy; nunca queda debajo de 0.
+// sí se suma. Luego resta los pagos resueltos a esta tarjeta (`pagosDeTarjeta`
+// sobre `cuentas`) que la tarjeta recibió después del corte y hasta hoy: un
+// pago visto de los dos lados se resta una vez. Sin `cuentas`, los pagos se
+// resuelven como si `t` fuera la única cuenta registrada. Nunca queda debajo
+// de 0.
 export function aPagarEstimado(
   t: Cuenta,
   movs: Movimiento[],
   hoy: string,
   unicaDelBanco: boolean,
+  cuentas: Cuenta[] = [t],
 ): { monto: bigint; periodo: Periodo; avisos: number; pagado: bigint; meses: bigint; sinLigar: Msi[] } {
   const periodo = periodoPorPagar(t, hoy)
   const banco = bancoTarjeta(t)
@@ -187,13 +190,11 @@ export function aPagarEstimado(
       monto += m.monto
       avisos++
       sumados.push({ id: m.id, monto: m.monto })
-    } else if (m.tipo === 'traspaso' && m.clase === 'pagoTarjeta' && m.origen !== 'pareja') {
-      if (m.fecha <= periodo.hasta || m.fecha > hoy) continue
-      // La terminación de un cargo a la cuenta es la de la cuenta, no la de la
-      // tarjeta: sin coincidencia, el pago solo cuenta si la tarjeta es la única.
-      if (!unicaDelBanco && !(m.terminacion && m.terminacion === t.terminacion)) continue
-      pagado += m.monto
     }
+  }
+  for (const p of pagosDeTarjeta(movs, cuentas).values()) {
+    if (p.tarjeta?.id !== t.id || p.fechaTarjeta <= periodo.hasta || p.fechaTarjeta > hoy) continue
+    pagado += p.monto
   }
   const mesCorte = periodo.hasta.slice(0, 7)
   let meses = 0n
@@ -218,19 +219,100 @@ export function aPagarEstimado(
   return { monto: resto > 0n ? resto : 0n, periodo, avisos, pagado, meses, sinLigar }
 }
 
-// Un pago a tarjeta visto del lado de la cuenta (cargo a la cuenta, sin pareja)
-// cuya cuenta de origen se conoce: la única cuenta de ese banco. La tarjeta es
-// la única de ese banco o la que coincide en terminación. null si no es un pago
-// así o si algo es ambiguo.
-export function pagoConOrigen(m: Movimiento, cuentas: Cuenta[]): { cuenta: Cuenta; tarjeta: Cuenta } | null {
-  if (m.tipo !== 'traspaso' || m.clase !== 'pagoTarjeta' || m.medio !== 'cuenta') return null
-  if (m.monto === null || m.origen === 'pareja') return null
-  const delBanco = (tipo: Cuenta['tipo']) => cuentas.filter((c) => c.tipo === tipo && bancoTarjeta(c) === m.banco)
-  const propias = delBanco('cuenta')
-  if (propias.length !== 1) return null
-  let tarjetas = delBanco('tarjeta')
+// Un pago a una tarjeta de crédito, visto del lado de la cuenta (cargo a la
+// cuenta, `medio` 'cuenta'), del lado de la tarjeta («Recibimos tu pago»,
+// `medio` 'tarjeta') o de los dos. `cuenta`/`tarjeta` son null si no se pueden
+// deducir. `fecha` es la del lado cuenta (cuando salió el dinero) y
+// `fechaTarjeta` la del lado tarjeta (cuando la tarjeta lo recibió); con un
+// solo lado, las dos son la de ese aviso. `ladoCuenta`/`ladoTarjeta` son los
+// avisos de cada lado.
+export type PagoTarjeta = {
+  cuenta: Cuenta | null
+  tarjeta: Cuenta | null
+  monto: bigint
+  fecha: string
+  fechaTarjeta: string
+  ladoCuenta: Movimiento | null
+  ladoTarjeta: Movimiento | null
+}
+
+const diasEntre = (a: string, b: string) => Math.abs(utc(a) - utc(b)) / MS_DIA
+
+// La tarjeta de un aviso de pago: la única de su banco o, si hay varias, la
+// que coincide en terminación (en un cargo a la cuenta, la terminación es la
+// de la cuenta, así que solo ayuda si coincide). null si no hay una sola.
+function tarjetaDelPago(m: Movimiento, cuentas: Cuenta[]): Cuenta | null {
+  let tarjetas = cuentas.filter((c) => c.tipo === 'tarjeta' && bancoTarjeta(c) === m.banco)
   if (tarjetas.length > 1) tarjetas = m.terminacion ? tarjetas.filter((t) => t.terminacion === m.terminacion) : []
-  return tarjetas.length === 1 ? { cuenta: propias[0], tarjeta: tarjetas[0] } : null
+  return tarjetas.length === 1 ? tarjetas[0] : null
+}
+
+// La única cuenta (`tipo` 'cuenta', no apartados) de un banco; null si no hay
+// exactamente una.
+function cuentaDelBanco(banco: Banco, cuentas: Cuenta[]): Cuenta | null {
+  const propias = cuentas.filter((c) => c.tipo === 'cuenta' && bancoTarjeta(c) === banco)
+  return propias.length === 1 ? propias[0] : null
+}
+
+// Todos los pagos a tarjeta de `movs`, uno por pago real, con la clave del
+// aviso que lo representa (el del lado cuenta si lo hay). Solo traspasos de
+// `clase` 'pagoTarjeta' con monto; una corrección que los saca de traspaso los
+// deja fuera, y un cargo emparejado como transferencia entre cuentas propias
+// (`origen` 'pareja', `emparejarTraspasos`) no es pago de tarjeta.
+// - Pareja: un aviso del lado cuenta y uno del lado tarjeta, mismo monto, a ≤ 2
+//   días, de cualquier banco, son un solo pago: la cuenta del lado cuenta y la
+//   tarjeta del lado tarjeta. Cada aviso se usa una vez; gana el más cercano y,
+//   en empate, el de menor id (el del lado cuenta, luego el del lado tarjeta).
+// - Solo lado cuenta: la única cuenta de su banco y su tarjeta (`tarjetaDelPago`).
+// - Solo lado tarjeta: su tarjeta y la única cuenta del mismo banco.
+export function pagosDeTarjeta(movs: Movimiento[], cuentas: Cuenta[]): Map<string, PagoTarjeta> {
+  const pagos = movs.filter(
+    (m) => m.tipo === 'traspaso' && m.clase === 'pagoTarjeta' && m.monto !== null && m.origen !== 'pareja',
+  )
+  const ladoCuenta = pagos.filter((m) => m.medio === 'cuenta')
+  const ladoTarjeta = pagos.filter((m) => m.medio === 'tarjeta')
+  const parejas: { d: number; c: Movimiento; t: Movimiento }[] = []
+  for (const c of ladoCuenta)
+    for (const t of ladoTarjeta) {
+      const d = diasEntre(c.fecha, t.fecha)
+      if (c.monto === t.monto && d <= 2) parejas.push({ d, c, t })
+    }
+  const porId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+  parejas.sort((a, b) => a.d - b.d || porId(a.c.id, b.c.id) || porId(a.t.id, b.t.id))
+  const conPareja = new Map<string, Movimiento>()
+  const usados = new Set<string>()
+  for (const { c, t } of parejas) {
+    if (conPareja.has(c.id) || usados.has(t.id)) continue
+    conPareja.set(c.id, t)
+    usados.add(t.id)
+  }
+  const out = new Map<string, PagoTarjeta>()
+  for (const m of pagos) {
+    const monto = m.monto as bigint
+    if (m.medio === 'cuenta') {
+      const t = conPareja.get(m.id)
+      out.set(m.id, {
+        cuenta: cuentaDelBanco(m.banco, cuentas),
+        tarjeta: tarjetaDelPago(t ?? m, cuentas),
+        monto,
+        fecha: m.fecha,
+        fechaTarjeta: t?.fecha ?? m.fecha,
+        ladoCuenta: m,
+        ladoTarjeta: t ?? null,
+      })
+    } else if (m.medio === 'tarjeta' && !usados.has(m.id)) {
+      out.set(m.id, {
+        cuenta: cuentaDelBanco(m.banco, cuentas),
+        tarjeta: tarjetaDelPago(m, cuentas),
+        monto,
+        fecha: m.fecha,
+        fechaTarjeta: m.fecha,
+        ladoCuenta: null,
+        ladoTarjeta: m,
+      })
+    }
+  }
+  return out
 }
 
 export function proximosPagos(
@@ -243,7 +325,7 @@ export function proximosPagos(
     .map((tarjeta) => {
       const banco = bancoTarjeta(tarjeta)
       const unica = banco !== null && tarjetas.filter((o) => bancoTarjeta(o) === banco).length === 1
-      const { monto, periodo, avisos } = aPagarEstimado(tarjeta, movs, hoy, unica)
+      const { monto, periodo, avisos } = aPagarEstimado(tarjeta, movs, hoy, unica, cuentas)
       return {
         tarjeta,
         monto,
@@ -274,9 +356,15 @@ export function ayudaTarjetas(cuentas: Cuenta[]): string | null {
 // banco con la misma terminación (sin terminación en el aviso, la única tarjeta
 // de ese banco); una transferencia o un pago desde la cuenta busca la única
 // cuenta de ese banco. Sin coincidencia segura dice solo «Tarjeta» o «Cuenta»;
-// sin `medio` (por revisar, ignorado) no dice nada.
-export function cuentaDelMovimiento(m: Movimiento, cuentas: Cuenta[]): string {
+// sin `medio` (por revisar, ignorado) no dice nada. Con `pagos`
+// (`pagosDeTarjeta`), un pago de tarjeta con cuenta y tarjeta resueltas dice
+// «cuenta → tarjeta» en cualquiera de sus dos avisos.
+export function cuentaDelMovimiento(m: Movimiento, cuentas: Cuenta[], pagos?: Map<string, PagoTarjeta>): string {
   if (!m.medio) return ''
+  if (pagos && m.clase === 'pagoTarjeta') {
+    const p = pagos.get(m.id) ?? [...pagos.values()].find((x) => x.ladoTarjeta?.id === m.id)
+    if (p?.cuenta && p.tarjeta) return `${p.cuenta.nombre} → ${p.tarjeta.nombre}`
+  }
   const tipo = m.medio === 'tarjeta' ? 'tarjeta' : 'cuenta'
   const delBanco = cuentas.filter((c) => c.tipo === tipo && bancoTarjeta(c) === m.banco)
   if (tipo === 'tarjeta') {
