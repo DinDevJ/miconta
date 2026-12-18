@@ -10,11 +10,12 @@ import {
   mesInicialAvisos,
   nivelesPorCuartil,
   notaAvisos,
+  periodosSinPago,
   rejilla,
   SEMANAS_FUTURAS,
   SEMANAS_PASADAS,
 } from '../src/calendario.ts'
-import { fechasLimiteEntre } from '../src/tarjetas.ts'
+import { fechasLimiteEntre, proximosPagos } from '../src/tarjetas.ts'
 
 const M = 1000000n
 let n = 0
@@ -185,8 +186,11 @@ test('calendario: gasto, niveles, hoy, futuro y sin datos', () => {
   assert.equal(dia(cal, '2025-12-20').estado, 'sinDatos')
   assert.equal(dia(cal, '2025-12-20').monto, 0n)
   assert.deepEqual(lineasDia(dia(cal, '2025-12-20')), ['Sin datos'])
-  assert.equal(dia(cal, '2026-01-01').estado, 'pasado')
-  assert.deepEqual(lineasDia(dia(cal, '2026-01-01')), ['Sin gastos'])
+  // Cargado desde enero, pero el primer aviso es del 2 de marzo: antes, sin datos.
+  assert.equal(dia(cal, '2026-01-01').estado, 'sinDatos')
+  assert.deepEqual(lineasDia(dia(cal, '2026-03-01')), ['Sin datos'])
+  assert.equal(dia(cal, '2026-03-03').estado, 'pasado')
+  assert.deepEqual(lineasDia(dia(cal, '2026-03-03')), ['Sin gastos'])
   const marzo = dia(cal, '2026-03-02')
   assert.equal(marzo.monto, 1240n * M)
   assert.equal(marzo.gastos.length, 3)
@@ -202,7 +206,8 @@ test('calendario: gasto, niveles, hoy, futuro y sin datos', () => {
   assert.equal(futuro.monto, 0n)
   assert.equal(futuro.nivel, 0)
   assert.deepEqual(lineasDia(futuro), [])
-  assert.equal(cal.primerAviso, '2025-12-20')
+  // El primer aviso cargado: el de 2025 quedó fuera de lo cargado.
+  assert.equal(cal.primerAviso, '2026-03-02')
 })
 
 test('calendario: centavos en la etiqueta y marcas de pago en los días', () => {
@@ -249,4 +254,76 @@ test('notaAvisos: desde el primer aviso', () => {
     'Cuenta los gastos que llegan por avisos del celular desde el 2 de marzo de 2026. Lo que no avisa tu banco no aparece.',
   )
   assert.equal(notaAvisos(null), 'Cuenta los gastos que llegan por avisos del celular. Lo que no avisa tu banco no aparece.')
+})
+
+test('calendario: sin avisos, todo lo anterior a hoy es sin datos', () => {
+  const cal = calendario(base({ movs: [mov({ fecha: '2026-12-20' })] }))
+  assert.deepEqual(lineasDia(dia(cal, '2026-12-17')), ['Sin datos'])
+  assert.deepEqual(lineasDia(dia(cal, '2026-12-18')), ['Sin gastos'])
+  assert.equal(cal.primerAviso, null)
+  // Cualquier aviso (no solo gastos) marca el inicio de los datos.
+  const otro = calendario(base({ movs: [mov({ fecha: '2026-06-01', tipo: 'traspaso', clase: 'pagoTarjeta' })] }))
+  assert.equal(dia(otro, '2026-05-31').estado, 'sinDatos')
+  assert.deepEqual(lineasDia(dia(otro, '2026-06-01')), ['Sin gastos'])
+})
+
+test('marcasTarjetas: un periodo sin nada que pagar no se marca; el siguiente sí', () => {
+  // Corte 3 y límite 18, sin compras: el periodo que vence hoy da 0.
+  const cuentas = [tarjeta('a', { nombre: 'Crédito Demo', corte: 3, limite: 18 })]
+  const pagos = proximosPagos(cuentas, [], '2026-12-18')
+  assert.equal(pagos[0].fechaLimite, '2026-12-18')
+  assert.equal(pagos[0].monto, 0n)
+  const sinPago = periodosSinPago(pagos)
+  assert.deepEqual([...sinPago], ['a|2026-12-18'])
+  const { marcas } = marcasTarjetas(cuentas, '2026-12-18', '2027-01-24', sinPago)
+  assert.equal(marcas.get('2026-12-18'), undefined)
+  assert.deepEqual(marcas.get('2027-01-18'), ['Crédito Demo'])
+  const cal = calendario(base({ cuentas, sinPago }))
+  assert.deepEqual(lineasDia(dia(cal, '2026-12-18')), ['Sin gastos'])
+  assert.deepEqual(dia(cal, '2026-12-18').pagos, [])
+  assert.deepEqual(dia(cal, '2027-01-18').pagos, ['Crédito Demo'])
+})
+
+test('marcasTarjetas: un periodo cubierto por lo anotado del estado de cuenta ya pagado no se marca', () => {
+  const t = tarjeta('a', {
+    nombre: 'Crédito Demo',
+    institucion: 'BBVA',
+    corte: 3,
+    limite: 18,
+    pagosCapturados: [{ corte: '2026-12', fecha: '2026-12-05', monto: '500' }],
+  })
+  // El pago de $500 llegó antes de la fecha límite.
+  const pagoAviso = mov({
+    fecha: '2026-12-10', banco: 'BBVA', tipo: 'traspaso', monto: 500n * M, comercio: '',
+    medio: 'cuenta', clase: 'pagoTarjeta',
+  })
+  const pagos = proximosPagos([t], [pagoAviso], '2026-12-18')
+  assert.equal(pagos[0].fechaLimite, '2026-12-18')
+  assert.equal(pagos[0].monto, 0n)
+  const { marcas } = marcasTarjetas([t], '2026-12-18', '2027-01-24', periodosSinPago(pagos))
+  assert.equal(marcas.get('2026-12-18'), undefined)
+  assert.deepEqual(marcas.get('2027-01-18'), ['Crédito Demo'])
+  // Con algo por pagar, la fecha límite sí se marca.
+  const debe = proximosPagos([t], [], '2026-12-18')
+  assert.equal(debe[0].monto, 500n * M)
+  assert.deepEqual(marcasTarjetas([t], '2026-12-18', '2027-01-24', periodosSinPago(debe)).marcas.get('2026-12-18'), ['Crédito Demo'])
+})
+
+test('marcasSat: sin marca del mes por pagar si no hay nada que pagar o no hay datos', () => {
+  // Diciembre ya terminó (hoy 2 de enero) y da $0: no hay marca el 17 de enero.
+  assert.deepEqual(marcasSat({ month: '2026-12', fechaAlta: '', total: 0n, motivo: null }, '2027-01-02', '2027-02-07', '2027-01-02'), [])
+  // Con algo que pagar sí.
+  assert.deepEqual(marcasSat({ month: '2026-12', fechaAlta: '', total: 10n * M, motivo: null }, '2027-01-02', '2027-02-07', '2027-01-02'), [
+    { fecha: '2027-01-17', aproximada: true },
+  ])
+  // Sin datos del mes: sin marca.
+  assert.deepEqual(marcasSat({ month: '2026-12', fechaAlta: '', total: null, motivo: 'No hay datos para este mes.' }, '2027-01-02', '2027-02-07', '2027-01-02'), [])
+  // En el mes en curso, $0 hasta ahora todavía puede subir: se marca.
+  assert.deepEqual(marcasSat({ month: '2026-12', fechaAlta: '', total: 0n, motivo: null }, '2026-12-18', '2027-01-24', '2026-12-18'), [
+    { fecha: '2027-01-17', aproximada: true },
+  ])
+  // El mes siguiente (aproximado) se queda aunque el actual no tenga nada.
+  assert.deepEqual(marcasSat({ month: '2026-11', fechaAlta: '', total: 0n, motivo: null }, '2026-12-14', '2027-01-24', '2026-12-14'), [
+    { fecha: '2027-01-17', aproximada: true },
+  ])
 })

@@ -18,7 +18,10 @@ const DIAS = [
 ] as const
 const NIVELES = ['Sin gasto', 'Gasto bajo', 'Gasto medio', 'Gasto alto', 'Gasto muy alto']
 
-const etiquetaCompleta = (d: Dia) => [etiquetaDia(d.fecha), ...lineasDia(d)].join('. ')
+// La fecha (con «(hoy)») y, en un día con gasto, su nivel como texto.
+const titulo = (d: Dia) => etiquetaDia(d.fecha) + (d.hoy ? ' (hoy)' : '')
+const nivelTexto = (d: Dia) => (d.estado === 'pasado' && d.monto > 0n ? [NIVELES[d.nivel]] : [])
+const etiquetaCompleta = (d: Dia) => [titulo(d), ...lineasDia(d), ...nivelTexto(d)].join('. ')
 
 function clases(d: Dia, fijado: boolean): string {
   return [
@@ -44,6 +47,9 @@ export function CalendarioGastos({ cal, cuentas }: { cal: Calendario; cuentas: C
   const scroll = useRef<HTMLDivElement>(null)
   const celdas = useRef(new Map<string, HTMLTableCellElement>())
   const mover = useRef(false)
+  // Un toque enfoca la celda: sin esto el tooltip se quedaría encima de la
+  // rejilla (no hay mouseleave), repitiendo el detalle fijo.
+  const toque = useRef(false)
   // En pantallas angostas la rejilla empieza en las semanas más recientes.
   useEffect(() => {
     const el = scroll.current
@@ -140,14 +146,22 @@ export function CalendarioGastos({ cal, cuentas }: { cal: Calendario; cuentas: C
                       tabIndex={activo.s === s && activo.d === d ? 0 : -1}
                       aria-label={etiquetaCompleta(x)}
                       aria-selected={fijado === x.fecha}
-                      onMouseEnter={(e) => mostrar(x, e.currentTarget)}
-                      onMouseLeave={() => setTip(null)}
+                      onPointerEnter={(e) => {
+                        if (e.pointerType === 'mouse') mostrar(x, e.currentTarget)
+                      }}
+                      onPointerLeave={() => setTip(null)}
+                      onPointerDown={(e) => {
+                        toque.current = e.pointerType !== 'mouse'
+                        if (toque.current) setTip(null)
+                      }}
                       onFocus={(e) => {
                         setActivo({ s, d })
-                        mostrar(x, e.currentTarget)
+                        if (!toque.current) mostrar(x, e.currentTarget)
                       }}
                       onBlur={() => setTip(null)}
                       onClick={() => {
+                        if (toque.current) setTip(null)
+                        toque.current = false
                         setActivo({ s, d })
                         setFijado((f) => (f === x.fecha ? null : x.fecha))
                       }}
@@ -178,8 +192,8 @@ export function CalendarioGastos({ cal, cuentas }: { cal: Calendario; cuentas: C
       </div>
       {tip && (
         <div className="g-tip cal-tip" role="tooltip" style={{ left: tip.x, top: tip.y }}>
-          <b>{etiquetaDia(tip.dia.fecha)}</b>
-          {lineasDia(tip.dia).map((l) => (
+          <b>{titulo(tip.dia)}</b>
+          {[...lineasDia(tip.dia), ...nivelTexto(tip.dia)].map((l) => (
             <span key={l}>{l}</span>
           ))}
         </div>
@@ -187,7 +201,7 @@ export function CalendarioGastos({ cal, cuentas }: { cal: Calendario; cuentas: C
       <div className="cal-detalle" aria-live="polite">
         {dia ? (
           <>
-            <h3>{etiquetaDia(dia.fecha)}</h3>
+            <h3>{titulo(dia)}</h3>
             {lineasDia(dia).map((l) => (
               <p key={l} className="fin-line">
                 {l}

@@ -63,12 +63,20 @@ export function nivelesPorCuartil(montos: bigint[]): (monto: bigint) => Nivel {
   return (m) => (m <= 0n ? 0 : m <= q[0] ? 1 : m <= q[1] ? 2 : m <= q[2] ? 3 : 4)
 }
 
+// Las claves `id|fechaLimite` de los periodos sin nada que pagar: los de
+// `proximosPagos` con monto 0 (ya pagados o sin compras). Su fecha límite no se
+// marca, igual que «Por pagar en <mes>» pasa al pago siguiente de esa tarjeta.
+export const periodosSinPago = (pagos: { tarjeta: { id: string }; monto: bigint; fechaLimite: string }[]) =>
+  new Set(pagos.filter((p) => p.monto === 0n).map((p) => p.tarjeta.id + '|' + p.fechaLimite))
+
 // Las fechas límite de cada tarjeta con día de corte y de pago entre `desde` y
-// `hasta` (fecha → nombres); las demás tarjetas se cuentan en `sinDiaDePago`.
+// `hasta` (fecha → nombres), menos las de `sinPago` (ver `periodosSinPago`);
+// las demás tarjetas se cuentan en `sinDiaDePago`.
 export function marcasTarjetas(
   cuentas: Cuenta[],
   desde: string,
   hasta: string,
+  sinPago: Set<string> = new Set(),
 ): { marcas: Map<string, string[]>; sinDiaDePago: number } {
   const marcas = new Map<string, string[]>()
   let sinDiaDePago = 0
@@ -78,7 +86,10 @@ export function marcasTarjetas(
       sinDiaDePago++
       continue
     }
-    for (const f of fechasLimiteEntre(t, desde, hasta)) marcas.set(f, [...(marcas.get(f) ?? []), t.nombre])
+    for (const f of fechasLimiteEntre(t, desde, hasta)) {
+      if (sinPago.has(t.id + '|' + f)) continue
+      marcas.set(f, [...(marcas.get(f) ?? []), t.nombre])
+    }
   }
   return { marcas, sinDiaDePago }
 }
@@ -88,22 +99,37 @@ export type PagoSat = {
   month: string
   receipt?: Receipt
   fechaAlta: string
+  // Lo que da `useProximoPago` para ese mes: `summary.total` y `reason`. Sin
+  // marca si hay motivo (sin datos del mes) o si el total es $0 en un mes que
+  // ya terminó (saldo a favor o nada que pagar); en el mes en curso el total
+  // aún puede subir, así que se marca.
+  total?: bigint | null
+  motivo?: string | null
 }
 
 // Los pagos al SAT entre `desde` y `hasta`: el del mes de `useProximoPago`
 // (fecha del acuse o, sin ella, el 17 del mes siguiente, `aproximada`) y el del
 // mes que sigue, que puede caer en la ventana (dos días 17). Ese otro mes aún
 // no termina, así que no tiene acuse. Sin marca si el mes es anterior a la
-// fecha de alta o si su acuse ya está pagado (`satPagado`).
-export function marcasSat(sat: PagoSat, desde: string, hasta: string): { fecha: string; aproximada: boolean }[] {
+// fecha de alta, si su acuse ya está pagado (`satPagado`) o, solo el de
+// `useProximoPago`, si no hay nada que pagar (ver `PagoSat`). `hoy` dice si
+// ese mes sigue en curso.
+export function marcasSat(
+  sat: PagoSat,
+  desde: string,
+  hasta: string,
+  hoy: string = desde,
+): { fecha: string; aproximada: boolean }[] {
   const siguiente = defaultDue(sat.month).slice(0, 7)
   const out: { fecha: string; aproximada: boolean }[] = []
   const meses: [string, Receipt | undefined][] = [
     [sat.month, sat.receipt],
     [siguiente, undefined],
   ]
+  const nadaQuePagar = !!sat.motivo || (sat.total === 0n && sat.month < hoy.slice(0, 7))
   for (const [month, receipt] of meses) {
     if (antesDeAlta(month, sat.fechaAlta)) continue
+    if (month === sat.month && nadaQuePagar) continue
     if (receipt && satPagado(receipt)) continue
     const fecha = receipt?.dueDate || defaultDue(month)
     if (fecha >= desde && fecha <= hasta) out.push({ fecha, aproximada: !receipt?.dueDate })
@@ -113,7 +139,8 @@ export function marcasSat(sat: PagoSat, desde: string, hasta: string): { fecha: 
 
 export type Dia = {
   fecha: string
-  // `pasado` incluye hoy; `sinDatos`, un día antes de los avisos cargados.
+  // `pasado` incluye hoy; `sinDatos`, un día antes de los avisos cargados o
+  // del primer aviso.
   estado: 'pasado' | 'futuro' | 'sinDatos'
   hoy: boolean
   monto: bigint
@@ -135,28 +162,36 @@ export type Calendario = {
 }
 
 // Todo el calendario. `cargadoDesde` (AAAA-MM-DD) es el primer día de los
-// avisos cargados; las marcas de pago van de hoy al último día de la rejilla.
+// avisos cargados; un día anterior a él o al primer aviso cargado es «Sin
+// datos» (sin avisos, hoy es el primer día con datos). Las marcas de pago van
+// de hoy al último día de la rejilla; `sinPago`, de `periodosSinPago`.
 export function calendario(o: {
   hoy: string
   movs: Movimiento[]
   cargadoDesde: string
   cuentas: Cuenta[]
   sat: PagoSat | null
+  sinPago?: Set<string>
 }): Calendario {
   const fechas = rejilla(o.hoy)
   const desde = fechas[0][0]
   const hasta = fechas[fechas.length - 1][6]
   const gastos = gastosPorDia(o.movs, desde > o.cargadoDesde ? desde : o.cargadoDesde, o.hoy)
   const nivel = nivelesPorCuartil([...gastos.values()].map((g) => g.monto))
-  const { marcas, sinDiaDePago } = marcasTarjetas(o.cuentas, o.hoy, hasta)
-  const sat = new Map((o.sat ? marcasSat(o.sat, o.hoy, hasta) : []).map((s) => [s.fecha, s]))
+  const { marcas, sinDiaDePago } = marcasTarjetas(o.cuentas, o.hoy, hasta, o.sinPago)
+  const sat = new Map((o.sat ? marcasSat(o.sat, o.hoy, hasta, o.hoy) : []).map((s) => [s.fecha, s]))
+  const primerAviso = o.movs.reduce<string | null>(
+    (p, m) => (m.fecha < o.cargadoDesde || m.fecha > o.hoy || (p !== null && p <= m.fecha) ? p : m.fecha),
+    null,
+  )
+  const inicioDatos = primerAviso ?? o.hoy
   const semanas = fechas.map((semana) =>
     semana.map((fecha): Dia => {
       const g = gastos.get(fecha)
       const s = sat.get(fecha)
       return {
         fecha,
-        estado: fecha > o.hoy ? 'futuro' : fecha < o.cargadoDesde ? 'sinDatos' : 'pasado',
+        estado: fecha > o.hoy ? 'futuro' : fecha < inicioDatos ? 'sinDatos' : 'pasado',
         hoy: fecha === o.hoy,
         monto: g?.monto ?? 0n,
         gastos: g?.gastos ?? [],
@@ -173,7 +208,6 @@ export function calendario(o: {
     if (ultimo?.mes === mes) ultimo.semanas++
     else meses.push({ mes, etiqueta: MESES[+mes.slice(5, 7) - 1], columna, semanas: 1 })
   })
-  const primerAviso = o.movs.reduce<string | null>((p, m) => (p === null || m.fecha < p ? m.fecha : p), null)
   return { semanas, meses, desde, hasta, sinDiaDePago, primerAviso }
 }
 

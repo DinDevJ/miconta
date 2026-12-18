@@ -45,7 +45,7 @@ import {
 } from './finanzas'
 import { aCentavos } from './flujo'
 import { CalendarioGastos } from './Calendario'
-import { calendario, mesInicialAvisos, type Calendario } from './calendario'
+import { calendario, mesInicialAvisos, periodosSinPago, type Calendario } from './calendario'
 import { fullDate, lastMonths, mesMenos, pesos } from './inicio'
 import { Modal } from './ImportDialog'
 import { InsigniaBanco } from './InsigniaBanco'
@@ -1022,15 +1022,24 @@ export function Finanzas({
     monto: pesos(c.monto),
   }))
   const serie = evolucion(finanzas, desdePrimerSaldo(finanzas, lastMonths(mes, 12)))
-  // Las marcas del SAT esperan a que se sepa si su acuse ya está pagado.
+  // Las marcas del SAT esperan a que se sepa si su acuse ya está pagado. Un
+  // periodo de tarjeta ya pagado o sin compras (monto 0, el mismo criterio que
+  // «Por pagar en <mes>») no se marca.
   const cal = calendario({
     hoy,
     movs: mov.movimientos,
     cargadoDesde: desde + '-01',
     cuentas: finanzas.cuentas,
+    sinPago: periodosSinPago(sobres.tarjetas),
     sat:
       pago.state === 'listo'
-        ? { month: pago.month, receipt: pago.receipt, fechaAlta: settings.fechaAlta }
+        ? {
+            month: pago.month,
+            receipt: pago.receipt,
+            fechaAlta: settings.fechaAlta,
+            total: pago.summary.total,
+            motivo: pago.reason,
+          }
         : null,
   })
   // Each change is applied to the finanzas stored now (see `saveFinanzas`).
