@@ -2864,8 +2864,15 @@ dialog .modal-head h2 {
   font-size: 0.84rem;
 }
 .fin-saldo {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
   font-weight: 650;
   white-space: nowrap;
+}
+.fin-name small.fin-aviso {
+  color: var(--warn);
+  font-weight: 600;
 }
 .fin-actions {
   display: flex;
@@ -2890,6 +2897,13 @@ dialog .modal-head h2 {
 }
 .fin-grupo > label:not(:first-child) {
   margin-left: 16px;
+}
+.fin-grupo-titulo {
+  margin: 0;
+  font-size: 0.95rem;
+}
+.fin-grupo > .fin-grupo-titulo ~ label {
+  margin-left: 0;
 }
 .fin-inst {
   font-weight: 400;
@@ -2952,6 +2966,30 @@ dialog .modal-head h2 {
   margin: 0;
   font-weight: 650;
   overflow-wrap: anywhere;
+}
+/* Debo en total: deuda por tarjeta y Tengo / Debo / Neto */
+.debo-monto {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.debo-neto {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin: 4px 0 0;
+  padding-top: 10px;
+  width: 100%;
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+}
+.debo-neto b {
+  color: var(--ink);
+  font-weight: 650;
+}
+.debo-neto b.debo-negativo {
+  color: var(--bad);
 }
 /* Sin span ocupaba una sola de las 12 columnas de .inicio-grid (aplastada). */
 .tarjetas-inicio {

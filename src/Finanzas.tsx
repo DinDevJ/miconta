@@ -11,6 +11,8 @@ import {
 } from 'lucide-react'
 import { loadSettings, saveFinanzas } from './api'
 import { refreshCierre } from './Cierre'
+import { CHIP_ESTADO, DeboCard } from './DeboCard'
+import { encabezado } from './deuda'
 import {
   agrupar,
   alcance,
@@ -18,9 +20,12 @@ import {
   conReparto,
   conSaldos,
   CuentaBorrada,
+  cuentaError,
   desdePrimerSaldo,
   editarCuenta,
   evolucion,
+  normalizarRendimiento,
+  pierdeHistorial,
   repartoError,
   resumen,
   saldoCuentaError,
@@ -32,16 +37,18 @@ import {
   type Finanzas as Datos,
   type Reparto,
 } from './finanzas'
-import { fullDate, lastMonths, pesos } from './inicio'
+import { aCentavos } from './flujo'
+import { fullDate, lastMonths, mesMenos, pesos } from './inicio'
 import { Modal } from './ImportDialog'
 import { Movimientos } from './Movimientos'
 import { resumenMovimientos } from './movimientos'
 import { message, money, monthLabel, today, units } from './model'
+import { estimados, type Estimado } from './rendimiento'
 import { comparacionMotivo, esProvisional, moneyOr } from './saldo'
 import type { Settings } from './settings'
 import { cargaSobres, chipVencimiento, mensajeAvisos, pagosVisibles, sobresDelMes } from './sobres'
 import { ayudaTarjetas, type proximosPagos } from './tarjetas'
-import { useMovimientosRecientes } from './useMovimientos'
+import { useMovimientosRango } from './useMovimientos'
 import { useProximoPago } from './useProximoPago'
 
 const Evolucion = lazy(() =>
@@ -52,13 +59,23 @@ const GastosCategoria = lazy(() =>
   import('./Graficas').then((m) => ({ default: m.GastosCategoria })),
 )
 
-const mxn = (v: bigint) => money(v, 'MXN')
+// Los saldos estimados traen millonésimas: se muestran al centavo.
+const mxn = (v: bigint) => money(aCentavos(v), 'MXN')
 const monthName = (m: string) => monthLabel(m).split(' de ')[0]
 const cuentas = (n: number) => n + ' ' + (n === 1 ? 'cuenta' : 'cuentas')
 
 // Set aside for taxes against the next SAT payment, the same amount Inicio
-// shows. No comparison while that amount is unknown or already paid.
-function ImpuestosCard({ settings, impuestos }: { settings: Settings; impuestos: bigint }) {
+// shows. No comparison while that amount is unknown or already paid. The
+// amount is the captured one; `desactualizado` when its pocket's estimate is.
+function ImpuestosCard({
+  settings,
+  impuestos,
+  desactualizado,
+}: {
+  settings: Settings
+  impuestos: bigint
+  desactualizado: boolean
+}) {
   const { month, state, summary, ongoing, reason } = useProximoPago(settings)
   const marcadas = settings.finanzas.cuentas.some((c) => c.impuestos)
   const motivo = comparacionMotivo(summary, settings.regimen === '626', reason)
@@ -73,6 +90,7 @@ function ImpuestosCard({ settings, impuestos }: { settings: Settings; impuestos:
         Apartado para impuestos
       </h2>
       <div className="fin-amount num">{mxn(impuestos)}</div>
+      {desactualizado && <span className="chip warn">desactualizado</span>}
       <p className="fin-line">
         Próximo pago al SAT · {monthName(month)}:{' '}
         <b className="num">{motivo ? '—' : moneyOr(summary.total, '—')}</b>
@@ -142,9 +160,12 @@ function CuentaDialog({
           corte: cuenta.corte,
           limite: cuenta.limite,
           operacion: cuenta.operacion,
+          rendimiento: cuenta.rendimiento,
         }
       : nueva(),
   )
+  // Lo tecleado en "Rendimiento anual (%)"; se valida al guardar.
+  const [tasa, setTasa] = useState(cuenta?.rendimiento === undefined ? '' : String(cuenta.rendimiento))
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   const madres = finanzas.cuentas.filter((c) => c.tipo === 'cuenta' && c.id !== cuenta?.id)
@@ -154,12 +175,22 @@ function CuentaDialog({
   }
   async function submit(e: FormEvent) {
     e.preventDefault()
+    const r = datos.tipo === 'tarjeta' ? null : normalizarRendimiento(tasa)
+    // NaN no es un rendimiento válido: `cuentaError` da el mensaje del campo.
+    const final: DatosCuenta = { ...datos, rendimiento: r === null ? undefined : r === 'invalido' ? NaN : r }
+    if (r === 'invalido') {
+      const otras = finanzas.cuentas.filter((c) => c.id !== cuenta?.id)
+      return setError(cuentaError(final, otras, cuenta?.nombre) ?? '')
+    }
+    // Al cambiar hacia o desde tarjeta se borran sus saldos (y sus compras a meses).
+    const confirmar = 'Se borrarán los saldos de esta cuenta. ¿Continuar?'
+    if (cuenta && pierdeHistorial(cuenta, final.tipo) && !window.confirm(confirmar)) return
     setBusy(true)
     setError('')
     try {
       // Validated against the stored data: errors come from these functions.
       const id = cuenta?.id ?? crypto.randomUUID()
-      await store((f) => (cuenta ? editarCuenta(f, id, datos) : conCuenta(f, id, datos)))
+      await store((f) => (cuenta ? editarCuenta(f, id, final) : conCuenta(f, id, final)))
       close()
     } catch (err) {
       if (err instanceof CuentaBorrada) return void (await borrada(err.message))
@@ -269,6 +300,20 @@ function CuentaDialog({
           )}
           {datos.tipo !== 'tarjeta' && (
             <>
+              <label>
+                Rendimiento anual (%)
+                <input
+                  inputMode="decimal"
+                  maxLength={8}
+                  placeholder="13.5"
+                  value={tasa}
+                  onChange={(e) => {
+                    setTasa(e.target.value)
+                    setError('')
+                  }}
+                />
+                <small className="help">Opcional. La tasa que te da tu banco; vacío si no rinde.</small>
+              </label>
               <label className="check fin-check">
                 <input
                   type="checkbox"
@@ -316,6 +361,8 @@ function CuentaDialog({
 
 const APARTE =
   'Escribe el saldo disponible, sin contar tus cajitas o apartados; esos van aparte.'
+const DEUDA =
+  'Lo que debes en total en esta tarjeta, incluyendo lo que falta de tus compras a meses.'
 
 function SaldosDialog({
   finanzas,
@@ -332,21 +379,21 @@ function SaldosDialog({
     [errores, setErrores] = useState<Record<string, string>>({}),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
-  // Una tarjeta no lleva saldo: lo que debes sale de los avisos.
-  const sinTarjetas = finanzas.cuentas.filter((c) => c.tipo !== 'tarjeta')
-  const grupos = agrupar(sinTarjetas)
+  // El saldo de una tarjeta es su deuda: van en su propio grupo.
+  const tarjetas = finanzas.cuentas.filter((c) => c.tipo === 'tarjeta')
+  const grupos = agrupar(finanzas.cuentas.filter((c) => c.tipo !== 'tarjeta'))
   const campoId = (c: Cuenta) => 'saldo-' + c.id
   async function submit(e: FormEvent) {
     e.preventDefault()
     // Each wrong amount is shown under its own field, naming the account,
     // and the first one gets the focus.
     const malos: Record<string, string> = {}
-    for (const c of sinTarjetas) {
+    for (const c of finanzas.cuentas) {
       const problema = saldoCuentaError(c.nombre, montos[c.id] ?? '')
       if (problema) malos[c.id] = problema
     }
     setErrores(malos)
-    const primera = sinTarjetas.find((c) => malos[c.id])
+    const primera = finanzas.cuentas.find((c) => malos[c.id])
     if (primera) {
       const input = document.getElementById(campoId(primera))
       input?.focus()
@@ -363,7 +410,7 @@ function SaldosDialog({
       setBusy(false)
     }
   }
-  const campo = (c: Cuenta, madre: boolean) => {
+  const campo = (c: Cuenta, ayuda: string | null) => {
     const ultimo = ultimoSaldo(c, mes)
     return (
       <label key={c.id}>
@@ -390,7 +437,7 @@ function SaldosDialog({
             {errores[c.id]}
           </small>
         )}
-        {madre && <small className="help">{APARTE}</small>}
+        {ayuda && <small className="help">{ayuda}</small>}
         <small className="help">
           {ultimo
             ? 'Último: ' + mxn(units(ultimo.monto)) + ' de ' + monthLabel(ultimo.mes)
@@ -421,10 +468,18 @@ function SaldosDialog({
           </label>
           {grupos.map(({ cuenta, apartados }) => (
             <div className="fin-grupo" key={cuenta.id}>
-              {campo(cuenta, apartados.length > 0)}
-              {apartados.map((a) => campo(a, false))}
+              {campo(cuenta, apartados.length > 0 ? APARTE : null)}
+              {apartados.map((a) => campo(a, null))}
             </div>
           ))}
+          {tarjetas.length > 0 && (
+            <div className="fin-grupo" role="group" aria-labelledby="saldos-tarjetas">
+              <h3 id="saldos-tarjetas" className="fin-grupo-titulo">
+                Tarjetas de crédito
+              </h3>
+              {tarjetas.map((t) => campo(t, DEUDA))}
+            </div>
+          )}
           {error && (
             <p role="alert" className="error">
               {error}
@@ -775,7 +830,15 @@ export function Finanzas({
     [error, setError] = useState('')
   const r = resumen(finanzas, mes)
   const hoy = today()
-  const mov = useMovimientosRecientes(mes, settings)
+  // Una sola fuente de avisos (13 meses) para tarjetas, sobres, gastos, deuda
+  // y saldos estimados: el emparejamiento es el mismo en todas partes.
+  const mov = useMovimientosRango(mesMenos(mes, 12), mes, settings)
+  const listo = mov.state === 'listo'
+  const enc = encabezado(finanzas, mov.movimientos, hoy)
+  const est = estimados(finanzas, mov.movimientos, hoy)
+  const deudas = new Map(enc.tarjetas.map((d) => [d.tarjeta.id, d]))
+  const impuestosDesactualizado =
+    listo && finanzas.cuentas.some((c) => c.impuestos && est.get(c.id)?.estado === 'desactualizado')
   const pago = useProximoPago(settings)
   const sobres = sobresDelMes({
     cuentas: finanzas.cuentas,
@@ -823,8 +886,25 @@ export function Finanzas({
       setBusy(false)
     }
   }
+  // Cuentas y apartados muestran su saldo estimado (o el capturado) con chip;
+  // las tarjetas, su deuda. Mientras cargan los avisos, solo lo capturado.
+  const saldoFila = (c: Cuenta) => {
+    const ultimo = ultimoSaldo(c, mes)
+    if (!listo) return <b className="num">{ultimo ? mxn(units(ultimo.monto)) : '—'}</b>
+    const calculado: { monto: bigint | null; estado: Estimado['estado'] | 'sinCaptura' } | undefined =
+      c.tipo === 'tarjeta' ? deudas.get(c.id) : est.get(c.id)
+    if (!calculado || calculado.monto === null || calculado.estado === 'sinCaptura')
+      return <b className="num">—</b>
+    return (
+      <>
+        <b className="num">{mxn(calculado.monto)}</b>
+        <span className={'chip ' + CHIP_ESTADO[calculado.estado]}>{calculado.estado}</span>
+      </>
+    )
+  }
   const fila = (c: Cuenta, apartados: number) => {
     const ultimo = ultimoSaldo(c, mes)
+    const e = listo ? est.get(c.id) : undefined
     return (
       <div className="fin-row">
         <div className="fin-name">
@@ -837,6 +917,13 @@ export function Finanzas({
                 ? monthLabel(ultimo.mes) + ', capturado el ' + fullDate(ultimo.fecha)
                 : 'Sin saldo todavía'}
           </small>
+          {c.rendimiento !== undefined && (
+            <small>
+              {c.rendimiento}% anual
+              {e && e.rendimientoMes > 0n && ' · +' + mxn(e.rendimientoMes) + ' este mes'}
+            </small>
+          )}
+          {e?.enCero && <small className="fin-aviso">Actualiza el saldo de {c.nombre}</small>}
           {(c.tipo !== 'cuenta' || c.impuestos || c.operacion) && (
             <span className="fin-chips">
               {c.tipo === 'apartado' && <span className="chip brand">Apartado</span>}
@@ -846,9 +933,7 @@ export function Finanzas({
             </span>
           )}
         </div>
-        <b className="fin-saldo num">
-          {c.tipo === 'tarjeta' ? '' : ultimo ? mxn(units(ultimo.monto)) : '—'}
-        </b>
+        <div className="fin-saldo">{saldoFila(c)}</div>
         <div className="fin-actions">
           <button
             className="icon"
@@ -909,6 +994,7 @@ export function Finanzas({
         </section>
       ) : (
         <div className="fin-grid">
+          <DeboCard datos={enc} carga={{ state: mov.state, error: mov.error }} />
           <section className="card fin-card" aria-labelledby="fin-total">
             <h2 id="fin-total">
               <Wallet size={18} />
@@ -928,7 +1014,7 @@ export function Finanzas({
             <div className="fin-amount num">{mxn(r.apartados)}</div>
             <p className="fin-line">Cajitas y apartados, ya incluidos en el total</p>
           </section>
-          <ImpuestosCard settings={settings} impuestos={r.impuestos} />
+          <ImpuestosCard settings={settings} impuestos={r.impuestos} desactualizado={impuestosDesactualizado} />
           <TarjetasCard
             pagos={sobres.tarjetas}
             ayuda={ayudaTarjetas(finanzas.cuentas)}
@@ -979,7 +1065,7 @@ export function Finanzas({
           </section>
         </div>
       )}
-      {/* A correction also reloads the notices behind Sobres, Tarjetas and Gastos. */}
+      {/* A correction also reloads the notices behind Debo, saldos, Sobres, Tarjetas and Gastos. */}
       <Movimientos settings={settings} saved={saved} cambio={mov.recargar} cuentas={finanzas.cuentas} />
       {editing && (
         <CuentaDialog

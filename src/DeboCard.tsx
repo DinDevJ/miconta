@@ -1,0 +1,115 @@
+import { Scale } from 'lucide-react'
+import type { encabezado, DeudaTarjeta } from './deuda'
+import { aCentavos } from './flujo'
+import { money, today } from './model'
+import { chipVencimiento, mensajeAvisos } from './sobres'
+import { proximosPagos } from './tarjetas'
+
+// Los estimados traen millonésimas: se muestran al centavo.
+const mxn = (v: bigint) => money(aCentavos(v), 'MXN')
+const diaMes = (f: string) =>
+  new Date(f + 'T12:00:00Z').toLocaleDateString('es-MX', { day: 'numeric', month: 'long', timeZone: 'UTC' })
+
+// El chip de un saldo calculado: siempre con texto, nunca solo color.
+export const CHIP_ESTADO = { capturado: 'plain', estimado: 'brand', desactualizado: 'warn' } as const
+
+function Fila({ d, pago }: { d: DeudaTarjeta; pago?: { fechaLimite: string; dias: number } }) {
+  const chip = pago ? chipVencimiento(pago.dias) : null
+  return (
+    <li>
+      <div>
+        <b>
+          {d.tarjeta.nombre}
+          {d.tarjeta.terminacion && <small> ·· {d.tarjeta.terminacion}</small>}
+        </b>
+        {d.estado === 'sinCaptura' || d.monto === null ? (
+          <span className="fin-line">Sin deuda capturada</span>
+        ) : (
+          <span className="fin-line debo-monto">
+            <b className="num">{mxn(d.monto)}</b>
+            <span className={'chip ' + CHIP_ESTADO[d.estado]}>{d.estado}</span>
+          </span>
+        )}
+        {d.monto !== null && d.aMeses > 0n && (
+          <small className="help">(de eso, {mxn(d.aMeses)} a meses por facturar)</small>
+        )}
+        {d.estado === 'desactualizado' && (
+          <small className="help">Pagaste tu tarjeta: actualiza tus saldos</small>
+        )}
+        {d.sinAvisos && <small className="help">Sin avisos de compras de esta tarjeta</small>}
+        {pago && <span className="fin-line">Pagar antes del {diaMes(pago.fechaLimite)}</span>}
+      </div>
+      {chip && pago && <span className={'chip ' + (pago.dias < 0 ? 'bad' : 'warn')}>{chip}</span>}
+    </li>
+  )
+}
+
+// "Debo en total" arriba de Finanzas: la deuda de cada tarjeta (capturada o
+// estimada con los avisos) y Tengo / Debo / Neto. Sin los avisos cargados no
+// muestra cifras: cambiarían al llegar.
+export function DeboCard({
+  datos,
+  carga,
+}: {
+  datos: ReturnType<typeof encabezado>
+  carga: { state: 'cargando' | 'listo' | 'error'; error: string }
+}) {
+  const { state } = carga
+  // La fecha de pago no depende de los avisos: solo de corte y límite.
+  const pagos = new Map(
+    proximosPagos(
+      datos.tarjetas.map((d) => d.tarjeta),
+      [],
+      today(),
+    ).map((p) => [p.tarjeta.id, p]),
+  )
+  return (
+    <section className="card fin-card fin-wide debo" aria-labelledby="fin-debo">
+      <h2 id="fin-debo">
+        <Scale size={18} />
+        Debo en total
+      </h2>
+      {state !== 'listo' ? (
+        <p className={state === 'error' ? 'error' : 'quiet'} role={state === 'error' ? 'alert' : 'status'}>
+          {mensajeAvisos(state, carga.error)}
+        </p>
+      ) : (
+        <>
+          <div className="fin-amount num">{mxn(datos.debo)}</div>
+          {datos.tarjetas.length > 0 && (
+            <ul className="tarjetas">
+              {datos.tarjetas.map((d) => (
+                <Fila key={d.tarjeta.id} d={d} pago={pagos.get(d.tarjeta.id)} />
+              ))}
+            </ul>
+          )}
+          {datos.sinCaptura > 0 && (
+            <p className="hint">
+              {datos.sinCaptura === 1 ? '1 tarjeta' : datos.sinCaptura + ' tarjetas'} sin deuda capturada
+            </p>
+          )}
+          <p className="debo-neto">
+            <span>
+              Tengo <b className="num">{mxn(datos.tengo)}</b>
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              Debo <b className="num">{mxn(datos.debo)}</b>
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              {/* `money` pone el signo − en el texto, no solo el color. */}
+              Neto <b className={'num' + (datos.neto < 0n ? ' debo-negativo' : '')}>{mxn(datos.neto)}</b>
+            </span>
+          </p>
+          {datos.incompleto && <p className="hint">Tengo incompleto: actualiza tus saldos</p>}
+          {datos.generan30d > 0n && (
+            <p className="fin-line">
+              Tus cajitas te generan <b className="num">~{mxn(datos.generan30d)}</b> al mes
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
