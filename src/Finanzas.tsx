@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react'
 import {
   CreditCard,
   Landmark,
@@ -15,6 +15,7 @@ import { CHIP_ESTADO, DeboCard, SIN_AJUSTES } from './DeboCard'
 import { PendientesCajita } from './PendientesCajita'
 import { cajitasNu, pendientesCajita } from './cajitas'
 import { encabezado } from './deuda'
+import { destinoPendiente } from './enlace'
 import {
   agrupar,
   alcance,
@@ -820,9 +821,15 @@ function GastosCard({
 export function Finanzas({
   settings,
   saved,
+  enfocar,
+  enfocado,
 }: {
   settings: Settings
   saved: (s: Settings) => void
+  // El pendiente de cajita que pidió la notificación (`?pendiente=`); al
+  // atenderlo se avisa con `enfocado`, una sola vez.
+  enfocar?: string
+  enfocado?: () => void
 }) {
   const finanzas = settings.finanzas
   const mes = today().slice(0, 7)
@@ -850,6 +857,23 @@ export function Finanzas({
   const ultimaCajita = mov.movimientos
     .filter((m) => m.clase === 'cajita' && m.cajita)
     .sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : 0))[0]?.cajita
+  // El enlace se atiende cuando los avisos ya cargaron: se enfoca el
+  // formulario del pendiente o se avisa que ya está registrado.
+  const [destacado, setDestacado] = useState<string | null>(null),
+    [registrado, setRegistrado] = useState(false)
+  const conAviso = pendientes.filter((m) => mov.avisos.some((a) => a.id === m.id))
+  useEffect(() => {
+    if (!listo || !enfocar) return
+    if (destinoPendiente(enfocar, conAviso) === 'enfocar') {
+      setDestacado(enfocar)
+      setRegistrado(false)
+    } else {
+      setDestacado(null)
+      setRegistrado(true)
+    }
+    enfocado?.()
+    // Solo cuando llega el enlace o terminan de cargar los avisos.
+  }, [listo, enfocar])
   const msiTarjeta = finanzas.cuentas.find((c) => c.id === msiDe && c.tipo === 'tarjeta') ?? null
   const deudas = new Map(enc.tarjetas.map((d) => [d.tarjeta.id, d]))
   const impuestosDesactualizado =
@@ -999,6 +1023,11 @@ export function Finanzas({
           {error}
         </p>
       )}
+      {registrado && (
+        <p role="status" className="notice">
+          Ese movimiento ya está registrado.
+        </p>
+      )}
       {finanzas.cuentas.length === 0 ? (
         <section className="card empty">
           <span className="empty-icon">
@@ -1021,6 +1050,7 @@ export function Finanzas({
             avisos={mov.avisos}
             cajitas={cajitasNu(finanzas)}
             ultimaCajita={ultimaCajita}
+            enfocar={destacado ?? undefined}
             cambio={() => {
               mov.recargar()
               setContestadas((n) => n + 1)

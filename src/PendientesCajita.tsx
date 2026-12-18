@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { PiggyBank } from 'lucide-react'
 import { corregirMovimiento, responderCajita } from './api'
 import { normalizarMonto, type Cuenta } from './finanzas'
@@ -12,12 +12,14 @@ function Pendiente({
   aviso,
   cajitas,
   ultimaCajita,
+  destacado,
   cambio,
 }: {
   m: Movimiento
   aviso: Aviso
   cajitas: Cuenta[]
   ultimaCajita?: string
+  destacado: boolean
   cambio: () => void
 }) {
   const [monto, setMonto] = useState(''),
@@ -26,6 +28,13 @@ function Pendiente({
     ),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
+  // El que abrió la notificación: se centra y el cursor queda en Monto.
+  const campo = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (!destacado) return
+    campo.current?.focus()
+    campo.current?.scrollIntoView({ block: 'center' })
+  }, [destacado])
   async function hacer(accion: () => Promise<unknown>) {
     setBusy(true)
     setError('')
@@ -47,9 +56,10 @@ function Pendiente({
     void hacer(() => responderCajita(aviso, { monto: normal, cuentaId }))
   }
   return (
-    <li>
+    <li className={destacado ? 'pend-destacado' : undefined}>
       <form onSubmit={guardar}>
         <fieldset disabled={busy} className="fin-form pend-caja">
+          {destacado && <span className="chip brand">Este es el que tocaste</span>}
           <b>
             {m.direccion === 'salida' ? 'Sacaste dinero de' : 'Agregaste dinero a'} una cajita de Nu ·{' '}
             {fechaLarga(m.fecha)}
@@ -58,6 +68,8 @@ function Pendiente({
             <label>
               Monto
               <input
+                id={'pend-' + m.id}
+                ref={campo}
                 inputMode="decimal"
                 placeholder="1,000.50"
                 value={monto}
@@ -108,12 +120,15 @@ export function PendientesCajita({
   avisos,
   cajitas,
   ultimaCajita,
+  enfocar,
   cambio,
 }: {
   pendientes: Movimiento[]
   avisos: Aviso[]
   cajitas: Cuenta[]
   ultimaCajita?: string
+  // Id del pendiente que pidió la notificación.
+  enfocar?: string
   cambio: () => void
 }) {
   const filas = pendientes.flatMap((m) => {
@@ -139,6 +154,7 @@ export function PendientesCajita({
             aviso={aviso}
             cajitas={cajitas}
             ultimaCajita={ultimaCajita}
+            destacado={enfocar === m.id}
             cambio={cambio}
           />
         ))}

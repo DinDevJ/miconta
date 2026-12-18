@@ -9,6 +9,9 @@
 // Con inicio, finanzas o configuración también captura `fallas-<vista>-<tamaño>.png`
 // con la lectura de avisos fallando: ninguna cifra de tarjetas y el error a la vista.
 // Con SIN_EXTRANJERO=1 los datos no traen gastos del extranjero.
+// `pendiente` abre el enlace de la notificación (`/?pendiente=<id>`) sin sesión,
+// inicia sesión y comprueba que el formulario de ese aviso de cajita tiene el foco;
+// `pendiente-registrado` abre el de un aviso ya respondido.
 // Falla (código ≠ 0) si la consola registra una violación de CSP o un error.
 import { createServer } from 'node:http'
 import { spawnSync } from 'node:child_process'
@@ -108,7 +111,7 @@ const servidor = createServer((req, res) => {
 await new Promise((ok) => servidor.listen(0, '127.0.0.1', ok))
 const origen = `http://127.0.0.1:${servidor.address().port}`
 
-const vistas = ['acceso', 'inicio', 'mensual', 'anual', 'finanzas', 'configuracion']
+const vistas = ['acceso', 'inicio', 'mensual', 'anual', 'finanzas', 'configuracion', 'pendiente', 'pendiente-registrado']
 const elegidas = modoCifras ? [] : pedidas.length ? pedidas.flatMap((p) => p.split(',').filter(Boolean)) : vistas
 for (const v of elegidas) if (!vistas.includes(v)) throw new Error(`Vista desconocida: ${v}`)
 const temas = ['claro', 'oscuro']
@@ -120,6 +123,14 @@ const lista = acuses(hoy)
 // Veces que la app guardó preferencias (PATCH /account/prefs); cada página
 // guarda su propia copia en `simular`, así que guardar funciona y no se cuela a otra captura.
 let guardados = 0
+
+// Los avisos de cajita de datos.mjs: el pendiente (sin respuesta) y uno respondido.
+const deCajita = avisos(hoy)
+  .map((r) => ({ id: r.$id, p: JSON.parse(r.payload) }))
+  .filter(({ p }) => /cajita/i.test(p.titulo))
+const idPendiente = deCajita.find(({ p }) => !p.cajita)?.id
+const idRespondido = deCajita.find(({ p }) => p.cajita)?.id
+if (!idPendiente || !idRespondido) throw new Error('datos.mjs no trae un aviso de cajita pendiente y uno respondido')
 
 function consulta(url, tabla) {
   // El SDK manda queries[0], queries[1]…
@@ -168,6 +179,11 @@ async function simular(page, sesion, { fallarAvisos = false } = {}) {
     if (ruta === '/account' && req.method() === 'GET')
       return sesion ? json(route, 200, { ...usuario, prefs }) : json(route, 401, { message: 'No hay sesión', code: 401, type: 'general_unauthorized_scope' })
     if (ruta === '/account/prefs' && req.method() === 'GET') return json(route, 200, prefs)
+    // Iniciar sesión con cualquier correo y contraseña falsos.
+    if (ruta === '/account/sessions/email' && req.method() === 'POST') {
+      sesion = true
+      return json(route, 201, { $id: 'sesion-demo', userId: usuario.$id })
+    }
     if (ruta === '/account/prefs' && req.method() === 'PATCH') {
       prefs = structuredClone(req.postDataJSON().prefs)
       guardados++
@@ -213,6 +229,18 @@ async function simular(page, sesion, { fallarAvisos = false } = {}) {
 }
 
 async function abrir(page, vista) {
+  if (vista === 'pendiente' || vista === 'pendiente-registrado') {
+    const id = vista === 'pendiente' ? idPendiente : idRespondido
+    await page.goto(origen + '/?pendiente=' + id)
+    // El enlace de la notificación con la sesión cerrada: primero el login.
+    if (vista === 'pendiente') {
+      await page.getByLabel('Correo electrónico').fill('demo@ejemplo.test', { timeout: 10000 })
+      await page.getByLabel('Contraseña').fill('contrasena-demo')
+      await page.getByRole('button', { name: 'Iniciar sesión' }).click()
+    }
+    await page.getByRole('heading', { level: 1, name: 'Finanzas' }).waitFor({ timeout: 10000 })
+    return
+  }
   await page.goto(origen + '/')
   if (vista === 'acceso') {
     await page.getByRole('button', { name: /iniciar sesi/i }).first().waitFor({ timeout: 10000 }).catch(() => {
@@ -416,6 +444,31 @@ async function revisarFallas(vistasFalla) {
   }
 }
 
+// El enlace `?pendiente=`: el formulario del aviso queda enfocado y destacado,
+// o sale «Ese movimiento ya está registrado.»; en los dos casos la URL se limpia.
+async function revisarPendiente(page, vista, problemas) {
+  if (vista === 'pendiente') {
+    const enfocado = await page
+      .waitForFunction((id) => document.activeElement?.id === 'pend-' + id, idPendiente, { timeout: 5000 })
+      .then(() => true, () => false)
+    if (!enfocado) problemas.push(`el campo #pend-${idPendiente} no tiene el foco`)
+    const destacado = await page.locator('li.pend-destacado').innerText().catch(() => '')
+    if (!destacado.includes('Este es el que tocaste')) problemas.push('el pendiente no dice «Este es el que tocaste»')
+  } else {
+    const aviso = await page
+      .getByRole('status')
+      .filter({ hasText: 'Ese movimiento ya está registrado.' })
+      .waitFor({ timeout: 5000 })
+      .then(() => true, () => false)
+    if (!aviso) problemas.push('no salió «Ese movimiento ya está registrado.»')
+    if (await page.locator('li.pend-destacado').count()) problemas.push('destacó un pendiente que ya estaba registrado')
+  }
+  const limpia = await page
+    .waitForFunction(() => !new URLSearchParams(location.search).has('pendiente'), null, { timeout: 5000 })
+    .then(() => true, () => false)
+  if (!limpia) problemas.push('la URL sigue con pendiente: ' + page.url())
+}
+
 // Sin desbordes horizontales: nada más ancho que la ventana (sobre todo en móvil).
 async function revisarDesborde(page, problemas) {
   const r = await page.evaluate(() => {
@@ -550,7 +603,7 @@ try {
           else if (m.type() === 'info' && m.text().startsWith('[arnés]')) console.log(m.text())
         })
         page.on('pageerror', (e) => problemas.push(`pageerror: ${e.message}`))
-        const estado = await simular(page, vista !== 'acceso')
+        const estado = await simular(page, vista !== 'acceso' && vista !== 'pendiente')
         try {
           await abrir(page, vista)
         } catch (e) {
@@ -581,6 +634,7 @@ try {
             await page.waitForTimeout(300)
           }
         }
+        if (vista.startsWith('pendiente')) await revisarPendiente(page, vista, problemas)
         const archivo = join(salida, `${vista}-${tema}-${tam}.png`)
         // Finanzas y Configuración van siempre en página completa (las secciones
         // de token están al final de Configuración).
@@ -609,8 +663,8 @@ try {
             await seccion.screenshot({ path: join(salida, `mensual-graficas-${tema}-${tam}.png`) })
           }
         }
-        // 401 esperado en acceso: el navegador lo registra como error de red.
-        const reales = problemas.filter((p) => !(vista === 'acceso' && /401/.test(p)))
+        // 401 esperado sin sesión: el navegador lo registra como error de red.
+        const reales = problemas.filter((p) => !((vista === 'acceso' || vista === 'pendiente') && /401/.test(p)))
         if (reales.length) {
           fallos++
           console.error(`FALLO ${vista}-${tema}-${tam}:\n  ${reales.join('\n  ')}`)

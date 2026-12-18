@@ -3123,6 +3123,19 @@ dialog .modal-head h2 {
 .fin-list > li:first-child .pend-caja {
   border-top: 0;
 }
+/* El pendiente que abrió la notificación: borde de marca y texto. */
+.fin-list > li.pend-destacado {
+  border: 2px solid var(--brand);
+  border-radius: 10px;
+  padding: 0 12px;
+  margin: 6px 0;
+}
+.pend-destacado .pend-caja {
+  border-top: 0;
+}
+.pend-destacado .chip {
+  justify-self: start;
+}
 /* Compras a meses */
 .msi-lista {
   list-style: none;
