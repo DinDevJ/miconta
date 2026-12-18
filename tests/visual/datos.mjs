@@ -238,6 +238,8 @@ const raros = [
   [NU, 'Nu', 'Recibiste $ 1 234,56 en tu Cuenta Nu.'],
   [NU, 'Oferta', 'Aprovecha nuestras promociones de temporada.'],
   [NU, 'Pago recibido', 'Recibimos tu pago por $3,000.00'],
+  // Como llega de verdad: la frase y el monto en el título, un agradecimiento en el cuerpo.
+  [NU, 'Recibimos tu pago por $1,200.00', '¡Muchas gracias! Con tu pago a tiempo cuidas tu historial…'],
 ]
 export function avisos(hoy = new Date()) {
   const [anterior, actual] = mesesRecientes(2, hoy)
@@ -248,6 +250,9 @@ export function avisos(hoy = new Date()) {
     n++
     const fecha = `${mes}-${pad(dia)}`
     const id = `aviso-demo-${String(n).padStart(3, '0')}`
+    // Hora de llegada variada (14:00–23:59 UTC = 08:00–17:59 en México, el
+    // mismo día) para que la lista muestre horas y se ordene por ellas.
+    const recibido = `${fecha}T${pad(14 + ((n * 7) % 10))}:${pad((n * 13) % 60)}:00Z`
     filas.push({
       $id: id,
       $createdAt: `${fecha}T12:00:00.000+00:00`,
@@ -256,7 +261,7 @@ export function avisos(hoy = new Date()) {
       fecha,
       fuente,
       estado: 'nuevo',
-      payload: JSON.stringify({ eventId: `evento-demo-${n}`, tipoMensaje: 'notification', recibido: `${fecha}T12:00:00Z`, fuente, titulo, texto }),
+      payload: JSON.stringify({ eventId: `evento-demo-${n}`, tipoMensaje: 'notification', recibido, fuente, titulo, texto }),
     })
   }
   // Un gasto cada dos días del mes anterior y del actual, rotando comercios.
@@ -270,6 +275,7 @@ export function avisos(hoy = new Date()) {
   nuevo(actual, Math.min(3, diaHoy), raros[0])
   nuevo(actual, Math.min(3, diaHoy), raros[1])
   nuevo(actual, Math.min(5, diaHoy), raros[2])
+  nuevo(actual, Math.min(6, diaHoy), raros[3])
   // Avisos de cajita de Nu: uno posterior al saldo capturado (pendiente de
   // contestar) y uno ya respondido. El saldo capturado del mes cae el día 1.
   const cajita = (mes, dia, titulo, respuesta) => {
