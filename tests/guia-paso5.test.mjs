@@ -72,7 +72,7 @@ test('F37: la llave del consejero lleva exactamente los scopes que usa server/ap
 
 test('las variables de Vercel de la guía son exactamente las que leen las funciones', () => {
   const deCodigo = new Set()
-  for (const f of ['api-src/mcp.ts', 'api-src/consejero/telegram.ts', 'api-src/consejero/diario.ts']) {
+  for (const f of ['api-src/mcp.ts', 'api-src/consejero/telegram.ts', 'api-src/consejero/diario.ts', 'api-src/push/aviso.ts', 'api-src/push/clave.ts']) {
     const bloque = leer(f).match(/const VARIABLES = \[([^\]]*)\]/)[1]
     for (const v of bloque.match(/'[A-Z_]+'/g)) deCodigo.add(v.slice(1, -1))
   }

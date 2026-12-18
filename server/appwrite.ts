@@ -113,6 +113,22 @@ const acuse = (row: Fila): Receipt => ({
   folio: row.folio || '',
 })
 
+// Un aviso de `movimientos` leído como el dueño (JWT): null si no existe, no es
+// suyo (Appwrite responde 404) o su payload está dañado; otro error lanza.
+export async function leerFilaAviso(
+  env: EntornoAppwrite,
+  id: string,
+  fetchImpl: FetchImpl = fetch,
+): Promise<Aviso | null> {
+  const jwt = await crearJwt(env, fetchImpl)
+  const url = `${env.endpoint}/tablesdb/${BASE_DATOS}/tables/movimientos/rows/${encodeURIComponent(id)}`
+  const res = await fetchImpl(url, { headers: headersJwt(env, jwt) })
+  if (res.status === 404) return null
+  const row = await leerJson(res, 'el aviso')
+  if (!row || typeof row !== 'object' || typeof (row as Fila).$id !== 'string') return null
+  return avisoDeFila(row as Fila)
+}
+
 export async function leerPrefs(
   env: EntornoAppwrite,
   fetchImpl: FetchImpl = fetch,
