@@ -1,4 +1,5 @@
-import { Scale } from 'lucide-react'
+import { useState } from 'react'
+import { ChevronDown, Scale } from 'lucide-react'
 import type { encabezado, DeudaTarjeta } from './deuda'
 import type { textoNetoVsMesPasado } from './finanzas'
 import { aCentavos } from './flujo'
@@ -197,10 +198,12 @@ function Fila({
   )
 }
 
-// Arriba de Finanzas: lo que se paga de tarjetas en el mes más próximo
-// (`PorPagarMes`), la deuda total con compras a meses en una línea, la deuda de
-// cada tarjeta (capturada o estimada con los avisos) y Tengo / Debo / Neto. Sin
-// los avisos cargados no muestra cifras: cambiarían al llegar.
+// En Finanzas, debajo de los 3 KPI. A la izquierda lo que se paga de tarjetas
+// en el mes más próximo (`PorPagarMes`) y la deuda total con compras a meses,
+// que abre y cierra (cerrado al entrar) el desglose por tarjeta (capturada o
+// estimada con los avisos). A la derecha (debajo en celular) Tengo / Debo /
+// Neto y lo que generan las cajitas. Sin los avisos cargados no muestra
+// cifras: cambiarían al llegar.
 export function DeboCard({
   datos,
   pagos: proximos,
@@ -222,6 +225,7 @@ export function DeboCard({
   carga: { state: 'cargando' | 'listo' | 'error'; error: string }
 }) {
   const { state } = carga
+  const [abierto, setAbierto] = useState(false)
   const pagos = new Map(proximos.map((p) => [p.tarjeta.id, p]))
   return (
     <section className="card fin-card fin-wide debo" aria-labelledby="fin-debo">
@@ -234,69 +238,84 @@ export function DeboCard({
           {mensajeAvisos(state, carga.error)}
         </p>
       ) : (
-        <>
-          <PorPagarMes
-            pagos={pagosVisibles(porPagar, state)}
-            hoy={today()}
-            carga={carga}
-            hayTarjetas={datos.tarjetas.length > 0}
-          />
-          <p className="fin-line debo-total">
-            Deuda total con compras a meses: <b className="num">{mxn(datos.debo)}</b>
-          </p>
-          {datos.tarjetas.length > 0 && (
-            <ul className="tarjetas">
-              {datos.tarjetas.map((d) => (
-                <Fila
-                  key={d.tarjeta.id}
-                  d={d}
-                  pago={pagos.get(d.tarjeta.id)}
-                  abrirMsi={abrirMsi}
-                />
-              ))}
-            </ul>
-          )}
-          {datos.sinCaptura > 0 && (
-            <p className="hint">
-              {datos.sinCaptura === 1 ? '1 tarjeta' : datos.sinCaptura + ' tarjetas'} sin deuda capturada
-            </p>
-          )}
-          <p className="debo-neto">
-            <span>
-              Tengo <b className="num">{mxn(datos.tengo)}</b>
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              Debo <b className="num">{mxn(datos.debo)}</b>
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {/* `money` pone el signo − en el texto, no solo el color. */}
-              Neto <b className={'num' + (datos.neto < 0n ? ' debo-negativo' : '')}>{mxn(datos.neto)}</b>
-            </span>
-            {vsMesPasado && (
+        <div className="debo-cols">
+          <div className="debo-izq">
+            <PorPagarMes
+              pagos={pagosVisibles(porPagar, state)}
+              hoy={today()}
+              carga={carga}
+              hayTarjetas={datos.tarjetas.length > 0}
+            />
+            {datos.tarjetas.length > 0 ? (
               <>
-                <span aria-hidden="true">·</span>
-                <span className="debo-vs num">{vsMesPasado.cambio}</span>
+                <button
+                  type="button"
+                  className="debo-total debo-toggle"
+                  aria-expanded={abierto}
+                  aria-controls="fin-debo-tarjetas"
+                  onClick={() => setAbierto((a) => !a)}
+                >
+                  <span>
+                    Deuda total con compras a meses: <b className="num">{mxn(datos.debo)}</b>
+                  </span>
+                  <ChevronDown size={18} className="debo-flecha" aria-hidden="true" />
+                </button>
+                <div id="fin-debo-tarjetas" className="debo-detalle" hidden={!abierto}>
+                  <ul className="tarjetas">
+                    {datos.tarjetas.map((d) => (
+                      <Fila key={d.tarjeta.id} d={d} pago={pagos.get(d.tarjeta.id)} abrirMsi={abrirMsi} />
+                    ))}
+                  </ul>
+                </div>
               </>
+            ) : (
+              <p className="fin-line debo-total">
+                Deuda total con compras a meses: <b className="num">{mxn(datos.debo)}</b>
+              </p>
             )}
-          </p>
-          {vsMesPasado?.nota && <p className="hint">{vsMesPasado.nota}</p>}
-          {datos.incompleto && <p className="hint">Tengo incompleto: actualiza tus saldos</p>}
-          {datos.sinAjustesAnteriores > 0 && (
-            <p className="hint">
-              {datos.sinAjustesAnteriores === 1
-                ? '1 saldo es anterior a los avisos cargados'
-                : datos.sinAjustesAnteriores + ' saldos son anteriores a los avisos cargados'}
-              : estimado sin ajustes anteriores. Actualiza tus saldos.
-            </p>
-          )}
-          {datos.generan30d > 0n && (
-            <p className="fin-line">
-              Tus cajitas te generan <b className="num">~{mxn(datos.generan30d)}</b> al mes
-            </p>
-          )}
-        </>
+          </div>
+          <div className="debo-panel">
+            <dl>
+              <div>
+                <dt>Tengo</dt>
+                <dd className="debo-cifra num">{mxn(datos.tengo)}</dd>
+                {datos.incompleto && <dd className="help">Tengo incompleto: actualiza tus saldos</dd>}
+              </div>
+              <div>
+                <dt>Debo</dt>
+                <dd className="debo-cifra num">{mxn(datos.debo)}</dd>
+                {datos.sinCaptura > 0 && (
+                  <dd className="help">
+                    {datos.sinCaptura === 1 ? '1 tarjeta' : datos.sinCaptura + ' tarjetas'} sin deuda capturada
+                  </dd>
+                )}
+              </div>
+              <div>
+                <dt>Neto</dt>
+                {/* `money` pone el signo − en el texto, no solo el color. */}
+                <dd className={'debo-cifra num' + (datos.neto < 0n ? ' debo-negativo' : '')}>{mxn(datos.neto)}</dd>
+                {vsMesPasado && <dd className="debo-vs num">{vsMesPasado.cambio}</dd>}
+                {vsMesPasado?.nota && <dd className="help">{vsMesPasado.nota}</dd>}
+              </div>
+              {datos.generan30d > 0n && (
+                <div>
+                  <dt>Tus cajitas te generan</dt>
+                  <dd className="debo-cifra">
+                    <span className="num">~{mxn(datos.generan30d)}</span> <small>al mes</small>
+                  </dd>
+                </div>
+              )}
+            </dl>
+            {datos.sinAjustesAnteriores > 0 && (
+              <p className="hint">
+                {datos.sinAjustesAnteriores === 1
+                  ? '1 saldo es anterior a los avisos cargados'
+                  : datos.sinAjustesAnteriores + ' saldos son anteriores a los avisos cargados'}
+                : estimado sin ajustes anteriores. Actualiza tus saldos.
+              </p>
+            )}
+          </div>
+        </div>
       )}
     </section>
   )

@@ -12,7 +12,8 @@
 // Finanzas también guarda `finanzas-calendario-<tema>-<tamaño>-{hover,fijado}.png`:
 // el tooltip sobre el día de más gasto y un día fijado con su lista, y
 // `finanzas-tendencia-<tema>-<tamaño>{,-hover}.png`: «¿Vas para arriba?» y el
-// tooltip de una barra.
+// tooltip de una barra, y `finanzas-deuda-abierta-<tema>-<tamaño>.png`:
+// «Tarjetas: por pagar y deuda» con el acordeón de las tarjetas abierto.
 // `pendiente` abre el enlace de la notificación (`/?pendiente=<id>`) sin sesión,
 // inicia sesión y comprueba que el formulario de ese aviso de cajita tiene el foco;
 // `pendiente-registrado` abre el de un aviso ya respondido.
@@ -452,6 +453,7 @@ async function revisarAnotarPago(page, estado, archivo, problemas) {
 // ($850.00 al mes) y su formulario trae el campo «Mensualidad del banco».
 async function revisarMsiMensualidad(page, archivo, problemas) {
   try {
+    await abrirDeuda(page)
     await page.getByRole('button', { name: 'Compras a meses (2)' }).click({ timeout: 5000 })
     const lista = page.getByRole('dialog', { name: 'Compras a meses · Crédito Demo' })
     await lista.waitFor({ timeout: 5000 })
@@ -580,8 +582,8 @@ async function revisarTendencia(page, archivo, problemas) {
     if (!actual.includes('mes en curso') || actual.includes('Tendencia'))
       problemas.push('el tooltip del mes en curso debe decirlo y no traer tendencia: ' + actual)
     await page.mouse.move(0, 0)
-    const debo = (await page.locator('section[aria-labelledby="fin-debo"] .debo-neto').innerText()).replace(/\s+/g, ' ')
-    if (!/Neto −?\$[\d,]+\.\d\d MXN · (\+|−)\$[\d,]+\.\d\d MXN vs el mes pasado/.test(debo))
+    const debo = (await page.locator('section[aria-labelledby="fin-debo"] .debo-panel').innerText()).replace(/\s+/g, ' ')
+    if (!/Neto −?\$[\d,]+\.\d\d MXN (\+|−)\$[\d,]+\.\d\d MXN vs el mes pasado/.test(debo))
       problemas.push('junto a Neto falta «+$X vs el mes pasado» con su signo: ' + debo)
     const nota = await page.locator('section[aria-labelledby="fin-debo"]').innerText()
     if (!nota.includes('1 cuenta nueva no entra en la comparación'))
@@ -603,6 +605,127 @@ async function revisarPorPagar(page, vista, problemas) {
     problemas.push(`${vista} no muestra «Por pagar en <mes>» con su cifra: ` + texto.slice(0, 300))
   if (vista === 'finanzas' && !/Deuda total con compras a meses: \$[\d,]+\.\d\d/.test(texto))
     problemas.push('Finanzas no muestra la deuda total con compras a meses aparte: ' + texto.slice(0, 300))
+}
+
+// El orden de Finanzas que pidió el dueño: los 3 KPI arriba, «Tarjetas: por
+// pagar y deuda», el calendario y después lo demás; Movimientos al final. Los
+// pendientes de cajita, si los hay, van antes de todo.
+const ORDEN_FINANZAS = [
+  'fin-pendientes',
+  'fin-total',
+  'fin-apartados',
+  'fin-impuestos',
+  'fin-debo',
+  'fin-calendario',
+  'fin-tarjetas',
+  'fin-sobres',
+  'fin-categorias',
+  'fin-tendencia',
+  'fin-evolucion',
+  'fin-cuentas',
+  'fin-movimientos',
+]
+
+async function revisarOrdenFinanzas(page, tam, problemas) {
+  const r = await page.evaluate((orden) => {
+    const ids = [...document.querySelectorAll('h2[id^="fin-"]')].map((h) => h.id).filter((id) => orden.includes(id))
+    const caja = (id) => document.querySelector(`section[aria-labelledby="${id}"]`)?.getBoundingClientRect().toJSON() ?? null
+    return { ids, total: caja('fin-total'), apartados: caja('fin-apartados'), impuestos: caja('fin-impuestos'), debo: caja('fin-debo') }
+  }, ORDEN_FINANZAS)
+  const esperado = ORDEN_FINANZAS.filter((id) => r.ids.includes(id))
+  if (r.ids.join() !== esperado.join()) problemas.push('Finanzas no sigue el orden pedido: ' + r.ids.join(', '))
+  for (const id of ORDEN_FINANZAS.slice(1)) if (!r.ids.includes(id)) problemas.push(`Finanzas no muestra la sección ${id}`)
+  const { total, apartados, impuestos, debo } = r
+  if (!total || !apartados || !impuestos || !debo) return
+  if (tam === 'escritorio') {
+    // Una sola fila de 3, de izquierda a derecha.
+    if (Math.abs(total.top - apartados.top) > 1 || Math.abs(total.top - impuestos.top) > 1 || !(total.right <= apartados.left && apartados.right <= impuestos.left))
+      problemas.push('en escritorio Total, En apartados y Apartado para impuestos no van en una fila de 3')
+  }
+  if (debo.top < Math.max(total.bottom, apartados.bottom, impuestos.bottom))
+    problemas.push('«Tarjetas: por pagar y deuda» no va debajo de los 3 KPI')
+}
+
+// Lo que está dentro del acordeón de la deuda se abre antes de usarlo.
+async function abrirDeuda(page) {
+  const boton = page.locator('section[aria-labelledby="fin-debo"]').getByRole('button', { name: /Deuda total con compras a meses/ })
+  await boton.waitFor({ timeout: 8000 })
+  if ((await boton.getAttribute('aria-expanded')) !== 'true') await boton.click()
+  return boton
+}
+
+// «Tarjetas: por pagar y deuda»: el desglose por tarjeta es un acordeón cerrado
+// al abrir la vista (teclado y lector de pantalla), y Tengo / Debo / Neto / las
+// cajitas van en un panel a la derecha en escritorio (debajo en celular). Los
+// logotipos de los bancos se cargan y no desbordan su pastilla.
+async function revisarDeuda(page, archivo, tam, problemas) {
+  try {
+    const seccion = page.locator('section[aria-labelledby="fin-debo"]')
+    const boton = seccion.getByRole('button', { name: /Deuda total con compras a meses: \$[\d,]+\.\d\d/ })
+    await boton.waitFor({ timeout: 8000 })
+    if ((await boton.getAttribute('aria-expanded')) !== 'false') problemas.push('el desglose por tarjeta no empieza cerrado')
+    const region = await boton.getAttribute('aria-controls')
+    const detalle = page.locator('#' + region)
+    if (!region || !(await detalle.count())) problemas.push('el botón de la deuda no dice qué región abre (aria-controls)')
+    else if (await detalle.isVisible()) problemas.push('las filas por tarjeta se ven con el acordeón cerrado')
+    await boton.click()
+    if ((await boton.getAttribute('aria-expanded')) !== 'true') problemas.push('el acordeón de la deuda no marca aria-expanded al abrir')
+    const filas = detalle.locator('.tarjetas > li')
+    await filas.first().waitFor({ timeout: 3000 })
+    const texto = (await detalle.innerText()).replace(/\s+/g, ' ')
+    for (const t of ['BBVA Demo', 'Nu Demo', 'Compras a meses (2)'])
+      if (!texto.includes(t)) problemas.push(`el desglose de la deuda no muestra «${t}»: ` + texto.slice(0, 200))
+    // Con teclado: Enter cierra y vuelve a abrir.
+    await boton.focus()
+    await page.keyboard.press('Enter')
+    if ((await boton.getAttribute('aria-expanded')) !== 'false' || (await detalle.isVisible())) problemas.push('Enter no cierra el acordeón de la deuda')
+    await page.keyboard.press('Enter')
+    if ((await boton.getAttribute('aria-expanded')) !== 'true' || !(await detalle.isVisible())) problemas.push('Enter no abre el acordeón de la deuda')
+    const panel = seccion.locator('.debo-panel')
+    const datos = (await panel.innerText().catch(() => '')).replace(/\s+/g, ' ')
+    if (!/Tengo \$[\d,]+\.\d\d MXN.* Debo \$[\d,]+\.\d\d MXN.* Neto −?\$[\d,]+\.\d\d MXN/.test(datos))
+      problemas.push('el panel no muestra Tengo, Debo y Neto: ' + datos)
+    if (!/Tus cajitas te generan ~\$[\d,]+\.\d\d MXN al mes/.test(datos)) problemas.push('el panel no dice cuánto generan las cajitas: ' + datos)
+    const cajas = await page.evaluate(() => {
+      const s = document.querySelector('section[aria-labelledby="fin-debo"]')
+      const r = (el) => el?.getBoundingClientRect().toJSON() ?? null
+      return { izq: r(s.querySelector('.debo-izq')), panel: r(s.querySelector('.debo-panel')), seccion: r(s) }
+    })
+    if (!cajas.izq || !cajas.panel) problemas.push('falta la columna izquierda o el panel de «Tarjetas: por pagar y deuda»')
+    else if (tam === 'escritorio') {
+      if (!(cajas.panel.left >= cajas.izq.right && Math.abs(cajas.panel.top - cajas.izq.top) <= 2))
+        problemas.push('en escritorio el panel Tengo/Debo/Neto no va a la derecha, alineado arriba')
+      if (cajas.panel.right > cajas.seccion.right) problemas.push('el panel se sale de la tarjeta')
+    } else if (cajas.panel.top < cajas.izq.bottom) problemas.push('en celular el panel no va debajo de lo que se paga')
+    // Logotipos: cargados, dentro de su pastilla y de alto fijo.
+    const logos = await page.evaluate(() =>
+      [...document.querySelectorAll('section[aria-labelledby="fin-debo"] img, section[aria-labelledby="fin-tarjetas"] img')].map((img) => {
+        const p = img.closest('.banco-logo')
+        const a = img.getBoundingClientRect(), b = p?.getBoundingClientRect()
+        return {
+          src: img.getAttribute('src'),
+          cargado: img.complete && img.naturalWidth > 0,
+          dentro: !!b && a.left >= b.left && a.right <= b.right && a.top >= b.top && a.bottom <= b.bottom,
+          alto: b ? b.height : 0,
+          nombre: p?.textContent ?? '',
+        }
+      }),
+    )
+    for (const src of ['/bancos/bbva.svg', '/bancos/nu.svg', '/bancos/mercadopago.svg'])
+      if (!logos.some((l) => l.src === src)) problemas.push(`no aparece el logotipo ${src} en las tarjetas`)
+    for (const l of logos) {
+      if (!l.cargado) problemas.push(`el logotipo ${l.src} no cargó`)
+      if (!l.dentro) problemas.push(`el logotipo ${l.src} se sale de su pastilla`)
+      if (l.alto > 28) problemas.push(`la pastilla de ${l.src} mide ${Math.round(l.alto)} px de alto`)
+      if (!l.nombre.trim()) problemas.push(`el logotipo ${l.src} no lleva el nombre del banco para lectores de pantalla`)
+    }
+    await seccion.scrollIntoViewIfNeeded()
+    await page.waitForTimeout(200)
+    await seccion.screenshot({ path: archivo })
+    console.log(`ok ${archivo} (deuda abierta)`)
+  } catch (e) {
+    problemas.push('no se pudo revisar «Tarjetas: por pagar y deuda»: ' + String(e.message).split('\n')[0])
+  }
 }
 
 // Finanzas debe mostrar Movimientos, Tarjetas, Sobres y la gráfica por categoría,
@@ -1351,6 +1474,8 @@ try {
         await page.screenshot({ path: archivo, fullPage: process.env.COMPLETA === '1' || vista === 'finanzas' || vista === 'configuracion' })
         if (vista === 'finanzas') {
           await revisarFinanzasAvisos(page, problemas)
+          await revisarOrdenFinanzas(page, tam, problemas)
+          await revisarDeuda(page, join(salida, `finanzas-deuda-abierta-${tema}-${tam}.png`), tam, problemas)
           await revisarFocoIgnorado(page, join(salida, `finanzas-foco-ignorado-${tema}-${tam}.png`), problemas)
           await revisarDesborde(page, problemas)
           await revisarCorreccion(page, estado, problemas)

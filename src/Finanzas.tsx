@@ -65,7 +65,7 @@ import { estimados, type Estimado } from './rendimiento'
 import { comparacionMotivo, esProvisional, moneyOr } from './saldo'
 import type { Settings } from './settings'
 import { cargaSobres, chipVencimiento, mensajeAvisos, pagosVisibles, sobresDelMes } from './sobres'
-import { ayudaTarjetas, notaPrimerCorte, pagosAlDia, pagosParaElMes, proximosPagos } from './tarjetas'
+import { ayudaTarjetas, bancoDe, notaPrimerCorte, pagosAlDia, pagosParaElMes, proximosPagos } from './tarjetas'
 import { useMovimientosRango } from './useMovimientos'
 import { useProximoPago } from './useProximoPago'
 
@@ -595,10 +595,13 @@ export function TarjetasLista({ pagos, anotar }: { pagos: Pago[]; anotar?: (tarj
         return (
           <li key={p.tarjeta.id}>
             <div>
-              <b>
-                {p.tarjeta.nombre}
-                {p.tarjeta.terminacion && <small> ·· {p.tarjeta.terminacion}</small>}
-              </b>
+              <span className="banco-linea">
+                <InsigniaBanco banco={bancoDe(p.tarjeta.institucion)} />
+                <b>
+                  {p.tarjeta.nombre}
+                  {p.tarjeta.terminacion && <small> ·· {p.tarjeta.terminacion}</small>}
+                </b>
+              </span>
               {p.monto === null || p.sinDatos ? (
                 <>
                   <span className="fin-line">{fechaPago(p)}</span>
@@ -1309,14 +1312,6 @@ export function Finanzas({
               setContestadas((n) => n + 1)
             }}
           />
-          <DeboCard
-            datos={enc}
-            pagos={tarjetasAlDia}
-            porPagar={pagosParaElMes(tarjetasAlDia, finanzas.cuentas, mov.movimientos, hoy)}
-            carga={{ state: mov.state, error: mov.error }}
-            abrirMsi={setMsiDe}
-            vsMesPasado={textoNetoVsMesPasado(netoVsMesPasado(finanzas, mes))}
-          />
           <section className="card fin-card" aria-labelledby="fin-total">
             <h2 id="fin-total">
               <Wallet size={18} />
@@ -1337,6 +1332,15 @@ export function Finanzas({
             <p className="fin-line">Cajitas y apartados, ya incluidos en el total</p>
           </section>
           <ImpuestosCard settings={settings} impuestos={r.impuestos} desactualizado={impuestosDesactualizado} />
+          <DeboCard
+            datos={enc}
+            pagos={tarjetasAlDia}
+            porPagar={pagosParaElMes(tarjetasAlDia, finanzas.cuentas, mov.movimientos, hoy)}
+            carga={{ state: mov.state, error: mov.error }}
+            abrirMsi={setMsiDe}
+            vsMesPasado={textoNetoVsMesPasado(netoVsMesPasado(finanzas, mes))}
+          />
+          <CalendarioCard cal={cal} cuentas={finanzas.cuentas} carga={cargaDeGastos} />
           <TarjetasCard
             pagos={tarjetasAlDia}
             ayuda={ayudaTarjetas(finanzas.cuentas)}
@@ -1352,7 +1356,6 @@ export function Finanzas({
             carga={cargaDeSobres}
           />
           <GastosCard data={gastos} mes={mes} carga={cargaDeGastos} />
-          <CalendarioCard cal={cal} cuentas={finanzas.cuentas} carga={cargaDeGastos} />
           <VasParaArribaCard mes={mes} />
           <section className="card fin-wide" aria-labelledby="fin-evolucion">
             <h2 id="fin-evolucion">Evolución del total</h2>
