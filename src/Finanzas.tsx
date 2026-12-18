@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useState, type FormEvent, type ReactNode } from 'react'
 import {
   CreditCard,
   Landmark,
@@ -42,6 +42,8 @@ import {
 import { aCentavos } from './flujo'
 import { fullDate, lastMonths, mesMenos, pesos } from './inicio'
 import { Modal } from './ImportDialog'
+import { MapaCuentas } from './MapaCuentas'
+import { moverCuenta, type Destino } from './mapa'
 import { MsiDialog } from './MsiDialog'
 import { Movimientos } from './Movimientos'
 import { resumenMovimientos } from './movimientos'
@@ -50,7 +52,7 @@ import { estimados, type Estimado } from './rendimiento'
 import { comparacionMotivo, esProvisional, moneyOr } from './saldo'
 import type { Settings } from './settings'
 import { cargaSobres, chipVencimiento, mensajeAvisos, pagosVisibles, sobresDelMes } from './sobres'
-import { ayudaTarjetas, notaPrimerCorte, type proximosPagos } from './tarjetas'
+import { ayudaTarjetas, notaPrimerCorte, proximosPagos } from './tarjetas'
 import { useMovimientosRango } from './useMovimientos'
 import { useProximoPago } from './useProximoPago'
 
@@ -907,6 +909,22 @@ export function Finanzas({
     setMsiDe(null)
     await borrada(aviso)
   }
+  // Reordena dentro del grupo sobre lo guardado; si la cuenta se borró en otra
+  // sesión, recarga y avisa como al editar.
+  async function mover(c: Cuenta, destino: Destino) {
+    setBusy(true)
+    setError('')
+    try {
+      await store((f) => moverCuenta(f, c.id, destino))
+    } catch (e) {
+      if (e instanceof CuentaBorrada) await borrada(e.message)
+      else setError(message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  // La fecha de pago de cada tarjeta solo depende de su corte y su límite.
+  const pagos = new Map(proximosPagos(finanzas.cuentas, [], hoy).map((p) => [p.tarjeta.id, p]))
   async function borrar(c: Cuenta, apartados: number) {
     if (
       !window.confirm(avisoBorrar(finanzas, c, apartados))
@@ -938,9 +956,11 @@ export function Finanzas({
       </>
     )
   }
-  const fila = (c: Cuenta, apartados: number) => {
+  const fila = (c: Cuenta, apartados: number, orden?: ReactNode) => {
     const ultimo = ultimoSaldo(c, mes)
     const e = listo ? est.get(c.id) : undefined
+    const pago = pagos.get(c.id)
+    const aMeses = listo ? deudas.get(c.id)?.aMeses : undefined
     return (
       <div className="fin-row">
         <div className="fin-name">
@@ -959,6 +979,13 @@ export function Finanzas({
               {e && e.rendimientoMes > 0n && ' · +' + mxn(e.rendimientoMes) + ' este mes'}
             </small>
           )}
+          {pago && <small>Pagar antes del {diaMes(pago.fechaLimite)}</small>}
+          {c.tipo === 'tarjeta' && !!c.msi?.length && (
+            <small>
+              {c.msi.length === 1 ? '1 compra a meses' : c.msi.length + ' compras a meses'}
+              {aMeses !== undefined && aMeses > 0n && ' · ' + mxn(aMeses) + ' por facturar'}
+            </small>
+          )}
           {e?.enCero && <small className="fin-aviso">Actualiza el saldo de {c.nombre}</small>}
           {listo && (c.tipo === 'tarjeta' ? deudas.get(c.id) : e)?.sinAjustesAnteriores && (
             <small>{SIN_AJUSTES}</small>
@@ -974,6 +1001,7 @@ export function Finanzas({
         </div>
         <div className="fin-saldo">{saldoFila(c)}</div>
         <div className="fin-actions">
+          {orden}
           <button
             className="icon"
             aria-label={'Editar ' + c.nombre}
@@ -1097,20 +1125,7 @@ export function Finanzas({
                 Agregar cuenta
               </button>
             </div>
-            <ul className="fin-list">
-              {agrupar(finanzas.cuentas).map(({ cuenta, apartados }) => (
-                <li key={cuenta.id}>
-                  {fila(cuenta, apartados.length)}
-                  {apartados.length > 0 && (
-                    <ul className="fin-sub">
-                      {apartados.map((a) => (
-                        <li key={a.id}>{fila(a, 0)}</li>
-                      ))}
-                    </ul>
-                  )}
-                </li>
-              ))}
-            </ul>
+            <MapaCuentas finanzas={finanzas} busy={busy} tarjeta={fila} mover={mover} />
           </section>
         </div>
       )}

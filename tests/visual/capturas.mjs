@@ -141,7 +141,8 @@ async function simular(page, sesion, { fallarAvisos = false } = {}) {
   let prefs = structuredClone(preferencias(hoy))
   // Avisos del celular en memoria por página: GET con consultas, POST y PATCH.
   const movs = structuredClone(avisos(hoy))
-  const estado = { patchesMovimientos: 0 }
+  // `prefs()` deja ver lo último que guardó la página.
+  const estado = { patchesMovimientos: 0, prefs: () => prefs }
   const json = (route, status, body) =>
     route.fulfill({
       status,
@@ -249,13 +250,71 @@ async function revisarSaldos(page, archivo, problemas) {
     await dialogo.getByLabel(/^Cuenta Demo/).fill('30000')
     await dialogo.getByRole('button', { name: 'Guardar saldos' }).click()
     await dialogo.waitFor({ state: 'hidden', timeout: 5000 })
-    await page.locator('.fin-list').getByText('$30,000.00').first().waitFor({ timeout: 5000 })
+    await page.locator('.mapa').getByText('$30,000.00').first().waitFor({ timeout: 5000 })
   } catch (e) {
     problemas.push('no se pudo guardar en «Actualizar saldos»: ' + String(e.message).split('\n')[0])
     return
   }
   if (guardados === antes) problemas.push('«Actualizar saldos» no llamó a PATCH /account/prefs')
   else console.log(`ok ${archivo} (saldo guardado)`)
+}
+
+// Mapa de cuentas: tres columnas en escritorio (apartados a la altura de su
+// madre) y una en móvil; «Bajar Cuenta Demo» la pasa debajo de Operación Demo,
+// lo guarda con PATCH /account/prefs y deja el foco en un botón de Cuenta Demo.
+async function revisarMapa(page, estado, archivo, tam, problemas) {
+  const mapa = page.locator('.mapa')
+  const debito = () => mapa.locator('ul[aria-labelledby="mapa-debito"] > li > .mapa-nodo .fin-name > b').allInnerTexts()
+  try {
+    await mapa.waitFor({ timeout: 5000 })
+    for (const [id, nombre] of [['mapa-debito', 'Débito'], ['mapa-tarjetas', 'Tarjetas']])
+      if (!(await mapa.locator(`ul[aria-labelledby="${id}"]`).count())) problemas.push(`el mapa no tiene la lista «${nombre}»`)
+    const cajas = await page.evaluate(() => {
+      const caja = (el) => el && el.getBoundingClientRect()
+      const fila = [...document.querySelectorAll('.mapa-fila')].find((f) => f.querySelector('.mapa-hijos'))
+      return {
+        madre: caja(fila?.querySelector('.mapa-madre')),
+        hijos: caja(fila?.querySelector('.mapa-hijos')),
+        tarjetas: caja(document.querySelector('ul[aria-labelledby="mapa-tarjetas"]')),
+        debito: caja(document.querySelector('ul[aria-labelledby="mapa-debito"]')),
+        linea: fila ? getComputedStyle(fila.querySelector('.mapa-madre'), '::after').borderTopWidth + ' ' + getComputedStyle(fila.querySelector('.mapa-madre'), '::after').borderLeftWidth : null,
+      }
+    })
+    if (!cajas.madre || !cajas.hijos) problemas.push('el mapa no muestra una cuenta con sus apartados')
+    else if (tam === 'escritorio') {
+      if (Math.abs(cajas.madre.top - cajas.hijos.top) > 1) problemas.push(`los apartados no están a la altura de su madre (${cajas.madre.top} / ${cajas.hijos.top})`)
+      if (!(cajas.hijos.left >= cajas.madre.right && cajas.tarjetas.left >= cajas.hijos.right)) problemas.push('el mapa no está en tres columnas')
+    } else {
+      if (!(cajas.hijos.top >= cajas.madre.bottom && cajas.hijos.left > cajas.madre.left)) problemas.push('en móvil los apartados no van con sangría debajo de su cuenta')
+      if (!(cajas.tarjetas.top >= cajas.debito.bottom)) problemas.push('en móvil las tarjetas no van después de las cuentas')
+    }
+    if (!cajas.linea || cajas.linea === '0px 0px') problemas.push('no se ve la línea de la cuenta madre a sus apartados')
+    await mapa.scrollIntoViewIfNeeded()
+    await mapa.screenshot({ path: archivo })
+    const antes = await debito()
+    const guardadosAntes = guardados
+    if (antes[0] !== 'Cuenta Demo') problemas.push('el mapa no empieza con Cuenta Demo: ' + antes.join(', '))
+    if (!(await mapa.getByRole('button', { name: 'Subir Cuenta Demo' }).isDisabled())) problemas.push('«Subir Cuenta Demo» no está deshabilitado en el extremo')
+    await mapa.getByRole('button', { name: 'Bajar Cuenta Demo' }).click({ timeout: 5000 })
+    await page.waitForFunction(() => {
+      const b = [...document.querySelectorAll('ul[aria-labelledby="mapa-debito"] > li > .mapa-nodo .fin-name > b')].map((x) => x.textContent)
+      return b[1] === 'Cuenta Demo'
+    }, null, { timeout: 5000 })
+    const despues = await debito()
+    const esperado = [antes[1], antes[0], ...antes.slice(2)]
+    if (JSON.stringify(despues) !== JSON.stringify(esperado)) problemas.push(`el orden quedó ${despues.join(', ')}; se esperaba ${esperado.join(', ')}`)
+    if (guardados === guardadosAntes) problemas.push('«Bajar Cuenta Demo» no llamó a PATCH /account/prefs')
+    const guardadas = estado.prefs().finanzas.cuentas.filter((c) => c.tipo === 'cuenta').map((c) => c.nombre)
+    if (JSON.stringify(guardadas) !== JSON.stringify(esperado)) problemas.push(`se guardó el orden ${guardadas.join(', ')}`)
+    // Los apartados siguen con su madre.
+    const fondo = await mapa.locator('ul[aria-label="Apartados de Cuenta Demo"]').innerText().catch(() => '')
+    if (!fondo.includes('Fondo de emergencia')) problemas.push('los apartados de Cuenta Demo no la siguieron')
+    await page.waitForFunction(() => /^(Subir|Bajar) Cuenta Demo$/.test(document.activeElement?.getAttribute('aria-label') ?? ''), null, { timeout: 3000 })
+      .catch(() => problemas.push('tras mover, el foco no quedó en un botón de Cuenta Demo'))
+    console.log(`ok ${archivo} (orden guardado)`)
+  } catch (e) {
+    problemas.push('no se pudo revisar el mapa de cuentas: ' + String(e.message).split('\n')[0])
+  }
 }
 
 // La tarjeta nueva dice su primer corte en la lista y su formulario tiene el
@@ -614,6 +673,7 @@ try {
         if (vista !== 'finanzas') await revisarDesborde(page, problemas)
         if (vista === 'finanzas') await revisarTarjetaNueva(page, join(salida, `finanzas-tarjeta-${tema}-${tam}.png`), problemas)
         if (vista === 'finanzas') await revisarSaldos(page, join(salida, `finanzas-saldos-${tema}-${tam}.png`), problemas)
+        if (vista === 'finanzas') await revisarMapa(page, estado, join(salida, `finanzas-mapa-${tema}-${tam}.png`), tam, problemas)
         // Gráficas del mes: en móvil están plegadas; hay que abrirlas y esperar a Recharts.
         if (vista === 'mensual') {
           const ver = page.getByRole('button', { name: 'Ver gráficas del mes' })

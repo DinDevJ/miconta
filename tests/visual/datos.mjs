@@ -49,6 +49,8 @@ export function preferencias(hoy = new Date()) {
         // Cuenta donde cae el dinero del negocio y un apartado más para el reparto 15/25/60.
         { id: 'operacion-demo', nombre: 'Operación Demo', institucion: 'Banco Demo', tipo: 'cuenta', operacion: true, saldos: saldos(['9000.00', '9500.00', '10200.00']) },
         { id: 'ahorro-demo', nombre: 'Ahorro Demo', institucion: 'Banco Demo', tipo: 'apartado', madre: 'operacion-demo', saldos: saldos(['1000.00', '1500.00', '2000.00']) },
+        // Cuenta de débito sin apartados ni saldo: el mapa deja alineado lo que sigue.
+        { id: 'debito-demo', nombre: 'Débito Demo', institucion: 'Banco Demo', tipo: 'cuenta', saldos: [] },
         { id: 'tarjeta-bbva-demo', nombre: 'BBVA Demo', institucion: 'BBVA', tipo: 'tarjeta', terminacion: '0000', corte: 13, limite: 3, saldos: [] },
         // Deuda capturada (incluye lo que falta de las compras a meses) con una MSI
         // ligada a un aviso de compra y otra sin ligar.

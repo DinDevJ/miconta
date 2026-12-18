@@ -2811,8 +2811,7 @@ dialog .modal-head h2 {
   justify-content: space-between;
   gap: 8px;
 }
-.fin-list,
-.fin-sub {
+.fin-list {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -2825,11 +2824,6 @@ dialog .modal-head h2 {
 }
 .fin-list > li:last-child {
   border-bottom: 0;
-}
-.fin-sub {
-  margin: 0 0 10px 8px;
-  padding-left: 16px;
-  border-left: 2px solid var(--line);
 }
 .fin-row {
   display: grid;
@@ -2877,6 +2871,173 @@ dialog .modal-head h2 {
 .fin-actions {
   display: flex;
   gap: 4px;
+}
+
+/* Mapa de cuentas: Débito, Apartados (a la altura de su cuenta madre) y
+   Tarjetas desde 900 px; en el celular, una columna con los apartados con
+   sangría bajo su cuenta. Las líneas son pseudo-elementos: no se mide el DOM.
+   --mapa-y es la altura de la línea, a media altura del nombre. */
+.mapa {
+  --mapa-linea: color-mix(in srgb, var(--ink-2) 55%, transparent);
+  --mapa-y: 24px;
+  --mapa-gap: 32px;
+  --mapa-sangria: 16px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  margin-top: 12px;
+}
+.mapa h3,
+.mapa-titulo,
+.mapa-sin-madre h4 {
+  margin: 0 0 8px;
+  color: var(--ink-2);
+  font-size: 0.82rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.mapa-titulo {
+  display: none;
+}
+.mapa-lista,
+.mapa-hijos {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.mapa-lista {
+  display: grid;
+  gap: 12px;
+}
+.mapa-fila {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  row-gap: 8px;
+}
+.mapa-sin-madre {
+  margin-top: 16px;
+}
+.mapa-nodo {
+  position: relative;
+  min-width: 0;
+  padding: 2px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.mapa .fin-row {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  row-gap: 6px;
+}
+.mapa .fin-name {
+  grid-column: auto;
+}
+.mapa .fin-saldo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  white-space: normal;
+}
+.mapa .fin-actions {
+  flex-wrap: wrap;
+}
+/* Arrastre (solo puntero fino): la barra gruesa marca dónde cae, antes de esa cuenta. */
+.mapa-nodo[draggable='true'] {
+  cursor: grab;
+}
+.mapa-arrastrando {
+  opacity: 0.55;
+}
+.mapa-destino {
+  box-shadow: 0 -4px 0 var(--brand);
+}
+/* Línea de la cuenta madre hacia sus apartados (celular: hacia abajo). */
+.mapa-madre.con-hijos::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: calc(var(--mapa-sangria) + 4px);
+  height: 9px;
+  border-left: 2px solid var(--mapa-linea);
+}
+.mapa-hijos:not(.sueltos) {
+  margin-left: calc(var(--mapa-sangria) + 4px);
+  padding-left: var(--mapa-sangria);
+}
+.mapa-hijos > li + li {
+  margin-top: 8px;
+}
+.mapa-hijos:not(.sueltos) > li::before,
+.mapa-hijos:not(.sueltos) > li::after {
+  content: '';
+  position: absolute;
+  left: calc(-1 * var(--mapa-sangria) - 1px);
+}
+/* El tramo hacia cada apartado. */
+.mapa-hijos:not(.sueltos) > li::before {
+  top: var(--mapa-y);
+  width: var(--mapa-sangria);
+  border-top: 2px solid var(--mapa-linea);
+}
+/* El tronco: llega hasta el siguiente apartado, o hasta el tramo del último. */
+.mapa-hijos:not(.sueltos) > li::after {
+  top: -1px;
+  bottom: -9px;
+  border-left: 2px solid var(--mapa-linea);
+}
+.mapa-hijos:not(.sueltos) > li:last-child::after {
+  bottom: auto;
+  height: calc(var(--mapa-y) + 2px);
+}
+.mapa-sin-madre .mapa-hijos {
+  margin: 0;
+}
+@media (min-width: 900px) {
+  .mapa {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    column-gap: var(--mapa-gap);
+  }
+  .mapa-cabeza,
+  .mapa-fila {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: var(--mapa-gap);
+  }
+  .mapa-titulo {
+    display: block;
+  }
+  .mapa-fila {
+    row-gap: 0;
+  }
+  .mapa-sin-madre h4 {
+    padding-top: 12px;
+  }
+  /* Los apartados sin madre, en la misma columna que los demás. */
+  .mapa-sin-madre .mapa-hijos {
+    padding-left: var(--mapa-sangria);
+  }
+  /* La línea sale a la derecha de la madre y llega al tronco de la columna 2. */
+  .mapa-madre.con-hijos::after {
+    top: var(--mapa-y);
+    left: 100%;
+    width: calc(var(--mapa-gap) + 1px);
+    height: 0;
+    border-left: 0;
+    border-top: 2px solid var(--mapa-linea);
+  }
+  .mapa-hijos:not(.sueltos) {
+    margin-left: 0;
+  }
+  .mapa-hijos:not(.sueltos) > li:first-child::after {
+    top: var(--mapa-y);
+  }
+  .mapa-hijos:not(.sueltos) > li:first-child:last-child::after {
+    display: none;
+  }
 }
 .fin-form {
   display: grid;
