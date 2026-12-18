@@ -204,8 +204,11 @@ function CuentaDialog({
     }
     const topeError = topeCuentaError(datos.nombre.trim() || 'esta cuenta', topeTecleado)
     if (topeError) return setError(topeError)
-    // Al cambiar hacia o desde tarjeta se borran sus saldos (y sus compras a meses).
-    const confirmar = 'Se borrarán los saldos de esta cuenta. ¿Continuar?'
+    // Al cambiar hacia o desde tarjeta se borran sus saldos, compras a meses y pagos anotados.
+    const confirmar =
+      cuenta?.tipo === 'tarjeta'
+        ? 'Se borrarán los saldos, compras a meses y pagos anotados de esta tarjeta. ¿Continuar?'
+        : 'Se borrarán los saldos de esta cuenta. ¿Continuar?'
     if (cuenta && pierdeHistorial(cuenta, final.tipo) && !window.confirm(confirmar)) return
     setBusy(true)
     setError('')
@@ -1194,7 +1197,6 @@ export function Finanzas({
             datos={enc}
             carga={{ state: mov.state, error: mov.error }}
             abrirMsi={setMsiDe}
-            abrirPago={setPagoDe}
           />
           <section className="card fin-card" aria-labelledby="fin-total">
             <h2 id="fin-total">

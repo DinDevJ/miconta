@@ -25,12 +25,10 @@ function Fila({
   d,
   pago,
   abrirMsi,
-  abrirPago,
 }: {
   d: DeudaTarjeta
   pago?: { fechaLimite: string; dias: number }
   abrirMsi: (tarjetaId: string) => void
-  abrirPago: (tarjetaId: string) => void
 }) {
   const chip = pago ? chipVencimiento(pago.dias) : null
   const sinLigar = d.sinLigar[0]
@@ -67,16 +65,6 @@ function Fila({
           <button className="secondary" onClick={() => abrirMsi(d.tarjeta.id)}>
             Compras a meses ({d.tarjeta.msi?.length ?? 0})
           </button>
-          {/* Sin corte y límite no hay periodo por pagar (ni "Pagar ~$X"). */}
-          {pago && (
-            <button
-              className="secondary"
-              aria-label={'Anotar lo de mi próximo pago de ' + d.tarjeta.nombre}
-              onClick={() => abrirPago(d.tarjeta.id)}
-            >
-              Anotar lo de mi próximo pago
-            </button>
-          )}
         </span>
       </div>
       {chip && pago && <span className={'chip ' + (pago.dias < 0 ? 'bad' : 'warn')}>{chip}</span>}
@@ -91,11 +79,9 @@ export function DeboCard({
   datos,
   carga,
   abrirMsi,
-  abrirPago,
 }: {
   datos: ReturnType<typeof encabezado>
   abrirMsi: (tarjetaId: string) => void
-  abrirPago: (tarjetaId: string) => void
   carga: { state: 'cargando' | 'listo' | 'error'; error: string }
 }) {
   const { state } = carga
@@ -128,7 +114,6 @@ export function DeboCard({
                   d={d}
                   pago={pagos.get(d.tarjeta.id)}
                   abrirMsi={abrirMsi}
-                  abrirPago={abrirPago}
                 />
               ))}
             </ul>
