@@ -4,7 +4,7 @@
 // "Cargando…" that would move the page); after an error it shows the loading
 // state again.
 import { useEffect, useMemo, useState } from 'react'
-import { listMovimientos, listMovimientosRango, listReceiptsSince, sessionMissing, type Receipt } from './api'
+import { listMovimientosRango, listReceiptsSince, sessionMissing, type Receipt } from './api'
 import { message } from './model'
 import { mesMenos } from './inicio'
 import { movimientosDe, type Aviso, type Movimiento } from './movimientos'
@@ -20,48 +20,9 @@ type Load = {
 
 const loading = (key: string): Load => ({ key, state: 'cargando', error: '', avisos: [], acuses: [] })
 
-export function useMovimientos(
-  month: string,
-  settings: Settings,
-): {
-  state: 'cargando' | 'listo' | 'error'
-  error: string
-  avisos: Aviso[]
-  movimientos: Movimiento[]
-  recargar: () => void
-} {
-  const [attempt, setAttempt] = useState(0)
-  const key = month
-  const [load, setLoad] = useState<Load>(() => loading(key))
-  useEffect(() => {
-    let active = true
-    setLoad((previa) => (previa.key === key && previa.state === 'listo' ? previa : loading(key)))
-    // El pago al SAT de un mes se hace en un mes posterior: se cargan todos los
-    // acuses hasta este mes (uno por mes, son pocos), como el servidor.
-    Promise.all([listMovimientos(month), listReceiptsSince('0000-01', month)])
-      .then(([avisos, acuses]) => {
-        if (active) setLoad({ key, state: 'listo', error: '', avisos, acuses })
-      })
-      .catch((e) => {
-        if (active && !sessionMissing(e))
-          setLoad({ ...loading(key), state: 'error', error: message(e) })
-      })
-    return () => {
-      active = false
-    }
-  }, [month, key, attempt])
-  const current = load.key === key ? load : loading(key)
-  const movimientos = useMemo(
-    () => movimientosDe(current.avisos, settings.reglas, current.acuses),
-    [current.avisos, current.acuses, settings.reglas],
-  )
-  return {
-    state: current.state,
-    error: current.error,
-    avisos: current.avisos,
-    movimientos,
-    recargar: () => setAttempt((n) => n + 1),
-  }
+export function useMovimientos(month: string, settings: Settings) {
+  // `Query.between` incluye ambos extremos: un mes es el rango de ese mes.
+  return useMovimientosRango(month, month, settings)
 }
 
 // Los movimientos de `month` y los dos meses anteriores juntos: el periodo de
