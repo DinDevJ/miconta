@@ -38,3 +38,15 @@ export function posicion(dx: number, abierta: boolean): number {
 export function abiertaAlSoltar(dx: number, abierta: boolean): boolean {
   return abierta ? dx <= 0 : dx <= -UMBRAL_ABRIR
 }
+
+// Tiempo (ms) tras soltar un deslizamiento en que un clic del puntero se
+// considera parte del mismo gesto.
+export const VENTANA_CLIC = 500
+
+// ¿Se ignora este clic? Solo el del puntero (`detail` > 0) que llega hasta
+// `VENTANA_CLIC` ms después de soltar un deslizamiento (`soltadoEn`, ms; null
+// si no hubo). Enter/Espacio o el clic de un lector de pantalla (`detail` 0)
+// siempre abren el detalle, y un deslizamiento sin clic no deja nada pegado.
+export function clicTrasDeslizar(soltadoEn: number | null, ahora: number, detail: number): boolean {
+  return soltadoEn !== null && detail > 0 && ahora - soltadoEn >= 0 && ahora - soltadoEn < VENTANA_CLIC
+}

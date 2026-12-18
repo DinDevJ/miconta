@@ -8,6 +8,8 @@ import {
   posicion,
   abiertaAlSoltar,
   sePuedeDeslizar,
+  clicTrasDeslizar,
+  VENTANA_CLIC,
 } from '../src/deslizar.ts'
 
 test('medidas: se abre con 72 px y el botón mide 88 px', () => {
@@ -59,4 +61,18 @@ test('abiertaAlSoltar: cerrada se abre con ≥ 72 px a la izquierda; abierta se 
   assert.equal(abiertaAlSoltar(40, false), false)
   assert.equal(abiertaAlSoltar(12, true), false)
   assert.equal(abiertaAlSoltar(-12, true), true)
+})
+
+test('clicTrasDeslizar: solo se traga el clic del dedo que sigue al deslizamiento', () => {
+  // Sin deslizamiento previo, ningún clic se ignora.
+  assert.equal(clicTrasDeslizar(null, 1000, 1), false)
+  // El clic que el navegador manda justo al soltar el dedo se ignora.
+  assert.equal(clicTrasDeslizar(1000, 1000, 1), true)
+  assert.equal(clicTrasDeslizar(1000, 1000 + VENTANA_CLIC - 1, 1), true)
+  // Pasado el gesto, la marca ya no cuenta (un deslizamiento sin clic no la deja pegada).
+  assert.equal(clicTrasDeslizar(1000, 1000 + VENTANA_CLIC, 1), false)
+  assert.equal(clicTrasDeslizar(1000, 60000, 1), false)
+  // Enter/Espacio o el clic de un lector de pantalla (detail 0) nunca se ignoran.
+  assert.equal(clicTrasDeslizar(1000, 1000, 0), false)
+  assert.equal(clicTrasDeslizar(1000, 1010, 0), false)
 })

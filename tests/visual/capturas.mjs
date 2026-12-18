@@ -690,6 +690,17 @@ async function revisarDeslizar() {
       await page.waitForTimeout(300)
       if (await abierta()) problemas.push('deslizar 40 px (menos de 72) dejó la fila abierta')
 
+      // Tras deslizar con el dedo, el primer Enter del teclado abre el detalle
+      // (el deslizamiento no deja pegada la marca que ignora un clic).
+      await ignorado.locator('.mov-row').focus()
+      await page.keyboard.press('Enter')
+      await page.waitForTimeout(300)
+      if (!(await dialogo.count())) problemas.push('tras deslizar, el primer Enter no abrió el detalle')
+      else {
+        await page.keyboard.press('Escape')
+        await dialogo.waitFor({ state: 'detached', timeout: 3000 }).catch(() => {})
+      }
+
       // Más del umbral: queda abierta con «Eliminar» y no abre el detalle.
       q = await caja(ignorado)
       await dedo(cdp, q, { x: q.x - 130, y: q.y + 4 })

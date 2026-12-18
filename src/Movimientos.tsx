@@ -24,7 +24,7 @@ import type { Cuenta } from './finanzas'
 import { cajitasNu } from './cajitas'
 import { RespuestaCajita } from './PendientesCajita'
 import { cuentaDelMovimiento, pagosDeTarjeta } from './tarjetas'
-import { abiertaAlSoltar, decidirGesto, esTactil, posicion, sePuedeDeslizar } from './deslizar'
+import { abiertaAlSoltar, clicTrasDeslizar, decidirGesto, esTactil, posicion, sePuedeDeslizar } from './deslizar'
 import { useMovimientos } from './useMovimientos'
 
 const FILTROS: [FiltroMov, string][] = [
@@ -279,8 +279,9 @@ function FilaDeslizable({
 }) {
   const fila = useRef<HTMLButtonElement>(null)
   const gesto = useRef<{ id: number; x: number; y: number; eje: 'horizontal' | 'vertical' | null; dx: number } | null>(null)
-  // Un deslizamiento no abre el detalle: se ignora el clic que pueda seguirle.
-  const deslizo = useRef(false)
+  // Un deslizamiento no abre el detalle: se ignora el clic del puntero que lo
+  // siga de inmediato (`clicTrasDeslizar`), nunca uno de teclado más tarde.
+  const soltadoEn = useRef<number | null>(null)
   const [arrastrando, setArrastrando] = useState(false)
   const mover = (px: number | null) => {
     if (px === null) fila.current?.style.removeProperty('--desliz')
@@ -291,7 +292,7 @@ function FilaDeslizable({
     if (!g || g.id !== e.pointerId) return
     gesto.current = null
     if (g.eje !== 'horizontal') return
-    deslizo.current = true
+    soltadoEn.current = e.timeStamp
     setArrastrando(false)
     mover(null)
     if (!cancelado && abiertaAlSoltar(g.dx, abierta)) abrir()
@@ -316,7 +317,7 @@ function FilaDeslizable({
         type="button"
         className="mov-row"
         onPointerDown={(e) => {
-          deslizo.current = false
+          soltadoEn.current = null
           if (!esTactil(e.pointerType, matchMedia('(pointer: coarse)').matches)) return
           gesto.current = { id: e.pointerId, x: e.clientX, y: e.clientY, eje: null, dx: 0 }
         }}
@@ -340,11 +341,10 @@ function FilaDeslizable({
         }}
         onPointerUp={(e) => soltar(e, false)}
         onPointerCancel={(e) => soltar(e, true)}
-        onClick={() => {
-          if (deslizo.current) {
-            deslizo.current = false
-            return
-          }
+        onClick={(e) => {
+          const ignorar = clicTrasDeslizar(soltadoEn.current, e.timeStamp, e.detail)
+          soltadoEn.current = null
+          if (ignorar) return
           if (abierta) cerrar()
           else detalle()
         }}
