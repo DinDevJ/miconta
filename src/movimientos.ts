@@ -105,6 +105,43 @@ export type Movimiento = {
   direccion?: 'entrada' | 'salida'
   cajita?: string
   enSaldo?: true
+  // Cuándo llegó el aviso (`payload.recibido`, el `occurred_at` de Message487):
+  // `instante` en ms epoch y `hora` HH:MM en México (UTC−6 fija, como la
+  // `fecha`). Ausentes si falta o no se puede leer.
+  instante?: number
+  hora?: string
+}
+
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i
+const MEXICO = -6 * 3_600_000
+
+// Un `recibido` ISO 8601 (con zona) como instante, y su fecha y hora en
+// México (UTC−6 fija, igual que la función Go que pone la `fecha`). null si no
+// se puede leer.
+export function enMexico(recibido: unknown): { instante: number; fecha: string; hora: string } | null {
+  if (typeof recibido !== 'string' || !ISO.test(recibido.trim())) return null
+  const instante = Date.parse(recibido.trim())
+  if (!Number.isFinite(instante)) return null
+  const local = new Date(instante + MEXICO).toISOString()
+  return { instante, fecha: local.slice(0, 10), hora: local.slice(11, 16) }
+}
+
+// Orden de la lista: día descendente; dentro del día, el más reciente primero
+// (sin instante, al final de su día); luego id descendente. Lo usan
+// `movimientosDe` y `listMovimientos` (api.ts) para no duplicarlo.
+export function compararMovimientos(
+  a: { fecha: string; id: string; instante?: number },
+  b: { fecha: string; id: string; instante?: number },
+): number {
+  if (a.fecha !== b.fecha) return a.fecha < b.fecha ? 1 : -1
+  const ia = a.instante
+  const ib = b.instante
+  if (ia !== ib) {
+    if (ia === undefined) return 1
+    if (ib === undefined) return -1
+    return ib - ia
+  }
+  return a.id < b.id ? 1 : a.id > b.id ? -1 : 0
 }
 
 // Un aviso de cajita ya contestado (con monto o "ya está en mi saldo").
@@ -282,6 +319,11 @@ export function leerAviso(a: Aviso): Movimiento {
     texto: titulo && titulo !== texto ? `${titulo} — ${texto}` : texto,
     nota: '',
   }
+  const cuando = enMexico(a.payload.recibido)
+  if (cuando) {
+    base.instante = cuando.instante
+    base.hora = cuando.hora
+  }
   // Antes de los retornos de cuerpo vacío/oculto y sin `$`: solo hace falta el título.
   const cajita = banco === 'Nu' ? CAJITA.exec(normalizarTexto(titulo)) : null
   if (cajita) {
@@ -302,19 +344,26 @@ export function leerAviso(a: Aviso): Movimiento {
   if (!hayMonto) return base
   const monto = leerMonto(fuenteMonto)
 
-  for (const l of LECTORES) {
-    if (l.banco !== banco) continue
-    const m = l.texto.exec(cuerpo)
-    if (!m) continue
-    const comercio = limpiar(m.groups?.c)
-    const terminacion = m.groups?.t ?? ''
-    const lectura = { ...base, comercio, terminacion, medio: l.medio, clase: l.clase }
-    if (monto === null) return { ...lectura, tipo: 'revisar' }
-    return {
-      ...lectura,
-      tipo: l.tipo,
-      monto,
-      categoria: l.tipo === 'gasto' ? categoriaDe(comercio, cuerpo) : '',
+  // Primero todos los lectores contra el cuerpo (como siempre); solo si ninguno
+  // lo reconoce, contra el título: Nu manda "Recibimos tu pago por $X" en el
+  // título y un agradecimiento en el cuerpo. Así un aviso que ya se leía por el
+  // cuerpo se sigue leyendo igual.
+  for (const fuente of [cuerpo, titulo.trim()]) {
+    if (!fuente) continue
+    for (const l of LECTORES) {
+      if (l.banco !== banco) continue
+      const m = l.texto.exec(fuente)
+      if (!m) continue
+      const comercio = limpiar(m.groups?.c)
+      const terminacion = m.groups?.t ?? ''
+      const lectura = { ...base, comercio, terminacion, medio: l.medio, clase: l.clase }
+      if (monto === null) return { ...lectura, tipo: 'revisar' }
+      return {
+        ...lectura,
+        tipo: l.tipo,
+        monto,
+        categoria: l.tipo === 'gasto' ? categoriaDe(comercio, fuente) : '',
+      }
     }
   }
   if (PUBLICIDAD.test(normalizarTexto(`${titulo} ${cuerpo}`))) return base
@@ -477,9 +526,7 @@ export function emparejarTraspasos(movs: Movimiento[], acuses: Receipt[]): Movim
 
 export function movimientosDe(avisos: Aviso[], reglas: Regla[], acuses: Receipt[]): Movimiento[] {
   const movs = avisos.map((a) => aplicar(leerAviso(a), a, reglas))
-  return emparejarTraspasos(movs, acuses).sort(
-    (a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : a.id < b.id ? 1 : -1),
-  )
+  return emparejarTraspasos(movs, acuses).sort(compararMovimientos)
 }
 
 // ---------------------------------------------------------------- resumen

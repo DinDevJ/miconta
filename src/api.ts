@@ -32,7 +32,7 @@ import {
 import { paymentDefaults, paymentPatch, recoveredPayment } from './cierre'
 import { readSettings, type Settings } from './settings'
 import { prefsConFinanzas, type Finanzas } from './finanzas'
-import { avisoDeFila, leerPayload, prefsConReglas, type Aviso, type Correccion, type RespuestaCajita, type Regla } from './movimientos'
+import { avisoDeFila, compararMovimientos, enMexico, leerPayload, prefsConReglas, type Aviso, type Correccion, type RespuestaCajita, type Regla } from './movimientos'
 import { importZip, zipInvoice, type ZipSummary } from './masivo'
 import {
   complementName,
@@ -691,9 +691,11 @@ async function listMovimientosDonde(filtro: string[]): Promise<Aviso[]> {
     if (rows.length < 100) break
     cursor = rows[rows.length - 1].$id
   }
-  return result.sort(
-    (a, b) => b.fecha.localeCompare(a.fecha) || a.id.localeCompare(b.id),
-  )
+  // Mismo orden que la lista: día y hora de llegada (`payload.recibido`).
+  return result
+    .map((a) => ({ a, fecha: a.fecha, id: a.id, instante: enMexico(a.payload.recibido)?.instante }))
+    .sort(compararMovimientos)
+    .map((x) => x.a)
 }
 export const listMovimientos = (month: string): Promise<Aviso[]> =>
   listMovimientosDonde([Query.equal('month', month)])

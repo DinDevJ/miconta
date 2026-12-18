@@ -7,6 +7,7 @@ import { message, money, monthLabel, today } from './model'
 import {
   CATEGORIAS,
   correccionDe,
+  enMexico,
   filtrarMovimientos,
   normalizarTexto,
   reglaError,
@@ -46,6 +47,15 @@ const shiftMonth = (month: string, delta: number) => {
   const d = new Date(month + '-15T12:00:00')
   d.setMonth(d.getMonth() + delta)
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')
+}
+
+// «17 de diciembre de 2026, 20:41» en hora de México; si `recibido` no se
+// puede leer, el texto tal cual; sin él, solo la fecha del aviso.
+const horaLegible = (a: Aviso) => {
+  const r = a.payload.recibido
+  const c = enMexico(r)
+  if (c) return `${fullDate(c.fecha)}, ${c.hora}`
+  return r || fullDate(a.fecha)
 }
 
 const resumenTexto = (m: Movimiento) => {
@@ -148,7 +158,7 @@ function MovimientoDialog({
             <dt>App</dt>
             <dd>{aviso.payload.fuenteNombre || aviso.fuente}</dd>
             <dt>Hora</dt>
-            <dd>{aviso.payload.recibido || fullDate(aviso.fecha)}</dd>
+            <dd>{horaLegible(aviso)}</dd>
           </dl>
           {!esCajita && (
             <div className="two">
@@ -310,7 +320,10 @@ export function Movimientos({
             return (
               <li key={m.id}>
                 <button className="mov-row" onClick={() => setAbierto(m.id)}>
-                  <span className="mov-fecha">{fullDate(m.fecha)}</span>
+                  <span className="mov-fecha">
+                    {fullDate(m.fecha)}
+                    {m.hora && <span className="mov-hora num">{m.hora}</span>}
+                  </span>
                   <span className="mov-que">
                     <b>{m.comercio || resumenTexto(m)}</b>
                     <small>

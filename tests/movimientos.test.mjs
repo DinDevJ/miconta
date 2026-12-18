@@ -18,6 +18,8 @@ import {
   cajitaRespondida,
   bancoConComprasTarjeta,
   TIPOS_ELEGIBLES,
+  enMexico,
+  compararMovimientos,
 } from '../src/movimientos.ts'
 import { units } from '../src/model.ts'
 
@@ -658,4 +660,73 @@ test('solo el lector produce cajita: una corrección guardada con tipo cajita no
   const r = aplicar(leerAviso(a), a, [])
   assert.equal(r.tipo, 'gasto')
   assert.equal(r.nota, 'x')
+})
+
+// ------------------------------------------------------------ frase en el título
+
+test('el pago a la tarjeta Nu con la frase en el título se lee como pago de tarjeta', () => {
+  const m = leer(NU, 'Recibimos tu pago por $13,518.69', '¡Muchas gracias! Con tu pago puntual cuidas tu historial…')
+  assert.equal(m.tipo, 'traspaso')
+  assert.equal(m.medio, 'tarjeta')
+  assert.equal(m.clase, 'pagoTarjeta')
+  assert.equal(m.monto, units('13518.69'))
+})
+
+test('no-regresión: la frase en el cuerpo se lee igual y el cuerpo gana al título', () => {
+  const m = leer(NU, 'Pago recibido', 'Recibimos tu pago por $13,518.69')
+  assert.deepEqual([m.tipo, m.medio, m.clase, m.monto], ['traspaso', 'tarjeta', 'pagoTarjeta', units('13518.69')])
+  // Si el cuerpo ya lo lee un lector, el título no se usa aunque otro lector lo reconozca.
+  const c = leer(NU, 'Recibimos tu pago por $5.00', 'Compraste en OXXO CENTRO por $155.00.')
+  assert.deepEqual([c.tipo, c.comercio, c.monto, c.categoria], ['gasto', 'OXXO CENTRO', units('155'), 'Súper'])
+})
+
+test('publicidad con la cifra en el título sigue ignorada', () => {
+  assert.equal(leer(NU, '¡Gana $400 por invitar a tus amigos!', 'Comparte tu código hoy.').tipo, 'ignorado')
+})
+
+// ------------------------------------------------------------ orden por día y hora
+
+test('enMexico: instante, fecha y hora en UTC−6', () => {
+  const z = enMexico('2026-12-18T02:30:00Z')
+  assert.deepEqual(z, { instante: Date.UTC(2026, 11, 18, 2, 30), fecha: '2026-12-17', hora: '20:30' })
+  assert.equal(enMexico('2026-12-17T20:41:05-06:00').hora, '20:41')
+  assert.equal(enMexico('2026-12-17T20:41:05-06:00').fecha, '2026-12-17')
+  assert.equal(enMexico(''), null)
+  assert.equal(enMexico('ayer'), null)
+  assert.equal(enMexico(undefined), null)
+  // leerAviso lo pone en el movimiento; sin `recibido` legible, no.
+  const m = leerAviso(aviso(NU, 'x', 'Compraste en OXXO por $1.00', '2026-12-17', { recibido: '2026-12-18T02:30:00Z' }))
+  assert.equal(m.hora, '20:30')
+  assert.equal(m.instante, Date.UTC(2026, 11, 18, 2, 30))
+  const sin = leerAviso(aviso(NU, 'x', 'Compraste en OXXO por $1.00', '2026-12-17', { recibido: 'roto' }))
+  assert.equal(sin.hora, undefined)
+  assert.equal(sin.instante, undefined)
+})
+
+test('movimientosDe ordena por día y, dentro del día, por hora (sin hora al final)', () => {
+  const dia = '2026-12-17'
+  const avisos = [
+    { ...aviso(NU, 'x', 'Compraste en A por $1.00', dia, { recibido: '2026-12-17T20:41:00-06:00' }), id: 'a' },
+    { ...aviso(NU, 'x', 'Compraste en B por $2.00', dia, { recibido: '2026-12-17T09:00:00-06:00' }), id: 'z' },
+    { ...aviso(NU, 'x', 'Compraste en C por $3.00', dia, { recibido: '' }), id: 'zz' },
+    { ...aviso(NU, 'x', 'Compraste en D por $4.00', '2026-12-16', { recibido: '2026-12-16T23:59:00-06:00' }), id: 'b' },
+    { ...aviso(NU, 'x', 'Compraste en E por $5.00', '2026-12-18', { recibido: '2026-12-18T00:01:00-06:00' }), id: 'c' },
+  ]
+  const orden = (lista) => movimientosDe(lista, [], []).map((m) => m.comercio)
+  assert.deepEqual(orden(avisos), ['E', 'A', 'B', 'C', 'D'])
+  // Mismo resultado sin importar el orden de entrada ni los ids.
+  assert.deepEqual(orden([...avisos].reverse()), ['E', 'A', 'B', 'C', 'D'])
+  const otrosIds = avisos.map((a, i) => ({ ...a, id: String(9 - i) }))
+  assert.deepEqual(orden(otrosIds), ['E', 'A', 'B', 'C', 'D'])
+})
+
+test('compararMovimientos: fecha desc, instante desc, sin instante al final, luego id', () => {
+  const lista = [
+    { fecha: '2026-12-17', id: '1' },
+    { fecha: '2026-12-17', id: '2', instante: 10 },
+    { fecha: '2026-12-17', id: '3', instante: 20 },
+    { fecha: '2026-12-18', id: '4' },
+    { fecha: '2026-12-17', id: '5' },
+  ]
+  assert.deepEqual([...lista].sort(compararMovimientos).map((x) => x.id), ['4', '3', '2', '5', '1'])
 })

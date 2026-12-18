@@ -115,6 +115,26 @@ function avisoDeFila(row) {
     payload
   };
 }
+var ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i;
+var MEXICO = -6 * 36e5;
+function enMexico(recibido) {
+  if (typeof recibido !== "string" || !ISO.test(recibido.trim())) return null;
+  const instante = Date.parse(recibido.trim());
+  if (!Number.isFinite(instante)) return null;
+  const local = new Date(instante + MEXICO).toISOString();
+  return { instante, fecha: local.slice(0, 10), hora: local.slice(11, 16) };
+}
+function compararMovimientos(a, b) {
+  if (a.fecha !== b.fecha) return a.fecha < b.fecha ? 1 : -1;
+  const ia = a.instante;
+  const ib = b.instante;
+  if (ia !== ib) {
+    if (ia === void 0) return 1;
+    if (ib === void 0) return -1;
+    return ib - ia;
+  }
+  return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+}
 function cajitaRespondida(m) {
   return m.monto !== null || m.enSaldo === true;
 }
@@ -237,6 +257,11 @@ function leerAviso(a) {
     texto: titulo && titulo !== texto2 ? `${titulo} \u2014 ${texto2}` : texto2,
     nota: ""
   };
+  const cuando = enMexico(a.payload.recibido);
+  if (cuando) {
+    base.instante = cuando.instante;
+    base.hora = cuando.hora;
+  }
   const cajita = banco === "Nu" ? CAJITA.exec(normalizarTexto(titulo)) : null;
   if (cajita) {
     return {
@@ -254,20 +279,23 @@ function leerAviso(a) {
   const hayMonto = TOKEN_MONTO.test(fuenteMonto);
   if (!hayMonto) return base;
   const monto = leerMonto(fuenteMonto);
-  for (const l of LECTORES) {
-    if (l.banco !== banco) continue;
-    const m = l.texto.exec(cuerpo);
-    if (!m) continue;
-    const comercio = limpiar(m.groups?.c);
-    const terminacion = m.groups?.t ?? "";
-    const lectura = { ...base, comercio, terminacion, medio: l.medio, clase: l.clase };
-    if (monto === null) return { ...lectura, tipo: "revisar" };
-    return {
-      ...lectura,
-      tipo: l.tipo,
-      monto,
-      categoria: l.tipo === "gasto" ? categoriaDe(comercio, cuerpo) : ""
-    };
+  for (const fuente of [cuerpo, titulo.trim()]) {
+    if (!fuente) continue;
+    for (const l of LECTORES) {
+      if (l.banco !== banco) continue;
+      const m = l.texto.exec(fuente);
+      if (!m) continue;
+      const comercio = limpiar(m.groups?.c);
+      const terminacion = m.groups?.t ?? "";
+      const lectura = { ...base, comercio, terminacion, medio: l.medio, clase: l.clase };
+      if (monto === null) return { ...lectura, tipo: "revisar" };
+      return {
+        ...lectura,
+        tipo: l.tipo,
+        monto,
+        categoria: l.tipo === "gasto" ? categoriaDe(comercio, fuente) : ""
+      };
+    }
   }
   if (PUBLICIDAD.test(normalizarTexto(`${titulo} ${cuerpo}`))) return base;
   return { ...base, tipo: "revisar", monto };
@@ -377,9 +405,7 @@ function emparejarTraspasos(movs, acuses) {
 }
 function movimientosDe(avisos, reglas, acuses) {
   const movs = avisos.map((a) => aplicar(leerAviso(a), a, reglas));
-  return emparejarTraspasos(movs, acuses).sort(
-    (a, b) => a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : a.id < b.id ? 1 : -1
-  );
+  return emparejarTraspasos(movs, acuses).sort(compararMovimientos);
 }
 function resumenMovimientos(movs, mes) {
   let ingresos = 0n;
