@@ -684,6 +684,35 @@ test('publicidad con la cifra en el título sigue ignorada', () => {
   assert.equal(leer(NU, '¡Gana $400 por invitar a tus amigos!', 'Comparte tu código hoy.').tipo, 'ignorado')
 })
 
+test('si el lector coincide en el título, el monto sale del título aunque el cuerpo traiga otra cifra', () => {
+  const p = leer(NU, 'Recibimos tu pago por $13,518.69', '¡Muchas gracias! Tu nuevo saldo es de $2,505.00.')
+  assert.deepEqual([p.tipo, p.medio, p.clase, p.monto], ['traspaso', 'tarjeta', 'pagoTarjeta', units('13518.69')])
+  const c = leer(NU, 'Compraste en OXXO por $100.00', 'Tu saldo disponible es $5,000.00')
+  assert.deepEqual([c.tipo, c.comercio, c.monto, c.categoria], ['gasto', 'OXXO', units('100'), 'Súper'])
+})
+
+test('publicidad en el título sigue ignorada aunque un lector reconozca el título', () => {
+  for (const [titulo, texto] of [
+    ['Recibiste $200 de regalo', 'Úsalos en tu próxima compra antes del domingo.'],
+    ['Recibiste $50 de cashback por tu compra', 'Ya están en tu cuenta.'],
+    ['Te enviaron $100 de descuento', 'Participa en la promo'],
+  ]) {
+    const m = leer(MP, titulo, texto)
+    assert.deepEqual([m.tipo, m.monto], ['ignorado', null], titulo)
+  }
+  // Un ingreso real con la frase en el título sí se lee.
+  const r = leer(MP, 'Recibiste $200 de Juan Pérez', 'Ya está en tu cuenta.')
+  assert.deepEqual([r.tipo, r.monto], ['ingreso', units('200')])
+})
+
+test('título reconocido con publicidad solo en el cuerpo: por revisar, con el monto del título', () => {
+  const m = leer(NU, 'Recibimos tu pago por $13,518.69', '¡Muchas gracias! Gana hasta $400 invitando a tus amigos.')
+  assert.deepEqual([m.tipo, m.monto], ['revisar', units('13518.69')])
+  // Lo que ya se leía por el cuerpo no cambia, aunque el cuerpo traiga publicidad.
+  const c = leer(NU, 'Nu', 'Compraste en OXXO por $100.00. Gana $50 de cashback.')
+  assert.deepEqual([c.tipo, c.monto], ['gasto', units('100')])
+})
+
 // ------------------------------------------------------------ orden por día y hora
 
 test('enMexico: instante, fecha y hora en UTC−6', () => {

@@ -279,26 +279,36 @@ function leerAviso(a) {
   const hayMonto = TOKEN_MONTO.test(fuenteMonto);
   if (!hayMonto) return base;
   const monto = leerMonto(fuenteMonto);
-  for (const fuente of [cuerpo, titulo.trim()]) {
-    if (!fuente) continue;
-    for (const l of LECTORES) {
-      if (l.banco !== banco) continue;
-      const m = l.texto.exec(fuente);
-      if (!m) continue;
-      const comercio = limpiar(m.groups?.c);
-      const terminacion = m.groups?.t ?? "";
-      const lectura = { ...base, comercio, terminacion, medio: l.medio, clase: l.clase };
-      if (monto === null) return { ...lectura, tipo: "revisar" };
-      return {
-        ...lectura,
-        tipo: l.tipo,
-        monto,
-        categoria: l.tipo === "gasto" ? categoriaDe(comercio, fuente) : ""
-      };
-    }
+  const enCuerpo = leerCon(cuerpo, monto, base);
+  if (enCuerpo) return enCuerpo;
+  const publicidad = PUBLICIDAD.test(normalizarTexto(`${titulo} ${cuerpo}`));
+  const enTitulo = leerCon(titulo.trim(), leerMonto(titulo), base);
+  if (enTitulo) {
+    if (PUBLICIDAD.test(normalizarTexto(titulo))) return base;
+    if (publicidad) return { ...base, tipo: "revisar", monto: enTitulo.monto };
+    return enTitulo;
   }
-  if (PUBLICIDAD.test(normalizarTexto(`${titulo} ${cuerpo}`))) return base;
+  if (publicidad) return base;
   return { ...base, tipo: "revisar", monto };
+}
+function leerCon(fuente, monto, base) {
+  if (!fuente) return null;
+  for (const l of LECTORES) {
+    if (l.banco !== base.banco) continue;
+    const m = l.texto.exec(fuente);
+    if (!m) continue;
+    const comercio = limpiar(m.groups?.c);
+    const terminacion = m.groups?.t ?? "";
+    const lectura = { ...base, comercio, terminacion, medio: l.medio, clase: l.clase };
+    if (monto === null) return { ...lectura, tipo: "revisar" };
+    return {
+      ...lectura,
+      tipo: l.tipo,
+      monto,
+      categoria: l.tipo === "gasto" ? categoriaDe(comercio, fuente) : ""
+    };
+  }
+  return null;
 }
 function aplicar(m, a, reglas) {
   if (m.clase === "cajita") {

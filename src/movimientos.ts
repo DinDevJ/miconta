@@ -276,8 +276,9 @@ function respuestaCajita(r: unknown): Pick<Movimiento, 'monto' | 'cajita' | 'enS
 const OCULTO = /contenido sensible|contenido oculto|contenido de la notificaci[oó]n/i
 
 // Publicidad del banco con una cifra ("Gana $400 por compartir"): sobre el
-// título y el texto normalizados. Solo se usa si ningún lector reconoció el
-// aviso, así que nunca tapa un movimiento real reconocido.
+// título y el texto normalizados. Nunca tapa un aviso que un lector reconoce en
+// el cuerpo. Uno reconocido solo en el título se ignora si la publicidad está en
+// el título y queda por revisar si está solo en el cuerpo (ver `leerAviso`).
 const PUBLICIDAD =
   /\b(gana|ganas|invita|invitas|invitar|promo|promocion|descuento|descuentos|cashback|oferta|ofertas|participa|sorteo|regalo|premio|cupon|aprovecha|obten|referido|referidos|meses sin intereses)\b/
 
@@ -344,30 +345,45 @@ export function leerAviso(a: Aviso): Movimiento {
   if (!hayMonto) return base
   const monto = leerMonto(fuenteMonto)
 
-  // Primero todos los lectores contra el cuerpo (como siempre); solo si ninguno
-  // lo reconoce, contra el título: Nu manda "Recibimos tu pago por $X" en el
-  // título y un agradecimiento en el cuerpo. Así un aviso que ya se leía por el
-  // cuerpo se sigue leyendo igual.
-  for (const fuente of [cuerpo, titulo.trim()]) {
-    if (!fuente) continue
-    for (const l of LECTORES) {
-      if (l.banco !== banco) continue
-      const m = l.texto.exec(fuente)
-      if (!m) continue
-      const comercio = limpiar(m.groups?.c)
-      const terminacion = m.groups?.t ?? ''
-      const lectura = { ...base, comercio, terminacion, medio: l.medio, clase: l.clase }
-      if (monto === null) return { ...lectura, tipo: 'revisar' }
-      return {
-        ...lectura,
-        tipo: l.tipo,
-        monto,
-        categoria: l.tipo === 'gasto' ? categoriaDe(comercio, fuente) : '',
-      }
+  // Primero todos los lectores contra el cuerpo, como siempre.
+  const enCuerpo = leerCon(cuerpo, monto, base)
+  if (enCuerpo) return enCuerpo
+  const publicidad = PUBLICIDAD.test(normalizarTexto(`${titulo} ${cuerpo}`))
+  // Solo si ninguno lo reconoce, contra el título: Nu manda "Recibimos tu pago
+  // por $X" en el título y un agradecimiento en el cuerpo. El monto sale del
+  // título (el lector coincidió ahí; el cuerpo puede traer otra cifra, como el
+  // saldo nuevo). Publicidad en el título ("Recibiste $200 de regalo"): sigue
+  // ignorada. Publicidad solo en el cuerpo: por revisar, con el monto del título.
+  const enTitulo = leerCon(titulo.trim(), leerMonto(titulo), base)
+  if (enTitulo) {
+    if (PUBLICIDAD.test(normalizarTexto(titulo))) return base
+    if (publicidad) return { ...base, tipo: 'revisar', monto: enTitulo.monto }
+    return enTitulo
+  }
+  if (publicidad) return base
+  return { ...base, tipo: 'revisar', monto }
+}
+
+// El primer lector del banco que reconoce `fuente`, con `monto` (null si es
+// ambiguo: entonces por revisar). Null si ninguno la reconoce.
+function leerCon(fuente: string, monto: bigint | null, base: Movimiento): Movimiento | null {
+  if (!fuente) return null
+  for (const l of LECTORES) {
+    if (l.banco !== base.banco) continue
+    const m = l.texto.exec(fuente)
+    if (!m) continue
+    const comercio = limpiar(m.groups?.c)
+    const terminacion = m.groups?.t ?? ''
+    const lectura = { ...base, comercio, terminacion, medio: l.medio, clase: l.clase }
+    if (monto === null) return { ...lectura, tipo: 'revisar' }
+    return {
+      ...lectura,
+      tipo: l.tipo,
+      monto,
+      categoria: l.tipo === 'gasto' ? categoriaDe(comercio, fuente) : '',
     }
   }
-  if (PUBLICIDAD.test(normalizarTexto(`${titulo} ${cuerpo}`))) return base
-  return { ...base, tipo: 'revisar', monto }
+  return null
 }
 
 // ---------------------------------------------------------------- reglas
