@@ -452,6 +452,14 @@ export function pagosDeTarjeta(movs: Movimiento[], cuentas: Cuenta[]): Map<strin
   return out
 }
 
+// La ayuda del diálogo «Anotar lo de mi próximo pago»: hasta el día del corte
+// se anota lo que lleva el periodo; después, el pago del estado de cuenta.
+export function ayudaAnotarPago(periodo: Periodo, hoy: string): string {
+  return hoy <= periodo.hasta
+    ? 'Anota lo que llevas gastado en este periodo según tu banco. Las compras que lleguen con aviso después de hoy se suman.'
+    : 'Anota el «pago para no generar intereses» de tu estado de cuenta. Ya incluye tus mensualidades a meses.'
+}
+
 // El próximo pago de cada tarjeta con corte y límite, por fecha límite.
 // `estado` es 'capturado' solo si el monto es exactamente lo anotado del estado
 // de cuenta (anotado después del corte y sin pagos que restar); si no,

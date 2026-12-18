@@ -260,3 +260,17 @@ test('proximosPagos dice si el monto es capturado o estimado y pasa la captura',
   assert.equal(b.capturado, null)
   assert.equal(b.sinAviso, null)
 })
+
+test('ayudaAnotarPago: antes del corte pide lo que llevas; después, el pago del estado de cuenta', async () => {
+  const { ayudaAnotarPago, periodoPorPagar } = await import('../src/tarjetas.ts')
+  const t = tarjeta()
+  const periodo = periodoPorPagar(t, '2026-12-10')
+  assert.equal(periodo.hasta, '2026-12-15')
+  const llevas = 'Anota lo que llevas gastado en este periodo según tu banco. Las compras que lleguen con aviso después de hoy se suman.'
+  assert.equal(ayudaAnotarPago(periodo, '2026-12-10'), llevas)
+  assert.equal(ayudaAnotarPago(periodo, '2026-12-15'), llevas)
+  assert.equal(
+    ayudaAnotarPago(periodo, '2026-12-16'),
+    'Anota el «pago para no generar intereses» de tu estado de cuenta. Ya incluye tus mensualidades a meses.',
+  )
+})

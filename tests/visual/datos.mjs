@@ -71,7 +71,19 @@ export function preferencias(hoy = new Date()) {
         },
         { id: 'tarjeta-nu-demo', nombre: 'Nu Demo', institucion: 'Nu', tipo: 'tarjeta', terminacion: '1111', corte: 20, limite: 10, saldos: [] },
         // Tarjeta nueva con límite mayor que el corte (se paga el mismo mes) y su primer corte el mes que entra.
-        { id: 'tarjeta-mp-demo', nombre: 'Mercado Pago Demo', institucion: 'Mercado Pago', tipo: 'tarjeta', corte: 7, limite: 18, primerCorte: mesSiguiente(hoy), saldos: [] },
+        // Con lo que lleva su primer periodo anotado el día 1 («Anotar lo de mi próximo pago»):
+        // «Pagar ~$X» parte de ahí, con chip «estimado» y «Partiendo de lo que anotaste…».
+        {
+          id: 'tarjeta-mp-demo',
+          nombre: 'Mercado Pago Demo',
+          institucion: 'Mercado Pago',
+          tipo: 'tarjeta',
+          corte: 7,
+          limite: 18,
+          primerCorte: mesSiguiente(hoy),
+          pagosCapturados: [{ corte: mesSiguiente(hoy), fecha: `${m3}-01`, monto: '1250.00' }],
+          saldos: [],
+        },
       ],
       reparto: [
         { cuentaId: 'cajita-demo', porcentaje: 15 },

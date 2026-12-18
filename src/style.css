@@ -3525,7 +3525,21 @@ dialog .modal-head h2 {
   gap: 2px;
   min-width: 0;
 }
-.debo-msi {
+.debo-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-self: start;
+  margin-top: 4px;
+}
+/* «Pagar $X» con su chip (capturado o estimado) en la lista de tarjetas. */
+.pago-monto {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.tarjeta-anotar {
   justify-self: start;
   margin-top: 4px;
 }

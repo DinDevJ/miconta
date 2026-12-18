@@ -50,6 +50,7 @@ import { InsigniaBanco } from './InsigniaBanco'
 import { MapaCuentas } from './MapaCuentas'
 import { moverCuenta, type Destino } from './mapa'
 import { MsiDialog } from './MsiDialog'
+import { PagoDialog } from './PagoDialog'
 import { Movimientos } from './Movimientos'
 import { resumenMovimientos } from './movimientos'
 import { message, money, monthLabel, today, units } from './model'
@@ -567,10 +568,12 @@ const diaMes = (f: string) =>
   })
 const avisosTexto = (n: number) => (n === 1 ? '1 aviso' : n + ' avisos')
 
-// One line per card: what to pay (an estimate from the phone notices) and
-// when. Shared by Finanzas and Inicio. Pass the cards through `pagosVisibles`:
-// without loaded notices (monto null) only the due date is shown.
-export function TarjetasLista({ pagos }: { pagos: Pago[] }) {
+// One line per card: what to pay (an estimate from the phone notices, or what
+// the owner wrote down from the bank) and when. Shared by Finanzas and Inicio.
+// Pass the cards through `pagosVisibles`: without loaded notices (monto null)
+// only the due date is shown. With `anotar`, each card offers «Anotar lo de mi
+// próximo pago».
+export function TarjetasLista({ pagos, anotar }: { pagos: Pago[]; anotar?: (tarjetaId: string) => void }) {
   return (
     <ul className="tarjetas">
       {pagos.map((p) => {
@@ -584,6 +587,23 @@ export function TarjetasLista({ pagos }: { pagos: Pago[] }) {
               </b>
               {p.monto === null ? (
                 <span className="fin-line">Pagar antes del {diaMes(p.fechaLimite)}</span>
+              ) : p.capturado ? (
+                <>
+                  <span className="fin-line pago-monto">
+                    <span>
+                      Pagar{' '}
+                      <b className="num">
+                        {p.estado === 'capturado' ? '' : '~'}
+                        {mxn(p.monto)}
+                      </b>{' '}
+                      antes del {diaMes(p.fechaLimite)}
+                    </span>
+                    <span className={'chip ' + CHIP_ESTADO[p.estado]}>{p.estado}</span>
+                  </span>
+                  {p.estado === 'estimado' && (
+                    <small className="help">Partiendo de lo que anotaste el {diaMes(p.capturado.fecha)}.</small>
+                  )}
+                </>
               ) : (
                 <>
                   <span className="fin-line">
@@ -591,6 +611,21 @@ export function TarjetasLista({ pagos }: { pagos: Pago[] }) {
                   </span>
                   <small className="help">Estimado según {avisosTexto(p.avisos ?? 0)}</small>
                 </>
+              )}
+              {p.monto !== null && p.sinAviso !== null && (
+                <small className="help">
+                  De este pago, ~{mxn(p.sinAviso)} no corresponde a compras con aviso ni a compras a meses
+                  registradas: pueden ser mensualidades sin registrar o compras sin aviso.
+                </small>
+              )}
+              {anotar && (
+                <button
+                  className="secondary tarjeta-anotar"
+                  aria-label={'Anotar lo de mi próximo pago de ' + p.tarjeta.nombre}
+                  onClick={() => anotar(p.tarjeta.id)}
+                >
+                  Anotar lo de mi próximo pago
+                </button>
               )}
             </div>
             {chip && <span className={'chip ' + (p.dias < 0 ? 'bad' : 'warn')}>{chip}</span>}
@@ -607,12 +642,14 @@ function TarjetasCard({
   state,
   error,
   recargar,
+  anotar,
 }: {
   pagos: ReturnType<typeof proximosPagos>
   ayuda: string | null
   state: 'cargando' | 'listo' | 'error'
   error: string
   recargar: () => void
+  anotar: (tarjetaId: string) => void
 }) {
   const estado = mensajeAvisos(state, error)
   return (
@@ -621,7 +658,7 @@ function TarjetasCard({
         <CreditCard size={18} />
         Tarjetas
       </h2>
-      {pagos.length > 0 && <TarjetasLista pagos={pagosVisibles(pagos, state)} />}
+      {pagos.length > 0 && <TarjetasLista pagos={pagosVisibles(pagos, state)} anotar={anotar} />}
       {ayuda && <p className="hint">{ayuda}</p>}
       {pagos.length > 0 && state === 'cargando' && (
         <p className="hint" role="status">
@@ -890,6 +927,7 @@ export function Finanzas({
     [saldos, setSaldos] = useState(false),
     [repartiendo, setRepartiendo] = useState(false),
     [msiDe, setMsiDe] = useState<string | null>(null),
+    [pagoDe, setPagoDe] = useState<string | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   const r = resumen(finanzas, mes)
@@ -930,6 +968,10 @@ export function Finanzas({
     // Solo cuando llega el enlace o terminan de cargar los avisos.
   }, [listo, enfocar])
   const msiTarjeta = finanzas.cuentas.find((c) => c.id === msiDe && c.tipo === 'tarjeta') ?? null
+  const pagoTarjeta =
+    finanzas.cuentas.find(
+      (c) => c.id === pagoDe && c.tipo === 'tarjeta' && c.corte !== undefined && c.limite !== undefined,
+    ) ?? null
   const deudas = new Map(enc.tarjetas.map((d) => [d.tarjeta.id, d]))
   const impuestosDesactualizado =
     listo && finanzas.cuentas.some((c) => c.impuestos && est.get(c.id)?.estado === 'desactualizado')
@@ -967,6 +1009,10 @@ export function Finanzas({
   }
   async function borradaMsi(aviso: string) {
     setMsiDe(null)
+    await borrada(aviso)
+  }
+  async function borradaPago(aviso: string) {
+    setPagoDe(null)
     await borrada(aviso)
   }
   // Reordena dentro del grupo sobre lo guardado; si la cuenta se borró en otra
@@ -1144,7 +1190,12 @@ export function Finanzas({
               setContestadas((n) => n + 1)
             }}
           />
-          <DeboCard datos={enc} carga={{ state: mov.state, error: mov.error }} abrirMsi={setMsiDe} />
+          <DeboCard
+            datos={enc}
+            carga={{ state: mov.state, error: mov.error }}
+            abrirMsi={setMsiDe}
+            abrirPago={setPagoDe}
+          />
           <section className="card fin-card" aria-labelledby="fin-total">
             <h2 id="fin-total">
               <Wallet size={18} />
@@ -1171,6 +1222,7 @@ export function Finanzas({
             state={mov.state}
             error={mov.error}
             recargar={mov.recargar}
+            anotar={setPagoDe}
           />
           <SobresCard
             sobres={sobres}
@@ -1229,6 +1281,9 @@ export function Finanzas({
           close={() => setMsiDe(null)}
           borrada={borradaMsi}
         />
+      )}
+      {pagoTarjeta && (
+        <PagoDialog tarjeta={pagoTarjeta} store={store} close={() => setPagoDe(null)} borrada={borradaPago} />
       )}
       {repartiendo && (
         <RepartoDialog finanzas={finanzas} store={store} close={() => setRepartiendo(false)} />
