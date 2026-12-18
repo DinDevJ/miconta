@@ -11,7 +11,9 @@ export type Saldo = { mes: string; fecha: string; monto: string; capturado?: str
 export type TipoCuenta = 'cuenta' | 'apartado' | 'tarjeta'
 // Una compra a meses sin intereses de una tarjeta: `monto` es el total de la
 // compra; `primerMes` es el mes del corte que cobra la primera mensualidad;
-// `movimientoId`, el aviso de esa compra si el dueño lo ligó.
+// `movimientoId`, el aviso de esa compra si el dueño lo ligó; `mensualidad`,
+// el «pago requerido» mensual que dice el banco (las primeras `meses − 1`; la
+// última se lleva el resto). Sin ella se divide el monto entre los meses.
 export type Msi = {
   id: string
   concepto: string
@@ -20,6 +22,7 @@ export type Msi = {
   fecha: string
   primerMes: string
   movimientoId?: string
+  mensualidad?: string
 }
 // Lo que el banco dice que se paga en un periodo de una tarjeta, anotado por el
 // dueño: `corte` (AAAA-MM) es el mes del corte que cierra ese periodo; `fecha`
@@ -120,6 +123,11 @@ export function msiError(m: Omit<Msi, 'id'>): string | null {
   if (!Number.isInteger(m.meses) || m.meses < 2 || m.meses > 48) return 'Los meses deben ser de 2 a 48.'
   if (!readDate(m.fecha)) return 'La fecha de compra no es válida.'
   if (!mesValido.test(m.primerMes)) return 'El primer mes no es válido.'
+  if (m.mensualidad !== undefined) {
+    if (saldoError(m.mensualidad) !== null) return 'La mensualidad debe ser un número sin signo con hasta 2 decimales.'
+    const cada = units(m.mensualidad)
+    if (cada <= 0n || cada * BigInt(m.meses - 1) >= units(m.monto)) return 'La mensualidad no cuadra con el monto y los meses.'
+  }
   return null
 }
 
@@ -237,6 +245,9 @@ function readMsi(value: unknown): Msi[] {
     }
     if (msiError(m) !== null) continue
     if (typeof r.movimientoId === 'string' && r.movimientoId) m.movimientoId = r.movimientoId
+    // Una mensualidad mala se descarta; la compra se queda.
+    if (typeof r.mensualidad === 'string' && msiError({ ...m, mensualidad: r.mensualidad }) === null)
+      m.mensualidad = r.mensualidad
     msi.push(m)
   }
   return msi
@@ -492,8 +503,8 @@ const conMsiDe = (f: Finanzas, tarjetaId: string, msi: Msi[]): Finanzas => ({
 })
 
 // Agrega la compra a meses `id` de la tarjeta, o la edita conservando su lugar.
-// El monto se normaliza como un saldo; un dato inválido lanza el error del
-// formulario.
+// El monto y la mensualidad se normalizan como un saldo; un dato inválido lanza
+// el error del formulario.
 export function conMsi(f: Finanzas, tarjetaId: string, id: string, datos: Omit<Msi, 'id'>): Finanzas {
   const t = tarjetaPara(f, tarjetaId)
   const m: Msi = {
@@ -504,6 +515,9 @@ export function conMsi(f: Finanzas, tarjetaId: string, id: string, datos: Omit<M
     fecha: datos.fecha,
     primerMes: datos.primerMes,
   }
+  // Vacía o en blanco: sin mensualidad del banco.
+  const mensualidad = normalizarMonto(datos.mensualidad ?? '')
+  if (mensualidad) m.mensualidad = mensualidad
   const error = msiError(m)
   if (error) throw new Error(error)
   if (datos.movimientoId) m.movimientoId = datos.movimientoId

@@ -430,6 +430,33 @@ async function revisarAnotarPago(page, estado, archivo, problemas) {
   }
 }
 
+// Compras a meses de Crédito Demo: Mueble Demo usa la mensualidad del banco
+// ($850.00 al mes) y su formulario trae el campo «Mensualidad del banco».
+async function revisarMsiMensualidad(page, archivo, problemas) {
+  try {
+    await page.getByRole('button', { name: 'Compras a meses (2)' }).click({ timeout: 5000 })
+    const lista = page.getByRole('dialog', { name: 'Compras a meses · Crédito Demo' })
+    await lista.waitFor({ timeout: 5000 })
+    const fila = (await lista.locator('li').filter({ hasText: 'Mueble Demo' }).innerText()).replace(/\s+/g, ' ')
+    if (!fila.includes('$850.00')) problemas.push('Mueble Demo no muestra la mensualidad del banco: ' + fila)
+    await lista.getByRole('button', { name: 'Editar Mueble Demo' }).click()
+    const form = page.getByRole('dialog', { name: 'Editar compra a meses' })
+    await form.waitFor({ timeout: 5000 })
+    const campo = form.getByLabel(/^Mensualidad del banco \(opcional\)/)
+    if ((await campo.inputValue()) !== '850.00') problemas.push('el formulario no trae la mensualidad del banco de Mueble Demo')
+    if (!(await form.innerText()).includes('La que dice tu estado de cuenta en «Pago requerido».')) problemas.push('el campo de mensualidad no explica de dónde sale')
+    await campo.scrollIntoViewIfNeeded()
+    await page.waitForTimeout(300)
+    await page.screenshot({ path: archivo })
+    await form.getByRole('button', { name: 'Cancelar' }).click()
+    await lista.getByRole('button', { name: 'Cerrar' }).last().click()
+    await lista.waitFor({ state: 'hidden', timeout: 5000 })
+    console.log(`ok ${archivo}`)
+  } catch (e) {
+    problemas.push('no se pudo revisar la mensualidad de Mueble Demo: ' + String(e.message).split('\n')[0])
+  }
+}
+
 // Finanzas debe mostrar Movimientos, Tarjetas, Sobres y la gráfica por categoría,
 // con los avisos falsos ya leídos (nada en «Cargando» ni en error).
 async function revisarFinanzasAvisos(page, problemas) {
@@ -1110,6 +1137,7 @@ try {
         if (vista !== 'finanzas') await revisarDesborde(page, problemas)
         if (vista === 'finanzas') await revisarTarjetaNueva(page, join(salida, `finanzas-tarjeta-${tema}-${tam}.png`), problemas)
         if (vista === 'finanzas') await revisarAnotarPago(page, estado, join(salida, `finanzas-pago-${tema}-${tam}.png`), problemas)
+        if (vista === 'finanzas') await revisarMsiMensualidad(page, join(salida, `finanzas-msi-${tema}-${tam}.png`), problemas)
         if (vista === 'finanzas') await revisarSaldos(page, join(salida, `finanzas-saldos-${tema}-${tam}.png`), problemas)
         if (vista === 'finanzas') await revisarMapa(page, estado, join(salida, `finanzas-mapa-${tema}-${tam}.png`), tam, problemas)
         if (vista === 'finanzas') await revisarCajita(page, estado, join(salida, `finanzas-cajita-${tema}-${tam}`), problemas)

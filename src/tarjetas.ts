@@ -65,11 +65,12 @@ export function corteQueContiene(corte: number, fecha: string): string {
   return diaDelMes(sig.y, sig.m, corte)
 }
 
-// Las mensualidades de una compra a meses, desde `primerMes`: el total entre
-// los meses, redondeado a centavos hacia abajo; la última se lleva el residuo.
+// Las mensualidades de una compra a meses, desde `primerMes`: la mensualidad
+// del banco (`m.mensualidad`) o, sin ella, el total entre los meses redondeado
+// a centavos hacia abajo; la última se lleva el residuo.
 export function mensualidades(m: Msi): { mes: string; monto: bigint }[] {
   const total = units(m.monto)
-  const cada = (total / BigInt(m.meses) / 10_000n) * 10_000n
+  const cada = m.mensualidad !== undefined ? units(m.mensualidad) : (total / BigInt(m.meses) / 10_000n) * 10_000n
   const y = +m.primerMes.slice(0, 4)
   const mes = +m.primerMes.slice(5, 7)
   return Array.from({ length: m.meses }, (_, k) => {

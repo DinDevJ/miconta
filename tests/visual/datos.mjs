@@ -66,7 +66,8 @@ export function preferencias(hoy = new Date()) {
           saldos: [{ mes: m3, fecha: `${m3}-01`, monto: '9600.00' }],
           msi: [
             { id: 'msi-demo-1', concepto: 'Pantalla Demo', monto: '6000.00', meses: 6, fecha: `${m2}-10`, primerMes: m3, movimientoId: 'aviso-demo-002' },
-            { id: 'msi-demo-2', concepto: 'Mueble Demo', monto: '2400.00', meses: 3, fecha: `${m2}-20`, primerMes: m3 },
+            // Con la mensualidad del banco: 2 × $850.00 y la última de $700.00.
+            { id: 'msi-demo-2', concepto: 'Mueble Demo', monto: '2400.00', meses: 3, fecha: `${m2}-20`, primerMes: m3, mensualidad: '850.00' },
           ],
         },
         { id: 'tarjeta-nu-demo', nombre: 'Nu Demo', institucion: 'Nu', tipo: 'tarjeta', terminacion: '1111', corte: 20, limite: 10, saldos: [] },

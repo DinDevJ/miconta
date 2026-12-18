@@ -496,7 +496,7 @@ function periodoQueTermina(t, hasta) {
 }
 function mensualidades(m) {
   const total = units(m.monto);
-  const cada = total / BigInt(m.meses) / 10000n * 10000n;
+  const cada = m.mensualidad !== void 0 ? units(m.mensualidad) : total / BigInt(m.meses) / 10000n * 10000n;
   const y = +m.primerMes.slice(0, 4);
   const mes = +m.primerMes.slice(5, 7);
   return Array.from({ length: m.meses }, (_, k) => {
@@ -761,6 +761,11 @@ function msiError(m) {
   if (!Number.isInteger(m.meses) || m.meses < 2 || m.meses > 48) return "Los meses deben ser de 2 a 48.";
   if (!readDate(m.fecha)) return "La fecha de compra no es v\xE1lida.";
   if (!mesValido.test(m.primerMes)) return "El primer mes no es v\xE1lido.";
+  if (m.mensualidad !== void 0) {
+    if (saldoError(m.mensualidad) !== null) return "La mensualidad debe ser un n\xFAmero sin signo con hasta 2 decimales.";
+    const cada = units(m.mensualidad);
+    if (cada <= 0n || cada * BigInt(m.meses - 1) >= units(m.monto)) return "La mensualidad no cuadra con el monto y los meses.";
+  }
   return null;
 }
 function repartoError(r, cuentas) {
@@ -824,6 +829,8 @@ function readMsi(value) {
     };
     if (msiError(m) !== null) continue;
     if (typeof r.movimientoId === "string" && r.movimientoId) m.movimientoId = r.movimientoId;
+    if (typeof r.mensualidad === "string" && msiError({ ...m, mensualidad: r.mensualidad }) === null)
+      m.mensualidad = r.mensualidad;
     msi.push(m);
   }
   return msi;

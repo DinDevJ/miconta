@@ -19,7 +19,15 @@ import type { Movimiento } from './movimientos'
 
 const mxn = (v: bigint) => money(aCentavos(v), 'MXN')
 
-type DatosMsi = { concepto: string; monto: string; meses: string; fecha: string; primerMes: string; movimientoId: string }
+type DatosMsi = {
+  concepto: string
+  monto: string
+  meses: string
+  fecha: string
+  primerMes: string
+  movimientoId: string
+  mensualidad: string
+}
 
 // Compras a meses de una tarjeta: la lista con lo que falta y el formulario
 // para agregar o editar una, ligándola al aviso de la compra.
@@ -176,6 +184,7 @@ function FormularioMsi({
     fecha: msi?.fecha ?? today(),
     primerMes: msi?.primerMes ?? primerMesPropuesto(tarjeta, today()),
     movimientoId: msi?.movimientoId ?? '',
+    mensualidad: msi?.mensualidad ?? '',
   }))
   const cambiar = (patch: Partial<DatosMsi>) => {
     setD((x) => ({ ...x, ...patch }))
@@ -196,6 +205,8 @@ function FormularioMsi({
     fecha: d.fecha,
     primerMes: d.primerMes,
     ...(d.movimientoId ? { movimientoId: d.movimientoId } : {}),
+    // Vacía: la app divide el monto entre los meses (al editar, se quita).
+    ...(normalizarMonto(d.mensualidad) ? { mensualidad: normalizarMonto(d.mensualidad) } : {}),
   })
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -234,6 +245,19 @@ function FormularioMsi({
               value={d.meses}
               onChange={(e) => cambiar({ meses: e.target.value })}
             />
+          </label>
+          <label>
+            Mensualidad del banco (opcional)
+            <input
+              inputMode="decimal"
+              placeholder="1,000.00"
+              value={d.mensualidad}
+              onChange={(e) => cambiar({ mensualidad: e.target.value })}
+            />
+            <small className="help">
+              La que dice tu estado de cuenta en «Pago requerido». Si la dejas vacía, la app divide el monto entre
+              los meses.
+            </small>
           </label>
           <label>
             Fecha de compra
