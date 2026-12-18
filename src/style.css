@@ -3237,10 +3237,12 @@ dialog .modal-head h2 {
 .mov-monto {
   white-space: nowrap;
 }
+/* Fuera del formulario: su margen inferior da los 14 px del `gap` de .fin-form
+   hasta la fila Tipo/Categoría o el monto de la cajita. */
 .mov-datos {
   display: grid;
   gap: 2px;
-  margin: 0;
+  margin: 0 0 14px;
 }
 .mov-datos dt {
   color: var(--ink-2);
@@ -3296,9 +3298,6 @@ dialog .modal-head h2 {
 }
 /* El monto de una cajita en el detalle del aviso (Movimientos): su fila de
    botones va en línea, no pegada al pie del diálogo como la de la nota. */
-.mov-caja {
-  margin-top: 8px;
-}
 .mov-caja h3 {
   margin: 0;
   font-size: 1rem;

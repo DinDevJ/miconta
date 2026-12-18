@@ -372,6 +372,17 @@ async function revisarFinanzasAvisos(page, problemas) {
   else if (!(await categorias.locator('.recharts-legend-wrapper, .g-legend').count())) problemas.push('la gráfica de gastos por categoría no tiene leyenda')
 }
 
+// Separación (px) entre los datos del aviso (`.mov-datos`) y lo primero que
+// sigue en el diálogo (la fila Tipo/Categoría o el monto de la cajita).
+async function separacionDatos(dialogo) {
+  return dialogo.locator('dl.mov-datos').evaluate((dl) => {
+    const abajo = dl.getBoundingClientRect().bottom
+    const sig = dl.nextElementSibling
+    const primero = sig && (sig.querySelector('label, h3') || sig)
+    return primero ? primero.getBoundingClientRect().top - abajo : null
+  })
+}
+
 // Corregir un movimiento guarda con PATCH sobre la tabla movimientos.
 async function revisarCorreccion(page, estado, problemas) {
   const antes = estado.patchesMovimientos
@@ -380,6 +391,10 @@ async function revisarCorreccion(page, estado, problemas) {
     await page.locator('.mov-row').filter({ has: page.locator('.chip', { hasText: /^Gasto$/ }) }).first().click({ timeout: 5000 })
     const dialogo = page.getByRole('dialog', { name: 'Movimiento' })
     await dialogo.waitFor({ timeout: 5000 })
+    // «Tipo»/«Categoría» no van pegados a los datos del aviso (antes, 14 px).
+    const sep = await separacionDatos(dialogo)
+    if (sep === null || sep < 12)
+      problemas.push(`en el detalle de un gasto, «Tipo»/«Categoría» quedan pegados a los datos del aviso (${sep} px, mínimo 12)`)
     await dialogo.locator('label', { hasText: /^Categoría/ }).locator('select').selectOption({ label: 'Salud' }, { timeout: 4000 })
     await dialogo.getByRole('button', { name: 'Guardar' }).click()
     await dialogo.waitFor({ state: 'hidden', timeout: 5000 })
