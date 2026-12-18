@@ -34,9 +34,11 @@ export function PorPagarMes({
   hoy,
   carga,
   reintentar,
+  hayTarjetas = true,
 }: {
   pagos: PagoVisible[]
   hoy: string
+  hayTarjetas?: boolean
   carga: { state: 'cargando' | 'listo' | 'error'; error: string }
   reintentar?: () => void
 }) {
@@ -57,6 +59,7 @@ export function PorPagarMes({
     )
   // Sin tarjetas con día de corte y de pago no hay pagos que calcular: no es
   // lo mismo que no deber nada.
+  if (!hayTarjetas) return <p className="fin-line">No tienes tarjetas de crédito registradas.</p>
   if (pagos.length === 0)
     return <p className="fin-line">Agrega el día de corte y de pago de tus tarjetas para ver lo que pagas en el mes.</p>
   const r = porPagarPorMes(pagos, hoy)
@@ -229,7 +232,12 @@ export function DeboCard({
         </p>
       ) : (
         <>
-          <PorPagarMes pagos={pagosVisibles(porPagar, state)} hoy={today()} carga={carga} />
+          <PorPagarMes
+            pagos={pagosVisibles(porPagar, state)}
+            hoy={today()}
+            carga={carga}
+            hayTarjetas={datos.tarjetas.length > 0}
+          />
           <p className="fin-line debo-total">
             Deuda total con compras a meses: <b className="num">{mxn(datos.debo)}</b>
           </p>

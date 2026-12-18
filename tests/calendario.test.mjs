@@ -13,6 +13,7 @@ import {
   periodosSinPago,
   rejilla,
   SEMANAS_FUTURAS,
+  semanasFuturas,
   SEMANAS_PASADAS,
 } from '../src/calendario.ts'
 import { fechasLimiteEntre, proximosPagos } from '../src/tarjetas.ts'
@@ -30,21 +31,33 @@ const sumaDias = (f, k) => new Date(Date.parse(f + 'T00:00:00Z') + k * 86400000)
 const dia = (cal, fecha) => cal.semanas.flat().find((d) => d.fecha === fecha)
 const base = (o = {}) => ({ hoy: '2026-12-18', movs: [], cargadoDesde: '2025-12-01', cuentas: [], sat: null, ...o })
 
-test('rejilla: 53 semanas hasta la de hoy y 5 futuras, de lunes a domingo', () => {
+test('rejilla: 53 semanas hasta la de hoy y las futuras hasta el fin del mes siguiente, de lunes a domingo', () => {
   assert.equal(SEMANAS_PASADAS, 53)
   assert.equal(SEMANAS_FUTURAS, 5)
   const r = rejilla('2026-12-18') // viernes
-  assert.equal(r.length, 58)
+  assert.equal(r.length, 59)
   for (const s of r) assert.equal(s.length, 7)
   assert.equal(r[0][0], '2025-12-15')
   assert.equal(diaSemana(r[0][0]), 1) // lunes
   assert.equal(r[52][4], '2026-12-18') // hoy en la última semana pasada
   assert.deepEqual(r[52], ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18', '2026-12-19', '2026-12-20'])
-  assert.equal(r[57][6], '2027-01-24')
-  assert.equal(diaSemana(r[57][6]), 0) // domingo
+  assert.equal(r[58][6], '2027-01-31') // cubre todos los pagos de enero
+  assert.equal(diaSemana(r[58][6]), 0) // domingo
   // Días seguidos, sin huecos ni repetidos.
   const todos = r.flat()
   for (let i = 1; i < todos.length; i++) assert.equal(todos[i], sumaDias(todos[i - 1], 1))
+})
+
+test('semanasFuturas: al menos 5 y hasta el último día del mes siguiente', () => {
+  assert.equal(semanasFuturas('2026-12-18'), 6) // hasta el domingo 31 de enero
+  assert.equal(semanasFuturas('2027-01-03'), 8) // hasta la semana del 28 de febrero
+  assert.equal(semanasFuturas('2027-01-31'), 5) // el mínimo
+  for (const hoy of ['2026-12-18', '2027-01-03', '2027-01-31', '2027-02-27']) {
+    const r = rejilla(hoy)
+    const y = +hoy.slice(0, 4), m = +hoy.slice(5, 7)
+    const fin = new Date(Date.UTC(y, m + 1, 0)).toISOString().slice(0, 10)
+    assert.ok(r.flat().includes(fin), hoy)
+  }
 })
 
 test('rejilla: hoy lunes o domingo queda en la semana 53', () => {
@@ -182,7 +195,7 @@ test('calendario: gasto, niveles, hoy, futuro y sin datos', () => {
     }),
   )
   assert.equal(cal.desde, '2025-12-15')
-  assert.equal(cal.hasta, '2027-01-24')
+  assert.equal(cal.hasta, '2027-01-31')
   assert.equal(dia(cal, '2025-12-20').estado, 'sinDatos')
   assert.equal(dia(cal, '2025-12-20').monto, 0n)
   assert.deepEqual(lineasDia(dia(cal, '2025-12-20')), ['Sin datos'])
@@ -245,7 +258,7 @@ test('calendario: etiquetas de mes por columna', () => {
   const cal = calendario(base())
   assert.deepEqual(cal.meses[0], { mes: '2025-12', etiqueta: 'dic', columna: 0, semanas: 3 })
   assert.deepEqual(cal.meses[1], { mes: '2026-01', etiqueta: 'ene', columna: 3, semanas: 4 })
-  assert.equal(cal.meses.reduce((s, m) => s + m.semanas, 0), 58)
+  assert.equal(cal.meses.reduce((s, m) => s + m.semanas, 0), 59)
 })
 
 test('notaAvisos: desde el primer aviso', () => {

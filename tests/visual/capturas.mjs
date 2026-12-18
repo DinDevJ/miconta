@@ -27,6 +27,7 @@ import { extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import { acuses, avisos, filas, preferencias, usuario } from './datos.mjs'
+import { SEMANAS_PASADAS, semanasFuturas } from '../../src/calendario.ts'
 
 // Playwright viene preinstalado (NODE_PATH); ESM no lo resuelve, CommonJS sí.
 const { chromium } = createRequire(import.meta.url)('playwright')
@@ -472,7 +473,11 @@ async function revisarCalendario(page, archivo, tam, problemas) {
     await rejilla.waitFor({ timeout: 8000 })
     const filas = await rejilla.locator('tbody tr').count()
     const columnas = await rejilla.locator('tbody tr').first().locator('td').count()
-    if (filas !== 7 || columnas !== 58) problemas.push(`el calendario no tiene 7 × 58 días: ${filas} × ${columnas}`)
+    // La app usa la fecha local del navegador, la misma de esta máquina.
+    const local = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
+    const esperadas = SEMANAS_PASADAS + semanasFuturas(local)
+    if (filas !== 7 || columnas !== esperadas)
+      problemas.push(`el calendario no tiene 7 × ${esperadas} días: ${filas} × ${columnas}`)
     for (let n = 0; n <= 4; n++)
       if (!(await rejilla.locator(`td.heat-${n}`).count())) problemas.push(`el calendario no tiene días de nivel ${n}`)
     const hoyCel = rejilla.locator('td.cal-hoy')

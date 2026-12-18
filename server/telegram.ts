@@ -92,7 +92,7 @@ export function textoResumen(d: Datos): string {
   if (p.flujoLibre !== null) l.push(`Flujo libre: ${p.flujoLibre}`)
   if (p.pagoSat) l.push(textoPagoSat(p.pagoSat))
   if (p.liquidez) l.push(`Liquidez: ${p.liquidez.monto} (${p.liquidez.tono})`)
-  // La misma cifra que "Debo en total" de Finanzas; sin deuda capturada no hay renglón. Si está
+  // La misma cifra que la «Deuda total con compras a meses» de Finanzas; sin deuda capturada no hay renglón. Si está
   // incompleta, desactualizada o faltan tarjetas por capturar, la nota va en los avisos.
   if (p.deudaTotal !== null) l.push(`Debo en total: ${p.deudaTotal}`)
   if (p.porCategoria.length) l.push('Por categoría:', ...p.porCategoria.map((c) => `- ${c.categoria}: ${c.monto}`))

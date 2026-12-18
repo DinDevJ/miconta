@@ -10,6 +10,8 @@ import type { Movimiento } from './movimientos.ts'
 import { fechasLimiteEntre } from './tarjetas.ts'
 
 export const SEMANAS_PASADAS = 53
+// Mínimo de semanas futuras; la rejilla se alarga hasta el fin del mes
+// siguiente para que se vean todos los pagos del próximo mes.
 export const SEMANAS_FUTURAS = 5
 
 const MS_DIA = 86_400_000
@@ -17,12 +19,22 @@ const utc = (f: string) => Date.UTC(+f.slice(0, 4), +f.slice(5, 7) - 1, +f.slice
 const sumaDias = (f: string, n: number) => new Date(utc(f) + n * MS_DIA).toISOString().slice(0, 10)
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
 
-// Columnas = semanas de lunes a domingo: 53 hasta la de `hoy` (incluida) y 5
-// después.
+// Las semanas después de la de `hoy`: al menos 5 y hasta cubrir el último día
+// del mes siguiente.
+export function semanasFuturas(hoy: string): number {
+  const lunes = sumaDias(hoy, -((new Date(utc(hoy)).getUTCDay() + 6) % 7))
+  const y = +hoy.slice(0, 4), m = +hoy.slice(5, 7)
+  const finSiguiente = new Date(Date.UTC(y, m + 1, 0)).toISOString().slice(0, 10)
+  const semanas = Math.floor((utc(finSiguiente) - utc(lunes)) / MS_DIA / 7)
+  return Math.max(SEMANAS_FUTURAS, semanas)
+}
+
+// Columnas = semanas de lunes a domingo: 53 hasta la de `hoy` (incluida) y las
+// de `semanasFuturas` después.
 export function rejilla(hoy: string): string[][] {
   const lunes = sumaDias(hoy, -((new Date(utc(hoy)).getUTCDay() + 6) % 7))
   const inicio = sumaDias(lunes, -7 * (SEMANAS_PASADAS - 1))
-  return Array.from({ length: SEMANAS_PASADAS + SEMANAS_FUTURAS }, (_, s) =>
+  return Array.from({ length: SEMANAS_PASADAS + semanasFuturas(hoy) }, (_, s) =>
     Array.from({ length: 7 }, (_, d) => sumaDias(inicio, s * 7 + d)),
   )
 }

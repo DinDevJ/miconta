@@ -33,7 +33,7 @@ test('porPagarPorMes: el mes más próximo con pagos es la cifra principal', () 
 
 test('porPagarPorMes: todo capturado en el mes no es aproximado', () => {
   const r = porPagarPorMes(
-    [pago('a', '2027-01-18', '100', 'capturado'), pago('b', '2027-01-20', '50.5', 'capturado'), pago('c', '2027-02-04', '10')],
+    [pago('a', '2027-01-12', '100', 'capturado'), pago('b', '2027-01-20', '50.5', 'capturado'), pago('c', '2027-02-09', '10')],
     '2026-12-18',
   )
   assert.equal(r.aproximado, false)
@@ -51,7 +51,7 @@ test('porPagarPorMes: un pago en 0 no cuenta; todos en 0 da null', () => {
 })
 
 test('porPagarPorMes: un pago sin monto (avisos sin cargar) se ignora', () => {
-  const r = porPagarPorMes([pago('a', '2027-01-03', null), pago('b', '2027-02-04', '20')], '2026-12-18')
+  const r = porPagarPorMes([pago('a', '2027-01-03', null), pago('b', '2027-02-09', '20')], '2026-12-18')
   assert.equal(r.mes, '2027-02')
   assert.equal(r.total, mm('20'))
   assert.equal(porPagarPorMes([pago('a', '2027-01-03', null)], '2026-12-18'), null)

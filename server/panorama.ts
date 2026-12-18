@@ -57,7 +57,7 @@ export type Panorama = {
   tarjetas: { nombre: string; monto: string; fechaLimite: string; dias: number; estado: 'capturado' | 'estimado' }[] | null
   sobres: { cuenta: string; debio: string; movido: string }[] | null
   liquidez: { monto: string; tono: Tono } | null
-  /** "Debo en total" de Finanzas (deuda capturada o estimada de las tarjetas). */
+  /** la «Deuda total con compras a meses» de Finanzas (deuda capturada o estimada de las tarjetas). */
   deudaTotal: string | null
   revisar: number
   /** Avisos de cajita de Nu sin contestar (aparte de "por revisar"). */
@@ -169,7 +169,7 @@ export function panorama(d: Datos, mes: string): Panorama {
       dias: t.dias,
       estado: t.estado,
     }))
-    // La misma cuenta que "Debo en total"; un saldo anterior a los avisos
+    // La misma cuenta que la «Deuda total con compras a meses» de Finanzas; un saldo anterior a los avisos
     // cargados no pudo sumar las compras de antes: se dice que está incompleta.
     const enc = encabezado(d.settings.finanzas, movs, d.hoy, d.ventana?.desde)
     // Sin ninguna deuda capturada no hay cifra: "$0.00" diría que no debe nada.
