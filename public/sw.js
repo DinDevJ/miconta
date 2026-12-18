@@ -11,8 +11,16 @@ self.addEventListener('activate', (event) => {
 
 const RESPALDO = { titulo: 'miconta', cuerpo: 'Tienes un aviso nuevo.', url: '/', etiqueta: undefined }
 const texto = (v) => typeof v === 'string' && v.length > 0
-// Solo rutas de este mismo origen ("/..."), nunca "//otro-sitio".
-const rutaPropia = (u) => texto(u) && u.startsWith('/') && !u.startsWith('//')
+// Solo rutas de este mismo origen ("/..."), nunca otro sitio. Se compara el
+// origen ya resuelto: el navegador lee "//otro-sitio" y "/\otro-sitio" como otro sitio.
+function rutaPropia(u) {
+  if (!texto(u) || !u.startsWith('/')) return false
+  try {
+    return new URL(u, self.location.origin).origin === self.location.origin
+  } catch {
+    return false
+  }
+}
 
 // El contenido es un ContenidoPush (src/push.ts): { titulo, cuerpo, url, etiqueta }.
 function contenido(data) {
