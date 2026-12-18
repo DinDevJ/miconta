@@ -44,7 +44,14 @@ export async function POST(req: Request): Promise<Response> {
   }
   const secretos = VARIABLES.map((v) => e[v])
   const registrar = (err: unknown) => console.error('Push:', mensajeSeguro(err, secretos))
-  setVapidDetails(e.VAPID_SUBJECT, e.VAPID_PUBLIC_KEY, e.VAPID_PRIVATE_KEY)
+  // web-push lanza aquí mismo si una variable VAPID está mal escrita, y su
+  // mensaje trae el valor: se registra sin secretos y se responde sin él.
+  try {
+    setVapidDetails(e.VAPID_SUBJECT, e.VAPID_PUBLIC_KEY, e.VAPID_PRIVATE_KEY)
+  } catch (err) {
+    registrar(err)
+    return json({ error: 'Revisa VAPID_SUBJECT, VAPID_PUBLIC_KEY y VAPID_PRIVATE_KEY: alguna está mal escrita.' }, 500)
+  }
   waitUntil(
     avisarPendiente(id, {
       env,

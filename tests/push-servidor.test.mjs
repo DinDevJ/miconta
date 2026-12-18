@@ -245,6 +245,48 @@ test('/api/push/aviso: variable faltante 500, secreto malo 401, id inválido 400
   })
 })
 
+// Llaves con forma válida pero falsas (65 y 32 bytes en base64url): no firman nada real.
+const LLAVE_PUBLICA_FALSA = Buffer.alloc(65, 4).toString('base64url')
+const LLAVE_PRIVADA_FALSA = Buffer.alloc(32, 7).toString('base64url')
+
+test('/api/push/aviso: una variable VAPID mal escrita da 500 sin lanzar y se registra sin su valor', async () => {
+  const casos = [
+    { VAPID_SUBJECT: 'correo-sin-mailto@example.test' },
+    { VAPID_SUBJECT: 'ftp://example.test/contacto' },
+    { VAPID_PUBLIC_KEY: 'llave-publica-mal-pegada' },
+    { VAPID_PRIVATE_KEY: 'llave-privada-mal-pegada' },
+  ]
+  for (const mal of casos) {
+    const entorno = {
+      ...completo,
+      VAPID_SUBJECT: 'mailto:alguien@example.test',
+      VAPID_PUBLIC_KEY: LLAVE_PUBLICA_FALSA,
+      VAPID_PRIVATE_KEY: LLAVE_PRIVADA_FALSA,
+      ...mal,
+    }
+    const [variable, valor] = Object.entries(mal)[0]
+    const registros = []
+    const original = console.error
+    console.error = (...a) => registros.push(a.join(' '))
+    try {
+      await conEntorno(entorno, async () => {
+        const r = await aviso('{"id":"m1"}', 'Bearer x-PUSH_HOOK_SECRET')
+        assert.equal(r.status, 500, variable)
+        assert.equal(
+          (await r.json()).error,
+          'Revisa VAPID_SUBJECT, VAPID_PUBLIC_KEY y VAPID_PRIVATE_KEY: alguna está mal escrita.',
+        )
+      })
+    } finally {
+      console.error = original
+    }
+    assert.equal(registros.length, 1, variable)
+    assert.match(registros[0], /^Push: /)
+    for (const secreto of Object.values(entorno)) assert.ok(!registros[0].includes(secreto), `${variable}: el registro lleva un valor`)
+    assert.ok(!registros[0].includes(valor))
+  }
+})
+
 test('/api/push/clave da la llave pública sin caché; sin la variable da 500', async () => {
   await conEntorno({ VAPID_PUBLIC_KEY: 'clave-publica-falsa' }, async () => {
     const r = await GET(new Request('http://x/api/push/clave'))

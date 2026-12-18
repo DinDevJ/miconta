@@ -822,7 +822,12 @@ async function POST(req) {
   };
   const secretos = VARIABLES.map((v) => e[v]);
   const registrar = (err) => console.error("Push:", mensajeSeguro(err, secretos));
-  setVapidDetails(e.VAPID_SUBJECT, e.VAPID_PUBLIC_KEY, e.VAPID_PRIVATE_KEY);
+  try {
+    setVapidDetails(e.VAPID_SUBJECT, e.VAPID_PUBLIC_KEY, e.VAPID_PRIVATE_KEY);
+  } catch (err) {
+    registrar(err);
+    return json({ error: "Revisa VAPID_SUBJECT, VAPID_PUBLIC_KEY y VAPID_PRIVATE_KEY: alguna est\xE1 mal escrita." }, 500);
+  }
   waitUntil(
     avisarPendiente(id, {
       env,
