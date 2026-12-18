@@ -32,7 +32,7 @@ import {
 import { paymentDefaults, paymentPatch, recoveredPayment } from './cierre'
 import { readSettings, type Settings } from './settings'
 import { prefsConFinanzas, type Finanzas } from './finanzas'
-import { avisoDeFila, leerPayload, prefsConReglas, type Aviso, type Correccion, type Regla } from './movimientos'
+import { avisoDeFila, leerPayload, prefsConReglas, type Aviso, type Correccion, type RespuestaCajita, type Regla } from './movimientos'
 import { importZip, zipInvoice, type ZipSummary } from './masivo'
 import {
   complementName,
@@ -677,15 +677,11 @@ export async function setReceiptPayment(
 // Bank notices posted by the phone (table `movimientos`). The rows belong to
 // their owner through row security; only `payload` and `estado` are edited.
 const movimientosTable = { databaseId: table.databaseId, tableId: 'movimientos' }
-export async function listMovimientos(month: string): Promise<Aviso[]> {
+async function listMovimientosDonde(filtro: string[]): Promise<Aviso[]> {
   const result: Aviso[] = []
   let cursor = ''
   for (;;) {
-    const queries = [
-      Query.equal('month', month),
-      Query.orderAsc('$id'),
-      Query.limit(100),
-    ]
+    const queries = [...filtro, Query.orderAsc('$id'), Query.limit(100)]
     if (cursor) queries.push(Query.cursorAfter(cursor))
     const { rows } = await db.listRows({ ...movimientosTable, queries, total: false })
     for (const row of rows) {
@@ -699,6 +695,11 @@ export async function listMovimientos(month: string): Promise<Aviso[]> {
     (a, b) => b.fecha.localeCompare(a.fecha) || a.id.localeCompare(b.id),
   )
 }
+export const listMovimientos = (month: string): Promise<Aviso[]> =>
+  listMovimientosDonde([Query.equal('month', month)])
+// Los avisos de los meses `desde` a `hasta`, ambos incluidos (YYYY-MM).
+export const listMovimientosRango = (desde: string, hasta: string): Promise<Aviso[]> =>
+  listMovimientosDonde([Query.between('month', desde, hasta)])
 // Deletes a bank notice for good (promotions or junk the owner doesn't want to
 // keep). Row security lets only its owner do it; the phone won't resend it.
 export async function borrarMovimiento(id: string): Promise<void> {
@@ -716,6 +717,24 @@ export async function corregirMovimiento(
     throw new Error('No pude leer este aviso: su contenido guardado está dañado.')
   if (c) payload.correccion = c
   else delete payload.correccion
+  const row = await db.updateRow({
+    ...movimientosTable,
+    rowId: a.id,
+    data: { payload: JSON.stringify(payload), estado: 'revisado' },
+  })
+  const aviso = avisoDeFila(row)
+  if (!aviso) throw new Error('No pude leer este aviso tras guardarlo.')
+  return aviso
+}
+
+// Guarda lo que el dueño contestó a un aviso de cajita y lo marca revisado.
+// Se aplica al contenido guardado, no a la copia de esta pestaña.
+export async function responderCajita(a: Aviso, r: RespuestaCajita): Promise<Aviso> {
+  const stored = await db.getRow({ ...movimientosTable, rowId: a.id })
+  const payload = leerPayload(stored.payload)
+  if (!payload)
+    throw new Error('No pude leer este aviso: su contenido guardado está dañado.')
+  payload.cajita = r
   const row = await db.updateRow({
     ...movimientosTable,
     rowId: a.id,

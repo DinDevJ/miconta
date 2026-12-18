@@ -23,6 +23,12 @@ export function leftOutNote(excluded: number, pending: number): string[] {
 }
 
 // The `n` months ending at `month`, oldest first.
+// El mes `n` meses antes de `mes` (YYYY-MM).
+export function mesMenos(mes: string, n: number): string {
+  const i = Number(mes.slice(0, 4)) * 12 + (Number(mes.slice(5, 7)) - 1) - n
+  return Math.floor(i / 12) + '-' + String((i % 12) + 1).padStart(2, '0')
+}
+
 export function lastMonths(month: string, n: number): string[] {
   const out = [month]
   let y = Number(month.slice(0, 4))

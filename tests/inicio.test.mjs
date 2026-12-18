@@ -5,6 +5,7 @@ import {
   dueLabel,
   dueMonth,
   lastMonths,
+  mesMenos,
   leftOutNote,
   monthSeries,
   pagoMotivo,
@@ -248,4 +249,9 @@ test('motivo del próximo pago: antes del alta, cargando, error o sin datos', ()
   assert.equal(pagoMotivo({ ...base, state: 'cargando', empty: 'x' }), 'Calculando…')
   assert.equal(pagoMotivo({ ...base, state: 'error' }), 'No se pudo calcular')
   assert.equal(pagoMotivo({ ...base, empty: 'No hay datos para este mes.' }), 'No hay datos para este mes.')
+})
+
+test('mesMenos cruza años', () => {
+  assert.equal(mesMenos('2026-12', 12), '2025-12')
+  assert.equal(mesMenos('2027-01', 1), '2026-12')
 })
