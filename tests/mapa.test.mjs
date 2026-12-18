@@ -137,6 +137,20 @@ test('moverCuenta: antesDe dentro del grupo; vecino de otro grupo o inexistente 
   assert.deepEqual(moverCuenta(f, 't-mp', { antesDe: 'borrada' }), f)
 })
 
+test('moverCuenta: soltar sobre el compañero que ya está justo debajo no cambia nada', () => {
+  const f = demo()
+  // Entre ambos hay cuentas de otros grupos: aun así el orden no cambia, se
+  // devuelve la misma referencia y no se guarda nada.
+  for (const [id, vecino] of [['nu-2', 'nu-3'], ['mp', 'bbva'], ['t-nu', 't-bbva'], ['nu-1', 'nu-2']])
+    assert.equal(moverCuenta(f, id, { antesDe: vecino }), f, `${id} antes de ${vecino}`)
+  // El ejemplo de la revisión: [ap c1, tarjeta c2, cuenta c3, ap c0, ap c4, ap c5, cuenta c6].
+  const g = {
+    cuentas: [apartado('c1', undefined), tarjeta('c2'), cuenta('c3'), apartado('c0', undefined),
+      apartado('c4', undefined), apartado('c5', undefined), cuenta('c6')],
+  }
+  assert.equal(moverCuenta(g, 'c3', { antesDe: 'c6' }), g)
+})
+
 test('moverCuenta: un id que ya no existe lanza CuentaBorrada', () => {
   for (const destino of ['arriba', 'abajo', { antesDe: 'nu' }])
     assert.throws(() => moverCuenta(demo(), 'borrada', destino), CuentaBorrada)

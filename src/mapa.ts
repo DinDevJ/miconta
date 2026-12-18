@@ -55,6 +55,10 @@ export function moverCuenta(f: Finanzas, id: string, destino: Destino): Finanzas
   } else {
     if (destino.antesDe === id) return f
     const vecino = orden.find((c) => c.id === destino.antesDe)
+    // Soltarla sobre la que ya tiene justo debajo en su grupo no cambia el
+    // orden del grupo: no se reacomoda el arreglo (ni se guarda nada) aunque
+    // entre ambas haya cuentas de otros grupos.
+    if (vecino && vecino === orden[desde + 1]) return f
     if (vecino) lugar = antes(vecino)
     else if (desde === orden.length - 1) return f
     else lugar = despues(orden[orden.length - 1])
