@@ -1142,6 +1142,13 @@ var longDate = new Intl.DateTimeFormat("es-MX", {
   year: "numeric",
   timeZone: "UTC"
 });
+var weekdayDate = new Intl.DateTimeFormat("es-MX", {
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: "UTC"
+});
 function defaultDue(month) {
   const year = Number(month.slice(0, 4));
   const m = Number(month.slice(5, 7));

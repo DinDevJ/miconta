@@ -67,6 +67,7 @@ function MovimientoDialog({
   reglaGuardada: (s: Settings) => void
 }) {
   const previa = aviso.payload.correccion
+  const esCajita = m.clase === 'cajita'
   const [tipo, setTipo] = useState<TipoMov>(m.tipo),
     [categoria, setCategoria] = useState(m.categoria),
     [nota, setNota] = useState(m.nota),
@@ -148,7 +149,9 @@ function MovimientoDialog({
             <label>
               Tipo
               <select value={tipo} onChange={(e) => setTipo(e.target.value as TipoMov)}>
-                {TIPOS.filter(([v]) => TIPOS_ELEGIBLES.includes(v)).map(([v, texto]) => (
+                {TIPOS.filter(([v]) =>
+                  esCajita ? v === 'ignorado' : TIPOS_ELEGIBLES.includes(v),
+                ).map(([v, texto]) => (
                   <option key={v} value={v}>
                     {texto}
                   </option>
@@ -301,7 +304,10 @@ export function Movimientos({
                       {cuenta ? ' · ' + cuenta : m.terminacion && ' · ' + m.terminacion}
                     </small>
                     <span className="fin-chips">
-                      <span className={'chip ' + tono}>{etiqueta}</span>
+                      <span className={'chip ' + tono}>
+                        {etiqueta}
+                        {m.tipo === 'cajita' && m.monto === null && !m.enSaldo && ' · falta monto'}
+                      </span>
                       {m.categoria && <span className="chip plain">{m.categoria}</span>}
                     </span>
                   </span>

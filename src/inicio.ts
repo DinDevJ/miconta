@@ -73,6 +73,17 @@ const longDate = new Intl.DateTimeFormat('es-MX', {
 })
 export const fullDate = (d: string) => longDate.format(new Date(d + 'T12:00:00Z'))
 
+const weekdayDate = new Intl.DateTimeFormat('es-MX', {
+  weekday: 'long',
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC',
+})
+// 'jueves 17 de diciembre de 2026' (sin la coma que pone Intl tras el día).
+export const fechaLarga = (d: string) =>
+  weekdayDate.format(new Date(d + 'T12:00:00Z')).replace(',', '')
+
 // The 17th of the month after `month` (YYYY-MM-DD).
 export function defaultDue(month: string): string {
   const year = Number(month.slice(0, 4))

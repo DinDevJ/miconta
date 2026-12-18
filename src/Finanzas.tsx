@@ -12,6 +12,8 @@ import {
 import { loadSettings, saveFinanzas } from './api'
 import { refreshCierre } from './Cierre'
 import { CHIP_ESTADO, DeboCard, SIN_AJUSTES } from './DeboCard'
+import { PendientesCajita } from './PendientesCajita'
+import { cajitasNu, pendientesCajita } from './cajitas'
 import { encabezado } from './deuda'
 import {
   agrupar,
@@ -838,6 +840,11 @@ export function Finanzas({
   const listo = mov.state === 'listo'
   const enc = encabezado(finanzas, mov.movimientos, hoy, desde)
   const est = estimados(finanzas, mov.movimientos, hoy, desde)
+  // Los avisos de cajita sin contestar, y la última cajita que el dueño usó.
+  const pendientes = listo ? pendientesCajita(mov.movimientos, finanzas, hoy) : []
+  const ultimaCajita = mov.movimientos
+    .filter((m) => m.clase === 'cajita' && m.cajita)
+    .sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : 0))[0]?.cajita
   const deudas = new Map(enc.tarjetas.map((d) => [d.tarjeta.id, d]))
   const impuestosDesactualizado =
     listo && finanzas.cuentas.some((c) => c.impuestos && est.get(c.id)?.estado === 'desactualizado')
@@ -999,6 +1006,13 @@ export function Finanzas({
         </section>
       ) : (
         <div className="fin-grid">
+          <PendientesCajita
+            pendientes={pendientes}
+            avisos={mov.avisos}
+            cajitas={cajitasNu(finanzas)}
+            ultimaCajita={ultimaCajita}
+            cambio={mov.recargar}
+          />
           <DeboCard datos={enc} carga={{ state: mov.state, error: mov.error }} />
           <section className="card fin-card" aria-labelledby="fin-total">
             <h2 id="fin-total">

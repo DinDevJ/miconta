@@ -3114,3 +3114,12 @@ dialog .modal-head h2 {
     grid-column: 1 / -1;
   }
 }
+
+/* Pendientes de cajita (Finanzas) */
+.pend-caja {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.fin-list > li:first-child .pend-caja {
+  border-top: 0;
+}

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   daysLeft,
+  fechaLarga,
   dueLabel,
   dueMonth,
   lastMonths,
@@ -254,4 +255,8 @@ test('motivo del próximo pago: antes del alta, cargando, error o sin datos', ()
 test('mesMenos cruza años', () => {
   assert.equal(mesMenos('2026-12', 12), '2025-12')
   assert.equal(mesMenos('2027-01', 1), '2026-12')
+})
+
+test('fechaLarga da el día de la semana sin coma', () => {
+  assert.equal(fechaLarga('2026-12-17'), 'jueves 17 de diciembre de 2026')
 })
