@@ -799,7 +799,7 @@ function readSaldos(value) {
     const fecha = readDate(r.fecha);
     if (!fecha) continue;
     const s = { mes: r.mes, fecha, monto: r.monto };
-    if (typeof r.capturado === "string" && enMexico(r.capturado)) s.capturado = r.capturado;
+    if (typeof r.capturado === "string" && enMexico(r.capturado)?.fecha === fecha) s.capturado = r.capturado;
     const previo = porMes.get(r.mes);
     if (!previo || fecha > previo.fecha) porMes.set(r.mes, s);
   }
@@ -843,7 +843,7 @@ function readPagosCapturados(value) {
     const fecha = readDate(r.fecha);
     if (!fecha) continue;
     const p = { corte: r.corte, fecha, monto: r.monto };
-    if (typeof r.capturado === "string" && enMexico(r.capturado)) p.capturado = r.capturado;
+    if (typeof r.capturado === "string" && enMexico(r.capturado)?.fecha === fecha) p.capturado = r.capturado;
     porCorte.set(r.corte, p);
   }
   return recortarPagos([...porCorte.values()]);

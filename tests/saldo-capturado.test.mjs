@@ -171,4 +171,10 @@ test('readFinanzas conserva una hora de captura válida y descarta las malas sin
     const s = readFinanzas(cuenta(malo)).cuentas[0].saldos[0]
     assert.deepEqual(s, { mes: '2026-03', fecha: '2026-03-10', monto: '1.00' }, String(malo))
   }
+  // Una hora de otro día en México (el 11 a la 1:00, o el 10 a las 5:00Z que en
+  // México aún es el 9) no es la de ese saldo: se descarta.
+  for (const otroDia of ['2026-03-11T07:00:00.000Z', '2026-03-10T05:00:00.000Z']) {
+    const s = readFinanzas(cuenta(otroDia)).cuentas[0].saldos[0]
+    assert.deepEqual(s, { mes: '2026-03', fecha: '2026-03-10', monto: '1.00' }, otroDia)
+  }
 })

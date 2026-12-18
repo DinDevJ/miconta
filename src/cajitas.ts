@@ -37,20 +37,6 @@ function saldosNu(f: Finanzas, hoy: string): Saldo[] | null {
   return saldos
 }
 
-// La fecha base más vieja entre las cajitas de Nu y sus madres, con el último
-// saldo hasta el mes de `hoy`. '' si alguna no tiene saldo: todo aviso es
-// posterior.
-export function baseNu(f: Finanzas, hoy: string): string {
-  const saldos = saldosNu(f, hoy)
-  if (!saldos) return ''
-  let base = ''
-  for (const s of saldos) {
-    const b = fechaBase(s)
-    if (!base || b < base) base = b
-  }
-  return base
-}
-
 // Avisos de cajita (no ignorados) sin respuesta y posteriores
 // (`avisoDespuesDelSaldo`) a alguno de los saldos de las cajitas de Nu y sus
 // madres, del más reciente al más viejo. Sin cajitas de Nu no hay pendientes.

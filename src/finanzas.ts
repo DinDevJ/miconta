@@ -216,8 +216,9 @@ function readSaldos(value: unknown): Saldo[] {
     const fecha = readDate(r.fecha)
     if (!fecha) continue
     const s: Saldo = { mes: r.mes, fecha, monto: r.monto }
-    // La hora de captura solo si es un instante ISO con zona; si no, se descarta.
-    if (typeof r.capturado === 'string' && enMexico(r.capturado)) s.capturado = r.capturado
+    // La hora de captura solo si es un instante ISO con zona del mismo día (en
+    // México) que `fecha`, como la pone `conSaldos`; si no, se descarta.
+    if (typeof r.capturado === 'string' && enMexico(r.capturado)?.fecha === fecha) s.capturado = r.capturado
     // One balance per month: the latest capture date wins (ties keep the first).
     const previo = porMes.get(r.mes)
     if (!previo || fecha > previo.fecha) porMes.set(r.mes, s)
@@ -268,7 +269,7 @@ function readPagosCapturados(value: unknown): PagoCapturado[] {
     const fecha = readDate(r.fecha)
     if (!fecha) continue
     const p: PagoCapturado = { corte: r.corte, fecha, monto: r.monto }
-    if (typeof r.capturado === 'string' && enMexico(r.capturado)) p.capturado = r.capturado
+    if (typeof r.capturado === 'string' && enMexico(r.capturado)?.fecha === fecha) p.capturado = r.capturado
     // Uno por corte: el último anotado gana.
     porCorte.set(r.corte, p)
   }

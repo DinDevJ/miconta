@@ -386,6 +386,8 @@ export function Movimientos({
     [borrando, setBorrando] = useState<string | null>(null),
     [errorBorrar, setErrorBorrar] = useState('')
   const { state, error, avisos, movimientos, recargar } = useMovimientos(mes, settings)
+  // Un error al eliminar deslizando es del mes que se veía.
+  useEffect(() => setErrorBorrar(''), [mes])
   useEffect(() => {
     if (recarga > 0) recargar()
     // Solo al cambiar la señal: `recargar` es una función nueva en cada render.
@@ -416,6 +418,7 @@ export function Movimientos({
   // Tras guardar, corregir o eliminar un aviso: se recarga la lista y lo que
   // la página deriva de ella.
   const trasCambio = () => {
+    setErrorBorrar('')
     recargar()
     cambio?.()
   }
