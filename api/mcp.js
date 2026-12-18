@@ -587,46 +587,76 @@ function aPagarEstimado(t, movs, hoy, unicaDelBanco, cuentas = [t]) {
   const banco = bancoTarjeta(t);
   const msi = t.msi ?? [];
   const ligados = new Set(msi.flatMap((c) => c.movimientoId ? [c.movimientoId] : []));
-  let monto = 0n;
-  let avisos = 0;
-  let pagado = 0n;
-  const sumados = [];
+  const mesCorte = periodo.hasta.slice(0, 7);
+  const capturado = t.pagosCapturados?.find((p) => p.corte === mesCorte) ?? null;
+  const despuesDelCorte = capturado !== null && capturado.fecha > periodo.hasta;
+  const llevas = capturado && !despuesDelCorte ? { mes: capturado.fecha.slice(0, 7), fecha: capturado.fecha, monto: capturado.monto, capturado: capturado.capturado } : null;
+  const delPeriodo = [];
   for (const m of movs) {
     if (m.monto === null || banco === null || m.banco !== banco) continue;
     if (m.tipo === "gasto" && m.medio === "tarjeta") {
       if (m.fecha < periodo.desde || m.fecha > periodo.hasta) continue;
       if (m.terminacion ? m.terminacion !== t.terminacion : !unicaDelBanco) continue;
       if (ligados.has(m.id)) continue;
-      monto += m.monto;
-      avisos++;
-      sumados.push({ id: m.id, monto: m.monto });
+      delPeriodo.push({ id: m.id, monto: m.monto, fecha: m.fecha, instante: m.instante });
     }
   }
+  let pagado = 0n;
   for (const p of pagosDeTarjeta(movs, cuentas).values()) {
     if (p.tarjeta?.id !== t.id || p.fechaTarjeta <= periodo.hasta || p.fechaTarjeta > hoy) continue;
     pagado += p.monto;
   }
-  const mesCorte = periodo.hasta.slice(0, 7);
-  let meses = 0n;
-  const sinLigar = [];
-  const usados = /* @__PURE__ */ new Set();
-  for (const c of msi) {
-    if (!c.movimientoId && c.fecha >= periodo.desde && c.fecha <= periodo.hasta) {
-      const total = units(c.monto);
-      const aviso = sumados.find((a) => {
-        const dif = a.monto > total ? a.monto - total : total - a.monto;
-        return !usados.has(a.id) && dif * 100n <= total;
-      });
-      if (aviso) {
-        usados.add(aviso.id);
-        sinLigar.push(c);
-        continue;
+  const conAvisos = (sumados2) => {
+    let meses2 = 0n;
+    const sinLigar2 = [];
+    const usados = /* @__PURE__ */ new Set();
+    for (const c of msi) {
+      if (!c.movimientoId && c.fecha >= periodo.desde && c.fecha <= periodo.hasta) {
+        const total = units(c.monto);
+        const aviso = sumados2.find((a) => {
+          const dif = a.monto > total ? a.monto - total : total - a.monto;
+          return !usados.has(a.id) && dif * 100n <= total;
+        });
+        if (aviso) {
+          usados.add(aviso.id);
+          sinLigar2.push(c);
+          continue;
+        }
       }
+      for (const k of mensualidades(c)) if (k.mes === mesCorte) meses2 += k.monto;
     }
-    for (const k of mensualidades(c)) if (k.mes === mesCorte) meses += k.monto;
+    const compras2 = sumados2.reduce((s, a) => s + a.monto, 0n);
+    return { compras: compras2, meses: meses2, sinLigar: sinLigar2, avisos: sumados2.length };
+  };
+  const sinNegativo = (v) => v > 0n ? v : 0n;
+  if (capturado && despuesDelCorte) {
+    const anotado = units(capturado.monto);
+    const todo = conAvisos(delPeriodo);
+    const resto = anotado - todo.compras - todo.meses;
+    return {
+      monto: sinNegativo(anotado - pagado),
+      periodo,
+      avisos: 0,
+      pagado,
+      meses: 0n,
+      sinLigar: [],
+      capturado,
+      sinAviso: todo.avisos > 0 && resto > 0n ? resto : null
+    };
   }
-  const resto = monto + meses - pagado;
-  return { monto: resto > 0n ? resto : 0n, periodo, avisos, pagado, meses, sinLigar };
+  const sumados = llevas ? delPeriodo.filter((a) => avisoDespuesDelSaldo(a, llevas)) : delPeriodo;
+  const { compras, meses, sinLigar, avisos } = conAvisos(sumados);
+  const inicio = capturado ? units(capturado.monto) : 0n;
+  return {
+    monto: sinNegativo(inicio + compras + meses - pagado),
+    periodo,
+    avisos,
+    pagado,
+    meses,
+    sinLigar,
+    capturado,
+    sinAviso: null
+  };
 }
 var diasEntre = (a, b) => Math.abs(utc(a) - utc(b)) / MS_DIA;
 function tarjetaDelPago(m, cuentas) {
@@ -692,11 +722,15 @@ function proximosPagos(cuentas, movs, hoy) {
   return tarjetas.map((tarjeta) => {
     const banco = bancoTarjeta(tarjeta);
     const unica = banco !== null && tarjetas.filter((o) => bancoTarjeta(o) === banco).length === 1;
-    const { monto, periodo, avisos } = aPagarEstimado(tarjeta, movs, hoy, unica, cuentas);
+    const { monto, periodo, avisos, pagado, capturado, sinAviso } = aPagarEstimado(tarjeta, movs, hoy, unica, cuentas);
+    const exacto = capturado !== null && capturado.fecha > periodo.hasta && pagado === 0n;
     return {
       tarjeta,
       monto,
       avisos,
+      estado: exacto ? "capturado" : "estimado",
+      capturado,
+      sinAviso,
       fechaLimite: periodo.fechaLimite,
       dias: Math.round((utc(periodo.fechaLimite) - utc(hoy)) / MS_DIA)
     };
@@ -711,6 +745,7 @@ var mesValido = /^\d{4}-(0[1-9]|1[0-2])$/;
 var saldoMonto = /^\d{1,15}(\.\d{1,2})?$/;
 var rendimientoValido = (r) => typeof r === "number" && r > 0 && r <= 100 && Math.abs(Math.round(r * 100) - r * 100) < 1e-6;
 var MAX_MSI = 60;
+var MAX_PAGOS_CAPTURADOS = 24;
 function saldoError(monto) {
   return saldoMonto.test(monto) ? null : "El saldo debe ser un n\xFAmero sin signo con hasta 2 decimales.";
 }
@@ -789,6 +824,23 @@ function readMsi(value) {
   }
   return msi;
 }
+var recortarPagos = (pagos) => [...pagos].sort((a, b) => a.corte.localeCompare(b.corte)).slice(-MAX_PAGOS_CAPTURADOS);
+function readPagosCapturados(value) {
+  if (!Array.isArray(value)) return [];
+  const porCorte = /* @__PURE__ */ new Map();
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw;
+    if (typeof r.corte !== "string" || !mesValido.test(r.corte)) continue;
+    if (typeof r.monto !== "string" || saldoError(r.monto) !== null) continue;
+    const fecha = readDate(r.fecha);
+    if (!fecha) continue;
+    const p = { corte: r.corte, fecha, monto: r.monto };
+    if (typeof r.capturado === "string" && enMexico(r.capturado)) p.capturado = r.capturado;
+    porCorte.set(r.corte, p);
+  }
+  return recortarPagos([...porCorte.values()]);
+}
 function readFinanzas(value) {
   const v = value && typeof value === "object" ? value : {};
   if (!Array.isArray(v.cuentas)) return { cuentas: [] };
@@ -816,6 +868,8 @@ function readFinanzas(value) {
       if (typeof r.primerCorte === "string" && mesValido.test(r.primerCorte)) c.primerCorte = r.primerCorte;
       const msi = readMsi(r.msi);
       if (msi.length) c.msi = msi;
+      const pagos = readPagosCapturados(r.pagosCapturados);
+      if (pagos.length) c.pagosCapturados = pagos;
     } else if (rendimientoValido(r.rendimiento)) {
       c.rendimiento = r.rendimiento;
       if (topeValido(r.tope)) c.tope = r.tope;

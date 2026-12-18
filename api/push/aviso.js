@@ -568,6 +568,7 @@ var mesValido = /^\d{4}-(0[1-9]|1[0-2])$/;
 var saldoMonto = /^\d{1,15}(\.\d{1,2})?$/;
 var rendimientoValido = (r) => typeof r === "number" && r > 0 && r <= 100 && Math.abs(Math.round(r * 100) - r * 100) < 1e-6;
 var MAX_MSI = 60;
+var MAX_PAGOS_CAPTURADOS = 24;
 function saldoError(monto) {
   return saldoMonto.test(monto) ? null : "El saldo debe ser un n\xFAmero sin signo con hasta 2 decimales.";
 }
@@ -646,6 +647,23 @@ function readMsi(value) {
   }
   return msi;
 }
+var recortarPagos = (pagos) => [...pagos].sort((a, b) => a.corte.localeCompare(b.corte)).slice(-MAX_PAGOS_CAPTURADOS);
+function readPagosCapturados(value) {
+  if (!Array.isArray(value)) return [];
+  const porCorte = /* @__PURE__ */ new Map();
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw;
+    if (typeof r.corte !== "string" || !mesValido.test(r.corte)) continue;
+    if (typeof r.monto !== "string" || saldoError(r.monto) !== null) continue;
+    const fecha = readDate(r.fecha);
+    if (!fecha) continue;
+    const p = { corte: r.corte, fecha, monto: r.monto };
+    if (typeof r.capturado === "string" && enMexico(r.capturado)) p.capturado = r.capturado;
+    porCorte.set(r.corte, p);
+  }
+  return recortarPagos([...porCorte.values()]);
+}
 function readFinanzas(value) {
   const v = value && typeof value === "object" ? value : {};
   if (!Array.isArray(v.cuentas)) return { cuentas: [] };
@@ -673,6 +691,8 @@ function readFinanzas(value) {
       if (typeof r.primerCorte === "string" && mesValido.test(r.primerCorte)) c.primerCorte = r.primerCorte;
       const msi = readMsi(r.msi);
       if (msi.length) c.msi = msi;
+      const pagos = readPagosCapturados(r.pagosCapturados);
+      if (pagos.length) c.pagosCapturados = pagos;
     } else if (rendimientoValido(r.rendimiento)) {
       c.rendimiento = r.rendimiento;
       if (topeValido(r.tope)) c.tope = r.tope;
