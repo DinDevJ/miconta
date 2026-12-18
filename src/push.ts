@@ -1,6 +1,10 @@
-// Web Push: subscriptions stored in `prefs.push.suscripciones` and the content
-// of the notification for a pending Nu cajita notice. Pure: no browser or Node
-// imports, shared by the app and by server/push.ts.
+// Web Push: subscriptions stored in `prefs.push.suscripciones`, the daily
+// yield switch `prefs.push.rendimiento`, and the content of the notifications
+// (a pending Nu cajita notice, yesterday's estimated yield). Pure: no browser
+// or Node imports, shared by the app and by server/push.ts.
+import { aCentavos } from './flujo.ts'
+import { money } from './model.ts'
+import type { RendimientoDelDia } from './rendimiento.ts'
 
 export type Suscripcion = {
   endpoint: string
@@ -15,6 +19,8 @@ export type ContenidoPush = { titulo: string; cuerpo: string; url: string; etiqu
 
 // One day, in seconds.
 export const PUSH_TTL = 86400
+// Yesterday's yield is sent at 8:00 in Mexico: useless after the day ends.
+export const TTL_RENDIMIENTO = 43200
 
 const MAX_SUSCRIPCIONES = 5
 const OTRO = 'Otro dispositivo'
@@ -70,17 +76,40 @@ export function sinSuscripciones(lista: Suscripcion[], endpoints: string[]): Sus
   return lista.filter((s) => !fuera.has(s.endpoint))
 }
 
+const pushDe = (prefs: unknown): Record<string, unknown> => {
+  const stored = prefs && typeof prefs === 'object' ? (prefs as Record<string, unknown>) : {}
+  return stored.push && typeof stored.push === 'object' && !Array.isArray(stored.push)
+    ? (stored.push as Record<string, unknown>)
+    : {}
+}
+
+// `rendimiento`: the daily yield notification; on unless saved as false.
+export type PushPrefs = { suscripciones: Suscripcion[]; rendimiento: boolean }
+
+// Tolerant reading of `prefs.push`.
+export function leerPush(prefs: unknown): PushPrefs {
+  const push = pushDe(prefs)
+  return { suscripciones: readSuscripciones(push.suscripciones), rendimiento: push.rendimiento !== false }
+}
+
 // Prefs are replaced whole: apply the change to what is stored, keeping every
-// other key of prefs and of prefs.push (like prefsConFinanzas).
+// other key of prefs and of prefs.push (like prefsConFinanzas). `rendimiento`
+// is only written when given.
 export function prefsConPush(
   prefs: unknown,
   cambio: (l: Suscripcion[]) => Suscripcion[],
+  rendimiento?: boolean,
 ): Record<string, unknown> {
   const stored = prefs && typeof prefs === 'object' ? (prefs as Record<string, unknown>) : {}
-  const push = stored.push && typeof stored.push === 'object' && !Array.isArray(stored.push)
-    ? (stored.push as Record<string, unknown>)
-    : {}
-  return { ...stored, push: { ...push, suscripciones: cambio(readSuscripciones(push.suscripciones)) } }
+  const push = pushDe(prefs)
+  return {
+    ...stored,
+    push: {
+      ...push,
+      suscripciones: cambio(readSuscripciones(push.suscripciones)),
+      ...(rendimiento === undefined ? {} : { rendimiento }),
+    },
+  }
 }
 
 // iPhone and iPad go before Mac (their user agent says "like Mac OS X") and
@@ -120,6 +149,22 @@ export function contenidoPush(id: string): ContenidoPush {
     url: `/?pendiente=${id}`,
     etiqueta: `cajita-${id}`,
   }
+}
+
+const pesos = (v: bigint) => money(aCentavos(v), 'MXN').replace(/ MXN$/, '')
+const MAX_CUERPO = 180
+
+// Yesterday's estimated yield; null under one cent. Names the 3 largest
+// accounts only when there is more than one. One visible notification: each
+// day's replaces the previous one (same tag).
+export function contenidoRendimiento(r: RendimientoDelDia): ContenidoPush | null {
+  if (r.total < 10_000n) return null
+  let cuerpo = `Tus apartados generaron aprox. ${pesos(r.total)} ayer.`
+  const mayores = [...r.cuentas].sort((a, b) => (a.monto === b.monto ? 0 : a.monto > b.monto ? -1 : 1)).slice(0, 3)
+  if (r.cuentas.length > 1)
+    cuerpo += ' ' + mayores.map((c) => `${c.nombre} ${pesos(c.monto)}`).join(', ')
+  if (cuerpo.length > MAX_CUERPO) cuerpo = cuerpo.slice(0, MAX_CUERPO - 1) + '…'
+  return { titulo: 'Rendimiento de ayer', cuerpo, url: '/', etiqueta: 'rendimiento' }
 }
 
 // The public VAPID key (base64url) as `pushManager.subscribe` wants it.

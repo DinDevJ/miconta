@@ -2,8 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   readSuscripciones, conSuscripcion, sinSuscripciones, prefsConPush, nombreDispositivo, contenidoPush,
-  claveAplicacion, PUSH_TTL, estadoPush, mensajeEstado,
+  claveAplicacion, PUSH_TTL, estadoPush, mensajeEstado, contenidoRendimiento, leerPush, TTL_RENDIMIENTO,
 } from '../src/push.ts'
+import { units } from '../src/model.ts'
 
 const ok = (n, creada, nombre = 'Android · Chrome') =>
   ({ endpoint: `https://push.example/${n}`, keys: { p256dh: 'p', auth: 'a' }, creada, nombre })
@@ -124,4 +125,73 @@ test('mensajeEstado da el texto de cada estado', () => {
     'Bloqueaste las notificaciones de miconta en este navegador. Permítelas en los permisos del sitio y vuelve a intentar.')
   assert.equal(mensajeEstado('activas'), 'Activadas en este dispositivo.')
   assert.equal(mensajeEstado('inactivas'), 'Desactivadas en este dispositivo.')
+})
+
+// ------------------------------------------------------------ rendimiento diario
+
+test('leerPush: el aviso de rendimiento está activo salvo que se haya guardado false', () => {
+  for (const v of [undefined, null, 'x', {}, { push: 'x' }, { push: {} }, { push: { rendimiento: true } }, { push: { rendimiento: 'false' } }])
+    assert.equal(leerPush(v).rendimiento, true, JSON.stringify(v))
+  assert.equal(leerPush({ push: { rendimiento: false } }).rendimiento, false)
+  assert.deepEqual(leerPush({ push: { suscripciones: [s1, 'basura'], rendimiento: false } }), { suscripciones: [s1], rendimiento: false })
+})
+
+test('prefsConPush conserva rendimiento al agregar o quitar suscripciones', () => {
+  const guardado = { rfc: 'XAXX010101000', push: { suscripciones: [s1], rendimiento: false } }
+  const otra = ok(2, dia(2))
+  const agregada = prefsConPush(guardado, (l) => conSuscripcion(l, otra))
+  assert.deepEqual(agregada.push, { suscripciones: [s1, otra], rendimiento: false })
+  const quitada = prefsConPush(agregada, (l) => sinSuscripciones(l, [s1.endpoint, otra.endpoint]))
+  assert.deepEqual(quitada.push, { suscripciones: [], rendimiento: false })
+  assert.equal(quitada.rfc, 'XAXX010101000')
+})
+
+test('prefsConPush cambia rendimiento solo cuando se le pasa, sin tocar las suscripciones', () => {
+  const guardado = { rfc: 'XAXX010101000', push: { suscripciones: [s1], otra: 1 } }
+  assert.deepEqual(prefsConPush(guardado, (l) => l, false).push, { suscripciones: [s1], otra: 1, rendimiento: false })
+  assert.deepEqual(prefsConPush({ push: { rendimiento: false } }, (l) => l, true).push, { suscripciones: [], rendimiento: true })
+  assert.equal(prefsConPush(guardado, (l) => l, false).rfc, 'XAXX010101000')
+})
+
+const rinde = (...cuentas) => ({
+  total: cuentas.reduce((t, [, m]) => t + units(m), 0n),
+  cuentas: cuentas.map(([nombre, m], i) => ({ id: 'c' + i, nombre, monto: units(m) })),
+})
+
+test('contenidoRendimiento: una cuenta da solo el total, en pesos con centavos', () => {
+  assert.deepEqual(contenidoRendimiento(rinde(['Cajita Turbo', '3.561643'])), {
+    titulo: 'Rendimiento de ayer',
+    cuerpo: 'Tus apartados generaron aprox. $3.56 ayer.',
+    url: '/',
+    etiqueta: 'rendimiento',
+  })
+  assert.equal(contenidoRendimiento(rinde(['Reserva', '1234.5'])).cuerpo, 'Tus apartados generaron aprox. $1,234.50 ayer.')
+  assert.equal(TTL_RENDIMIENTO, 43200)
+})
+
+test('contenidoRendimiento: con varias cuentas nombra las 3 mayores', () => {
+  const r = rinde(['Reserva', '13.70'], ['Cajita Turbo', '8.904110'], ['Fondo', '1.20'], ['Ahorro', '0.50'])
+  assert.equal(
+    contenidoRendimiento(r).cuerpo,
+    'Tus apartados generaron aprox. $24.30 ayer. Reserva $13.70, Cajita Turbo $8.90, Fondo $1.20',
+  )
+  // Las ordena aunque lleguen en otro orden.
+  assert.equal(
+    contenidoRendimiento(rinde(['Cajita Turbo', '1.00'], ['Reserva', '2.00'])).cuerpo,
+    'Tus apartados generaron aprox. $3.00 ayer. Reserva $2.00, Cajita Turbo $1.00',
+  )
+})
+
+test('contenidoRendimiento: sin un centavo de rendimiento no hay notificación', () => {
+  assert.equal(contenidoRendimiento({ total: 0n, cuentas: [] }), null)
+  assert.equal(contenidoRendimiento({ total: 9_999n, cuentas: [{ id: 'a', nombre: 'A', monto: 9_999n }] }), null)
+  assert.notEqual(contenidoRendimiento({ total: 10_000n, cuentas: [{ id: 'a', nombre: 'A', monto: 10_000n }] }), null)
+})
+
+test('contenidoRendimiento recorta el cuerpo a 180 caracteres', () => {
+  const largo = (n) => n.repeat(60)
+  const c = contenidoRendimiento(rinde([largo('a'), '30.00'], [largo('b'), '20.00'], [largo('c'), '10.00']))
+  assert.equal(c.cuerpo.length, 180)
+  assert.ok(c.cuerpo.startsWith('Tus apartados generaron aprox. $60.00 ayer. ' + largo('a') + ' $30.00, '))
+  assert.ok(c.cuerpo.endsWith('…'))
 })
