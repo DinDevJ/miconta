@@ -463,7 +463,7 @@ async function revisarMsiMensualidad(page, archivo, problemas) {
 }
 
 // «Tus gastos por día»: hover sobre el día de más gasto (tooltip con el día
-// escrito y lo gastado), un día de pago con ◇, la rejilla desplazada a las
+// escrito y lo gastado), un día de pago con ◇ y uno de corte, la rejilla desplazada a las
 // semanas recientes en angosto, flechas y Enter que fijan un día con su lista.
 // `archivo` sin extensión: -hover.png y -fijado.png.
 async function revisarCalendario(page, archivo, tam, problemas) {
@@ -486,6 +486,12 @@ async function revisarCalendario(page, archivo, tam, problemas) {
     if (!(await pago.count())) problemas.push('el calendario no marca ningún día de pago')
     else if (!/Toca pagar: |Pago al SAT/.test((await pago.getAttribute('aria-label')) ?? ''))
       problemas.push('el día de pago no lo dice en su aria-label')
+    const corte = rejilla.locator('td.cal-corte').first()
+    if (!(await corte.count())) problemas.push('el calendario no marca ningún día de corte')
+    else if (!/Corte: /.test((await corte.getAttribute('aria-label')) ?? ''))
+      problemas.push('el día de corte no lo dice en su aria-label')
+    const leyenda = (await seccion.locator('.cal-leyenda').innerText()).replace(/\s+/g, ' ')
+    if (!/Toca pagar.*Corte.*Hoy/.test(leyenda)) problemas.push('la leyenda del calendario no nombra «Toca pagar», «Corte» y «Hoy»: ' + leyenda)
     if (!(await seccion.innerText()).includes('Cuenta los gastos que llegan por avisos del celular desde el '))
       problemas.push('falta la nota fija del calendario')
     const caja = seccion.locator('.cal-scroll')

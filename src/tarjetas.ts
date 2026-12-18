@@ -131,25 +131,34 @@ function periodoPorPagarSinPrimerCorte(t: Cuenta, hoy: string): Periodo {
   }
 }
 
-// Las fechas límite de todos los periodos de `t` que caen entre `desde` y
-// `hasta` (inclusive), en orden; para las marcas del calendario. Misma regla
-// que `periodoTarjeta` (`periodoQueTermina`) y, con `primerCorte`, sin los
-// periodos que terminan antes del primer corte. Un periodo se paga a más
-// tardar el mes siguiente a su corte: basta empezar dos meses antes de `desde`.
-export function fechasLimiteEntre(t: Cuenta, desde: string, hasta: string): string[] {
+// Los días de corte de `t` entre `desde` y `hasta` (inclusive), en orden: el
+// `hasta` de cada periodo de `periodoQueTermina` (día de corte ajustado a fin
+// de mes en meses cortos) y, con `primerCorte`, ninguno antes del primer corte.
+// Necesita día de corte y día límite, como los periodos.
+export function cortesEntre(t: Cuenta, desde: string, hasta: string): string[] {
   const { corte } = datosCorte(t)
   const primero = fechaPrimerCorte(t)
   const out: string[] = []
-  let { y, m } = mesMas(parte(desde).y, parte(desde).m, -2)
+  let { y, m } = parte(desde)
   for (;;) {
     const fin = diaDelMes(y, m, corte)
     if (fin > hasta) return out
-    if (primero === null || fin >= primero) {
-      const f = periodoQueTermina(t, fin).fechaLimite
-      if (f >= desde && f <= hasta) out.push(f)
-    }
+    if (fin >= desde && (primero === null || fin >= primero)) out.push(fin)
     ;({ y, m } = mesMas(y, m, 1))
   }
+}
+
+// Las fechas límite de todos los periodos de `t` que caen entre `desde` y
+// `hasta` (inclusive), en orden; para las marcas del calendario. Misma regla
+// que `periodoTarjeta` (`periodoQueTermina`) sobre los cortes de `cortesEntre`
+// (sin los anteriores a `primerCorte`). Un periodo se paga a más tardar el mes
+// siguiente a su corte: basta empezar con los cortes de dos meses antes de
+// `desde`.
+export function fechasLimiteEntre(t: Cuenta, desde: string, hasta: string): string[] {
+  const { y, m } = mesMas(parte(desde).y, parte(desde).m, -2)
+  return cortesEntre(t, fechaDe(y, m, 1), hasta)
+    .map((fin) => periodoQueTermina(t, fin).fechaLimite)
+    .filter((f) => f >= desde && f <= hasta)
 }
 
 // La fecha del primer corte de una tarjeta nueva: su día de corte en el mes

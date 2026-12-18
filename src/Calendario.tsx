@@ -28,6 +28,7 @@ function clases(d: Dia, fijado: boolean): string {
     'cal-cel',
     d.estado === 'pasado' ? 'heat-' + d.nivel : d.estado === 'futuro' ? 'cal-futuro' : 'cal-sin-datos',
     d.pagos.length || d.sat ? 'cal-pago' : '',
+    d.cortes.length ? 'cal-corte' : '',
     d.hoy ? 'cal-hoy' : '',
     fijado ? 'cal-fijado' : '',
   ]
@@ -184,6 +185,10 @@ export function CalendarioGastos({ cal, cuentas }: { cal: Calendario; cuentas: C
         <span>
           <i className="cal-cel cal-pago heat-0" aria-hidden="true" />
           Toca pagar
+        </span>
+        <span>
+          <i className="cal-cel cal-corte heat-0" aria-hidden="true" />
+          Corte
         </span>
         <span>
           <i className="cal-cel cal-hoy heat-0" aria-hidden="true" />

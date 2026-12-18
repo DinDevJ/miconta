@@ -16,7 +16,7 @@ import {
   semanasFuturas,
   SEMANAS_PASADAS,
 } from '../src/calendario.ts'
-import { fechasLimiteEntre, proximosPagos } from '../src/tarjetas.ts'
+import { cortesEntre, fechasLimiteEntre, proximosPagos } from '../src/tarjetas.ts'
 
 const M = 1000000n
 let n = 0
@@ -133,6 +133,30 @@ test('fechasLimiteEntre: todas las fechas límite de la ventana, con la regla de
   )
 })
 
+test('cortesEntre: los días de corte de la ventana, ajustados a fin de mes y sin los anteriores al primer corte', () => {
+  assert.deepEqual(cortesEntre(tarjeta('a', { corte: 13, limite: 3 }), '2026-12-18', '2027-02-28'), ['2027-01-13', '2027-02-13'])
+  // El día de corte cuenta aunque sea el primer o el último día de la ventana.
+  assert.deepEqual(cortesEntre(tarjeta('a', { corte: 18, limite: 8 }), '2026-12-18', '2027-01-18'), ['2026-12-18', '2027-01-18'])
+  // Corte 31: en noviembre (30 días) y febrero cae en su último día.
+  assert.deepEqual(cortesEntre(tarjeta('a', { corte: 31, limite: 20 }), '2026-11-01', '2027-03-31'), [
+    '2026-11-30',
+    '2026-12-31',
+    '2027-01-31',
+    '2027-02-28',
+    '2027-03-31',
+  ])
+  // Con primer corte en febrero, nada antes.
+  assert.deepEqual(
+    cortesEntre(tarjeta('a', { corte: 13, limite: 3, primerCorte: '2027-02' }), '2026-12-18', '2027-03-31'),
+    ['2027-02-13', '2027-03-13'],
+  )
+  // Cada corte es el `hasta` del periodo con su fecha límite: la misma regla.
+  assert.deepEqual(
+    cortesEntre(tarjeta('a', { corte: 20, limite: 22 }), '2026-12-01', '2027-01-31'),
+    ['2026-12-20', '2027-01-20'],
+  )
+})
+
 test('marcasTarjetas: las tarjetas sin corte o límite se cuentan aparte', () => {
   const cuentas = [
     tarjeta('a', { nombre: 'Crédito Demo', corte: 13, limite: 3 }),
@@ -147,6 +171,21 @@ test('marcasTarjetas: las tarjetas sin corte o límite se cuentan aparte', () =>
   assert.deepEqual(marcas.get('2026-12-22'), ['Otra Demo'])
   assert.deepEqual(marcas.get('2027-01-22'), ['Otra Demo'])
   assert.equal(marcas.size, 3)
+})
+
+test('marcasTarjetas: los cortes de cada tarjeta con corte y límite, aunque el periodo no tenga nada que pagar', () => {
+  const cuentas = [
+    tarjeta('a', { nombre: 'Crédito Demo', corte: 13, limite: 3 }),
+    tarjeta('b', { nombre: 'Otra Demo', corte: 13, limite: 28 }),
+    tarjeta('c', { nombre: 'Sin límite', corte: 20 }),
+    tarjeta('d', { nombre: 'Nueva Demo', corte: 5, limite: 25, primerCorte: '2027-01' }),
+  ]
+  const sinPago = new Set(['b|2027-01-28'])
+  const { cortes } = marcasTarjetas(cuentas, '2026-12-18', '2027-01-31', sinPago)
+  assert.deepEqual(cortes.get('2027-01-13'), ['Crédito Demo', 'Otra Demo'])
+  assert.deepEqual(cortes.get('2027-01-05'), ['Nueva Demo'])
+  // La tarjeta sin límite no se marca; el corte del 5 de diciembre ya pasó.
+  assert.equal(cortes.size, 2)
 })
 
 test('marcasSat: fecha del acuse o el 17 del mes siguiente (aproximada)', () => {
@@ -252,6 +291,41 @@ test('calendario: hoy con gasto y pago a la vez', () => {
   )
   assert.deepEqual(lineasDia(dia(cal, '2027-01-03')), ['Gastaste $80 · 1 gasto', 'Toca pagar: Crédito BBVA'])
   assert.deepEqual(lineasDia(dia(cal, '2027-01-18')), ['Pago al SAT'])
+})
+
+test('calendario: el día de corte se marca y lo dice; con pago el mismo día salen los dos', () => {
+  const cal = calendario(
+    base({
+      cuentas: [
+        tarjeta('a', { nombre: 'Crédito BBVA', corte: 13, limite: 3 }),
+        tarjeta('b', { nombre: 'Otra Demo', corte: 13, limite: 28 }),
+        tarjeta('c', { nombre: 'Tercera Demo', corte: 3, limite: 13 }),
+        tarjeta('d', { nombre: 'Sin días' }),
+        tarjeta('e', { nombre: 'Nueva Demo', corte: 31, limite: 20, primerCorte: '2027-01' }),
+      ],
+    }),
+  )
+  const trece = dia(cal, '2027-01-13')
+  assert.deepEqual(trece.cortes, ['Crédito BBVA', 'Otra Demo'])
+  assert.deepEqual(trece.pagos, ['Tercera Demo'])
+  assert.deepEqual(lineasDia(trece), ['Toca pagar: Tercera Demo', 'Corte: Crédito BBVA y Otra Demo'])
+  assert.deepEqual(lineasDia(dia(cal, '2027-01-03')), ['Toca pagar: Crédito BBVA', 'Corte: Tercera Demo'])
+  // Corte 31 en enero; ninguno en diciembre, antes del primer corte.
+  assert.deepEqual(dia(cal, '2027-01-31').cortes, ['Nueva Demo'])
+  assert.deepEqual(dia(cal, '2026-12-31').cortes, [])
+  // Las marcas son de hoy en adelante.
+  assert.deepEqual(dia(cal, '2026-12-13').cortes, [])
+  assert.deepEqual(dia(cal, '2026-12-20').cortes, [])
+  assert.deepEqual(lineasDia(dia(cal, '2026-12-20')), [])
+})
+
+test('lineasDia: tres cortes el mismo día', () => {
+  const cal = calendario(
+    base({
+      cuentas: ['A', 'B', 'C'].map((x) => tarjeta(x, { nombre: 'Tarjeta ' + x, corte: 13, limite: 3 })),
+    }),
+  )
+  assert.deepEqual(lineasDia(dia(cal, '2027-01-13')), ['Corte: Tarjeta A, Tarjeta B y Tarjeta C'])
 })
 
 test('calendario: etiquetas de mes por columna', () => {

@@ -7,7 +7,7 @@ import type { Cuenta } from './finanzas.ts'
 import { aCentavos, satPagado } from './flujo.ts'
 import { antesDeAlta, defaultDue, fechaLarga, fullDate } from './inicio.ts'
 import type { Movimiento } from './movimientos.ts'
-import { fechasLimiteEntre } from './tarjetas.ts'
+import { cortesEntre, fechasLimiteEntre } from './tarjetas.ts'
 
 export const SEMANAS_PASADAS = 53
 // Mínimo de semanas futuras; la rejilla se alarga hasta el fin del mes
@@ -84,16 +84,19 @@ export const periodosSinPago = (
   pagos: { tarjeta: { id: string }; monto: bigint; fechaLimite: string; sinDatos?: boolean }[],
 ) => new Set(pagos.filter((p) => p.monto === 0n && !p.sinDatos).map((p) => p.tarjeta.id + '|' + p.fechaLimite))
 
-// Las fechas límite de cada tarjeta con día de corte y de pago entre `desde` y
-// `hasta` (fecha → nombres), menos las de `sinPago` (ver `periodosSinPago`);
-// las demás tarjetas se cuentan en `sinDiaDePago`.
+// Las fechas límite (`marcas`) y los días de corte (`cortes`) de cada tarjeta
+// con día de corte y de pago entre `desde` y `hasta` (fecha → nombres). Las
+// fechas límite, menos las de `sinPago` (ver `periodosSinPago`); los cortes se
+// marcan siempre (el periodo recibe compras hasta ese día), salvo los
+// anteriores a `primerCorte`. Las demás tarjetas se cuentan en `sinDiaDePago`.
 export function marcasTarjetas(
   cuentas: Cuenta[],
   desde: string,
   hasta: string,
   sinPago: Set<string> = new Set(),
-): { marcas: Map<string, string[]>; sinDiaDePago: number } {
+): { marcas: Map<string, string[]>; cortes: Map<string, string[]>; sinDiaDePago: number } {
   const marcas = new Map<string, string[]>()
+  const cortes = new Map<string, string[]>()
   let sinDiaDePago = 0
   for (const t of cuentas) {
     if (t.tipo !== 'tarjeta') continue
@@ -105,8 +108,9 @@ export function marcasTarjetas(
       if (sinPago.has(t.id + '|' + f)) continue
       marcas.set(f, [...(marcas.get(f) ?? []), t.nombre])
     }
+    for (const f of cortesEntre(t, desde, hasta)) cortes.set(f, [...(cortes.get(f) ?? []), t.nombre])
   }
-  return { marcas, sinDiaDePago }
+  return { marcas, cortes, sinDiaDePago }
 }
 
 export type PagoSat = {
@@ -161,8 +165,9 @@ export type Dia = {
   monto: bigint
   gastos: Movimiento[]
   nivel: Nivel
-  // Tarjetas que toca pagar ese día.
+  // Tarjetas que toca pagar ese día y tarjetas que cortan ese día.
   pagos: string[]
+  cortes: string[]
   sat: null | { aproximada: boolean }
 }
 
@@ -179,7 +184,8 @@ export type Calendario = {
 // Todo el calendario. `cargadoDesde` (AAAA-MM-DD) es el primer día de los
 // avisos cargados; un día anterior a él o al primer aviso cargado es «Sin
 // datos» (sin avisos, hoy es el primer día con datos). Las marcas de pago van
-// de hoy al último día de la rejilla; `sinPago`, de `periodosSinPago`.
+// de hoy al último día de la rejilla, igual que los cortes; `sinPago`, de
+// `periodosSinPago`.
 export function calendario(o: {
   hoy: string
   movs: Movimiento[]
@@ -193,7 +199,7 @@ export function calendario(o: {
   const hasta = fechas[fechas.length - 1][6]
   const gastos = gastosPorDia(o.movs, desde > o.cargadoDesde ? desde : o.cargadoDesde, o.hoy)
   const nivel = nivelesPorCuartil([...gastos.values()].map((g) => g.monto))
-  const { marcas, sinDiaDePago } = marcasTarjetas(o.cuentas, o.hoy, hasta, o.sinPago)
+  const { marcas, cortes, sinDiaDePago } = marcasTarjetas(o.cuentas, o.hoy, hasta, o.sinPago)
   const sat = new Map((o.sat ? marcasSat(o.sat, o.hoy, hasta, o.hoy) : []).map((s) => [s.fecha, s]))
   const primerAviso = o.movs.reduce<string | null>(
     (p, m) => (m.fecha < o.cargadoDesde || m.fecha > o.hoy || (p !== null && p <= m.fecha) ? p : m.fecha),
@@ -212,6 +218,7 @@ export function calendario(o: {
         gastos: g?.gastos ?? [],
         nivel: nivel(g?.monto ?? 0n),
         pagos: marcas.get(fecha) ?? [],
+        cortes: cortes.get(fecha) ?? [],
         sat: s ? { aproximada: s.aproximada } : null,
       }
     }),
@@ -237,9 +244,12 @@ export function montoCorto(v: bigint): string {
   return '$' + enteros + (centavos === 0n ? '' : '.' + String(centavos).padStart(2, '0'))
 }
 
+// «A», «A y B», «A, B y C».
+const enLista = (xs: string[]) => (xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' y ' + xs[xs.length - 1])
+
 // Lo que se dice de un día debajo de su fecha: lo gastado (días pasados y
-// hoy), «Sin gastos» o «Sin datos», y los pagos que tocan. Un día futuro sin
-// pagos no dice nada.
+// hoy), «Sin gastos» o «Sin datos», los pagos que tocan y los cortes. Un día
+// futuro sin pagos ni cortes no dice nada.
 export function lineasDia(d: Dia): string[] {
   const out: string[] = []
   if (d.estado === 'sinDatos') out.push('Sin datos')
@@ -251,6 +261,7 @@ export function lineasDia(d: Dia): string[] {
     )
   if (d.pagos.length) out.push('Toca pagar: ' + d.pagos.join(', '))
   if (d.sat) out.push('Pago al SAT' + (d.sat.aproximada ? ' (si es inhábil, el siguiente día hábil)' : ''))
+  if (d.cortes.length) out.push('Corte: ' + enLista(d.cortes))
   return out
 }
 
