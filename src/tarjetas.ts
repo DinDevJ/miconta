@@ -125,9 +125,12 @@ export function bancoTarjeta(t: Cuenta): Banco | null {
 // solo cuenta si la tarjeta es la única de su banco. Transferencias y pagos
 // desde la cuenta, traspasos, impuestos y por revisar no cuentan. Las compras a
 // meses (`t.msi`) no cuentan completas: su aviso ligado se excluye y se suma la
-// mensualidad que cae en el corte del periodo (`meses`); si una compra a meses
-// sin aviso ligado es de este periodo, su aviso ya está sumado completo y su
-// mensualidad no se suma. Luego resta los pagos a la tarjeta (`clase`
+// mensualidad que cae en el corte del periodo (`meses`). Excepción: una compra
+// a meses sin aviso ligado de este periodo cuyo aviso sí llegó (un gasto sumado
+// de esta tarjeta con monto a ±1%, uno por compra) ya está sumada completa: su
+// mensualidad no se suma y sale en `sinLigar` para pedir que se ligue. Sin ese
+// aviso (el banco no avisa de compras con tarjeta, o no llegó) la mensualidad
+// sí se suma. Luego resta los pagos a la tarjeta (`clase`
 // 'pagoTarjeta', traspaso no emparejado) de ese banco hechos después del corte
 // y hasta hoy; nunca queda debajo de 0.
 export function aPagarEstimado(
@@ -135,7 +138,7 @@ export function aPagarEstimado(
   movs: Movimiento[],
   hoy: string,
   unicaDelBanco: boolean,
-): { monto: bigint; periodo: Periodo; avisos: number; pagado: bigint; meses: bigint } {
+): { monto: bigint; periodo: Periodo; avisos: number; pagado: bigint; meses: bigint; sinLigar: Msi[] } {
   const periodo = periodoPorPagar(t, hoy)
   const banco = bancoTarjeta(t)
   const msi = t.msi ?? []
@@ -143,6 +146,8 @@ export function aPagarEstimado(
   let monto = 0n
   let avisos = 0
   let pagado = 0n
+  // Los avisos sumados completos, por si alguno es de una compra a meses sin ligar.
+  const sumados: { id: string; monto: bigint }[] = []
   for (const m of movs) {
     if (m.monto === null || banco === null || m.banco !== banco) continue
     if (m.tipo === 'gasto' && m.medio === 'tarjeta') {
@@ -151,6 +156,7 @@ export function aPagarEstimado(
       if (ligados.has(m.id)) continue
       monto += m.monto
       avisos++
+      sumados.push({ id: m.id, monto: m.monto })
     } else if (m.tipo === 'traspaso' && m.clase === 'pagoTarjeta' && m.origen !== 'pareja') {
       if (m.fecha <= periodo.hasta || m.fecha > hoy) continue
       // La terminación de un cargo a la cuenta es la de la cuenta, no la de la
@@ -161,12 +167,25 @@ export function aPagarEstimado(
   }
   const mesCorte = periodo.hasta.slice(0, 7)
   let meses = 0n
+  const sinLigar: Msi[] = []
+  const usados = new Set<string>()
   for (const c of msi) {
-    if (!c.movimientoId && c.fecha >= periodo.desde && c.fecha <= periodo.hasta) continue
+    if (!c.movimientoId && c.fecha >= periodo.desde && c.fecha <= periodo.hasta) {
+      const total = units(c.monto)
+      const aviso = sumados.find((a) => {
+        const dif = a.monto > total ? a.monto - total : total - a.monto
+        return !usados.has(a.id) && dif * 100n <= total
+      })
+      if (aviso) {
+        usados.add(aviso.id)
+        sinLigar.push(c)
+        continue
+      }
+    }
     for (const k of mensualidades(c)) if (k.mes === mesCorte) meses += k.monto
   }
   const resto = monto + meses - pagado
-  return { monto: resto > 0n ? resto : 0n, periodo, avisos, pagado, meses }
+  return { monto: resto > 0n ? resto : 0n, periodo, avisos, pagado, meses, sinLigar }
 }
 
 // Un pago a tarjeta visto del lado de la cuenta (cargo a la cuenta, sin pareja)

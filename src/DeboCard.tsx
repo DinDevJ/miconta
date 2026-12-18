@@ -1,5 +1,5 @@
 import { Scale } from 'lucide-react'
-import { msiSinLigar, type encabezado, type DeudaTarjeta } from './deuda'
+import type { encabezado, DeudaTarjeta } from './deuda'
 import { aCentavos } from './flujo'
 import { money, today } from './model'
 import { chipVencimiento, mensajeAvisos } from './sobres'
@@ -16,6 +16,10 @@ export const CHIP_ESTADO = { capturado: 'plain', estimado: 'brand', desactualiza
 // La nota de un saldo anterior a los avisos cargados (unos 13 meses).
 export const SIN_AJUSTES = 'Estimado sin ajustes anteriores: el saldo es anterior a los avisos cargados'
 
+// El aviso de compra de Nu no dice si fue con débito o crédito.
+const POSIBLE_DEBITO =
+  'Si compraste con débito Nu, tu deuda puede salir de más: captura tu deuda para corregirla'
+
 function Fila({
   d,
   pago,
@@ -26,7 +30,7 @@ function Fila({
   abrirMsi: (tarjetaId: string) => void
 }) {
   const chip = pago ? chipVencimiento(pago.dias) : null
-  const sinLigar = msiSinLigar(d.tarjeta, today())[0]
+  const sinLigar = d.sinLigar[0]
   return (
     <li>
       <div>
@@ -50,6 +54,7 @@ function Fila({
         )}
         {d.sinAvisos && <small className="help">Sin avisos de compras de esta tarjeta</small>}
         {d.sinAjustesAnteriores && <small className="help">{SIN_AJUSTES}</small>}
+        {d.posibleDebito && <small className="help">{POSIBLE_DEBITO}</small>}
         {pago && <span className="fin-line">Pagar antes del {diaMes(pago.fechaLimite)}</span>}
         {sinLigar && <small className="help">Liga el aviso de {sinLigar.concepto} para no contarla completa</small>}
         <button className="secondary debo-msi" onClick={() => abrirMsi(d.tarjeta.id)}>

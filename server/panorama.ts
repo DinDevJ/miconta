@@ -170,10 +170,21 @@ export function panorama(d: Datos, mes: string): Panorama {
     // La misma cuenta que "Debo en total"; un saldo anterior a los avisos
     // cargados no pudo sumar las compras de antes: se dice que está incompleta.
     const enc = encabezado(d.settings.finanzas, movs, d.hoy, d.ventana?.desde)
-    deudaTotal = MXN(enc.debo)
-    for (const t of enc.tarjetas)
+    // Sin ninguna deuda capturada no hay cifra: "$0.00" diría que no debe nada.
+    if (enc.sinCaptura < enc.tarjetas.length) deudaTotal = MXN(enc.debo)
+    if (enc.sinCaptura > 0)
+      notas.push(
+        enc.sinCaptura === 1
+          ? '1 tarjeta sin deuda capturada: no entra en la deuda total.'
+          : `${enc.sinCaptura} tarjetas sin deuda capturada: no entran en la deuda total.`,
+      )
+    for (const t of enc.tarjetas) {
       if (t.sinAjustesAnteriores)
         notas.push(`La deuda de ${t.tarjeta.nombre} está incompleta: su saldo es anterior a los avisos cargados.`)
+      // Un pago visto solo del lado de la tarjeta no se resta (`deudaTarjeta`).
+      if (t.estado === 'desactualizado')
+        notas.push(`Pagaste ${t.tarjeta.nombre}: actualiza su saldo; la deuda puede estar de más.`)
+    }
     const s = sobresDelMes({
       cuentas: d.settings.finanzas.cuentas,
       reparto: d.settings.finanzas.reparto,

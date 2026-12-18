@@ -192,4 +192,19 @@ test('/resumen dice cuánto debo en total y avisa si la deuda está incompleta',
   const viejo = textoResumen({ ...datos, ventana: { desde: '2026-12', hasta: '2026-12' }, settings: tarjeta([{ mes: '2026-10', fecha: '2026-10-15', monto: '1000.00' }]) })
   assert.match(viejo, /^Debo en total: \$[\d,.]+$/m)
   assert.ok(viejo.includes('La deuda de Nu crédito está incompleta: su saldo es anterior a los avisos cargados.'), viejo)
+  // Sin deuda capturada no dice "$0.00": no hay renglón y la nota lo explica.
+  const sin = textoResumen({ ...datos, settings: tarjeta([]) })
+  assert.ok(!sin.includes('Debo en total'), sin)
+  assert.ok(sin.includes('1 tarjeta sin deuda capturada: no entra en la deuda total.'), sin)
+  // Una de dos capturada: la cifra sale con la nota de la otra.
+  const capturada = tarjeta([{ mes: '2026-12', fecha: '2026-12-01', monto: '3000.00' }])
+  const otra = { id: 't2', nombre: 'Oro', institucion: 'BBVA', tipo: 'tarjeta', saldos: [] }
+  const dos = textoResumen({ ...datos, settings: { ...capturada, finanzas: { ...capturada.finanzas, cuentas: [...capturada.finanzas.cuentas, otra] } } })
+  assert.ok(dos.includes('Debo en total: $3,040.00'), dos)
+  assert.ok(dos.includes('1 tarjeta sin deuda capturada: no entra en la deuda total.'), dos)
+  // "Recibimos tu pago" después de la captura: la deuda no baja y se avisa.
+  const pago = { ...datos.avisos[0], id: 'a3', month: '2026-12', fecha: '2026-12-08', payload: { ...datos.avisos[0].payload, eventId: 'e3', titulo: 'Aviso', texto: 'Recibimos tu pago por $3,000.00' } }
+  const pagada = textoResumen({ ...datos, avisos: [...datos.avisos, pago], settings: capturada })
+  assert.ok(pagada.includes('Debo en total: $3,040.00'), pagada)
+  assert.ok(pagada.includes('Pagaste Nu crédito: actualiza su saldo; la deuda puede estar de más.'), pagada)
 })

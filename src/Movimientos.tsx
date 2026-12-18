@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { ChevronLeft, ChevronRight, Smartphone } from 'lucide-react'
 import { borrarMovimiento, corregirMovimiento, saveReglas } from './api'
 import { fullDate } from './inicio'
@@ -231,16 +231,23 @@ export function Movimientos({
   saved,
   cambio,
   cuentas = [],
+  recarga = 0,
 }: {
   settings: Settings
   saved: (s: Settings) => void
   cambio?: () => void
   cuentas?: Cuenta[]
+  // Sube cuando un aviso cambió fuera de esta lista (Pendientes de cajita): se recarga.
+  recarga?: number
 }) {
   const [mes, setMes] = useState(today().slice(0, 7)),
     [filtro, setFiltro] = useState<FiltroMov>('todos'),
     [abierto, setAbierto] = useState<string | null>(null)
   const { state, error, avisos, movimientos, recargar } = useMovimientos(mes, settings)
+  useEffect(() => {
+    if (recarga > 0) recargar()
+    // Solo al cambiar la señal: `recargar` es una función nueva en cada render.
+  }, [recarga])
   const lista = filtrarMovimientos(movimientos, filtro)
   const actual = movimientos.find((m) => m.id === abierto)
   const aviso = avisos.find((a) => a.id === abierto)

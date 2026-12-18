@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from 'react'
 import { PiggyBank } from 'lucide-react'
 import { corregirMovimiento, responderCajita } from './api'
-import { normalizarMonto, saldoError, type Cuenta } from './finanzas'
+import { normalizarMonto, type Cuenta } from './finanzas'
 import { fechaLarga } from './inicio'
 import { message } from './model'
-import type { Aviso, Movimiento } from './movimientos'
+import { montoCajitaError, type Aviso, type Movimiento } from './movimientos'
 
 // Un aviso de cajita de Nu trae el monto vacío: el dueño lo contesta aquí.
 function Pendiente({
@@ -41,7 +41,7 @@ function Pendiente({
   function guardar(e: FormEvent) {
     e.preventDefault()
     const normal = normalizarMonto(monto)
-    const problema = saldoError(normal)
+    const problema = montoCajitaError(normal)
     if (problema) return setError(problema)
     if (!cuentaId) return setError('Elige la cajita.')
     void hacer(() => responderCajita(aviso, { monto: normal, cuentaId }))

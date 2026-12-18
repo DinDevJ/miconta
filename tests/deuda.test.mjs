@@ -229,7 +229,7 @@ test('avisosParaMsi: gastos de la tarjeta en ±3 días y ±1% del monto', async 
   assert.deepEqual(avisosParaMsi(t, [t], movs, 'mal', '1000', new Set()), [])
 })
 
-test('msiSinLigar: compra del periodo por pagar sin aviso ligado', async () => {
+test('msiSinLigar: compra del periodo por pagar sin ligar cuyo aviso sí llegó', async () => {
   const { msiSinLigar } = await import('../src/deuda.ts')
   // Corte 5, límite 25, hoy 18-dic: el periodo por pagar es 6-oct a 5-nov (límite 25-dic).
   const base = { corte: 5, limite: 25 }
@@ -237,6 +237,33 @@ test('msiSinLigar: compra del periodo por pagar sin aviso ligado', async () => {
   const ligada = { ...dentro, id: 'b', movimientoId: 'm1' }
   const fuera = { ...msi, id: 'c', fecha: '2026-09-01', primerMes: '2026-10' }
   const t = tarjeta('t', 'BBVA', { ...base, msi: [dentro, ligada, fuera] })
-  assert.deepEqual(msiSinLigar(t, HOY).map((m) => m.id), ['a'])
-  assert.deepEqual(msiSinLigar(tarjeta('u', 'BBVA', { msi: [dentro] }), HOY), [], 'sin corte o límite no hay periodo')
+  const avisos = [
+    mov({ id: 'm1', fecha: '2026-10-20', monto: units('1000') }), // ligado a 'b'
+    mov({ id: 'm2', fecha: '2026-10-21', monto: units('1000') }), // el de 'a', sin ligar
+  ]
+  assert.deepEqual(msiSinLigar(t, [t], avisos, HOY).map((m) => m.id), ['a'])
+  // Sin un aviso que ligar no se pide ligarlo.
+  assert.deepEqual(msiSinLigar(t, [t], avisos.slice(0, 1), HOY), [])
+  assert.deepEqual(msiSinLigar(t, [t], [], HOY), [])
+  // Mercado Pago no tiene avisos de compras con tarjeta.
+  const mp = tarjeta('mp', 'Mercado Pago', { ...base, msi: [dentro] })
+  assert.deepEqual(msiSinLigar(mp, [mp], [], HOY), [])
+  const u = tarjeta('u', 'BBVA', { msi: [dentro] })
+  assert.deepEqual(msiSinLigar(u, [u], avisos, HOY), [], 'sin corte o límite no hay periodo')
+})
+
+test('posibleDebito: una compra de Nu sin terminación sumada a la deuda pudo ser con débito', () => {
+  const nu = tarjeta('nu', 'Nu', { terminacion: '1234', saldos: [saldo('2026-12-05', '3000.00')] })
+  const sinTerminacion = mov({ banco: 'Nu', fecha: '2026-12-07', monto: units('500') })
+  const conTerminacion = mov({ banco: 'Nu', fecha: '2026-12-07', terminacion: '1234', monto: units('500') })
+  const d = deudaTarjeta(nu, [nu], [sinTerminacion], HOY)
+  assert.equal(d.monto, units('3500'))
+  assert.equal(d.posibleDebito, true)
+  // Con terminación de la tarjeta, antes de la captura o sin captura: no.
+  assert.equal(deudaTarjeta(nu, [nu], [conTerminacion], HOY).posibleDebito, false)
+  assert.equal(deudaTarjeta(nu, [nu], [{ ...sinTerminacion, fecha: '2026-12-05' }], HOY).posibleDebito, false)
+  assert.equal(deudaTarjeta({ ...nu, saldos: [] }, [nu], [sinTerminacion], HOY).posibleDebito, false)
+  // Otro banco: el aviso es de su tarjeta de crédito.
+  const oro = tarjeta('oro', 'BBVA', { saldos: [saldo('2026-12-05', '3000.00')] })
+  assert.equal(deudaTarjeta(oro, [oro], [mov({ fecha: '2026-12-07' })], HOY).posibleDebito, false)
 })

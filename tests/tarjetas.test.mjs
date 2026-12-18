@@ -328,3 +328,37 @@ test('aPagarEstimado suma la mensualidad de una MSI sin ligar de un periodo ante
   const pago = mov({ fecha: '2026-12-14', tipo: 'traspaso', medio: 'tarjeta', clase: 'pagoTarjeta', terminacion: '1234', monto: 5000n * M })
   assert.equal(aPagarEstimado(t, [...movs, pago], '2026-12-16', false).monto, 0n)
 })
+
+test('aPagarEstimado: una MSI sin ligar del periodo solo se salta si su aviso está sumado', () => {
+  const compra = { id: 'tv', concepto: 'TV', monto: '12000.00', meses: 12, fecha: '2026-11-12', primerMes: '2026-12' }
+  // Mercado Pago no tiene avisos de compras con tarjeta: no hay aviso que ligar, se suma la mensualidad.
+  const mp = tarjeta('mp', { institucion: 'Mercado Pago', corte: 10, limite: 1, msi: [compra] })
+  const r = aPagarEstimado(mp, [], '2026-12-18', true)
+  assert.deepEqual(r.periodo, { desde: '2026-11-11', hasta: '2026-12-10', fechaLimite: '2027-01-01' })
+  assert.equal(r.meses, 1000n * M)
+  assert.equal(r.monto, 1000n * M)
+  assert.deepEqual(r.sinLigar, [])
+  // BBVA sin el aviso de la compra en el periodo (no llegó): también se suma.
+  const bbva = tarjeta('b', { institucion: 'BBVA', corte: 10, limite: 1, msi: [compra] })
+  const otro = mov({ id: 'cafe', banco: 'BBVA', fecha: '2026-11-12', monto: 80n * M })
+  const sin = aPagarEstimado(bbva, [otro], '2026-12-18', true)
+  assert.equal(sin.meses, 1000n * M)
+  assert.equal(sin.monto, 1080n * M)
+  assert.deepEqual(sin.sinLigar, [])
+  // Con el aviso de la compra (±1%) ya sumado completo: no se suma la mensualidad y se pide ligarlo.
+  const avisoTv = mov({ id: 'avisotv', banco: 'BBVA', fecha: '2026-11-13', monto: 11950n * M })
+  const con = aPagarEstimado(bbva, [otro, avisoTv], '2026-12-18', true)
+  assert.equal(con.meses, 0n)
+  assert.equal(con.monto, 12030n * M)
+  assert.deepEqual(con.sinLigar.map((c) => c.id), ['tv'])
+  // Un aviso solo respalda una compra: dos MSI iguales con un solo aviso, una suma su mensualidad.
+  const dos = { ...bbva, msi: [compra, { ...compra, id: 'tv2' }] }
+  const d = aPagarEstimado(dos, [avisoTv], '2026-12-18', true)
+  assert.equal(d.meses, 1000n * M)
+  assert.deepEqual(d.sinLigar.map((c) => c.id), ['tv'])
+  // El aviso ligado a otra compra no respalda a esta.
+  const ligada = { ...bbva, msi: [compra, { ...compra, id: 'tv2', movimientoId: 'avisotv' }] }
+  const l = aPagarEstimado(ligada, [avisoTv], '2026-12-18', true)
+  assert.equal(l.meses, 2000n * M)
+  assert.deepEqual(l.sinLigar, [])
+})

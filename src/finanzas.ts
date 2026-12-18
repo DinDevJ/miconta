@@ -123,7 +123,7 @@ export function cuentaError(
   if (c.rendimiento !== undefined) {
     if (c.tipo === 'tarjeta') return 'El rendimiento es solo de cuentas y apartados.'
     if (!rendimientoValido(c.rendimiento))
-      return 'El rendimiento debe ser mayor que 0 y hasta 100, con hasta 2 decimales.'
+      return 'El rendimiento debe ser mayor que 0 y hasta 100, con punto decimal y hasta 2 decimales, como 13.5.'
   }
   return null
 }

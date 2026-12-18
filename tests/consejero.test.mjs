@@ -414,6 +414,12 @@ test('el prompt dice que la cajita no es gasto ni ingreso y panorama trae la deu
     SISTEMA.includes('- Los movimientos de cajita mueven dinero entre su cuenta y sus cajitas: no son gastos ni ingresos.'),
   )
   assert.match(HERRAMIENTAS[0].description, /deuda total/)
-  assert.equal(ejecutarHerramienta('panorama', { mes: '2026-12' }, datos()).deudaTotal, '$0.00')
+  // La tarjeta de los datos no tiene deuda capturada: no hay cifra (no "$0.00") y se avisa.
+  const p = ejecutarHerramienta('panorama', { mes: '2026-12' }, datos())
+  assert.equal(p.deudaTotal, null)
+  assert.ok(p.avisos.includes('1 tarjeta sin deuda capturada: no entra en la deuda total.'), p.avisos.join('|'))
+  assert.ok(
+    SISTEMA.includes('- Si deudaTotal viene en null, no hay deuda capturada: di que falta capturarla, no que no debe nada. Si un aviso dice que la deuda está incompleta, desactualizada o que hay tarjetas sin deuda capturada, dilo junto con la cifra; no la presentes como final.'),
+  )
   assert.equal(ejecutarHerramienta('panorama', { mes: '2026-11' }, datos()).deudaTotal, null)
 })

@@ -184,10 +184,13 @@ function bancoConComprasTarjeta(b) {
 }
 var CAJITA = /^(agregaste|retiraste) dinero (a|de) tu cajita/;
 var MONTO_CAJITA = /^\d{1,15}(\.\d{1,2})?$/;
+function montoCajitaError(monto) {
+  return MONTO_CAJITA.test(monto) && units(monto) > 0n ? null : "El monto debe ser mayor que 0, sin signo y con hasta 2 decimales, como 1,000.50.";
+}
 function respuestaCajita(r) {
   if (!r || typeof r !== "object") return { monto: null };
   const o = r;
-  if (typeof o.monto === "string" && MONTO_CAJITA.test(o.monto) && typeof o.cuentaId === "string" && o.cuentaId) {
+  if (typeof o.monto === "string" && montoCajitaError(o.monto) === null && typeof o.cuentaId === "string" && o.cuentaId) {
     return { monto: units(o.monto), cajita: o.cuentaId };
   }
   if (o.enSaldo === true) return { monto: null, enSaldo: true };
@@ -506,6 +509,7 @@ function aPagarEstimado(t, movs, hoy, unicaDelBanco) {
   let monto = 0n;
   let avisos = 0;
   let pagado = 0n;
+  const sumados = [];
   for (const m of movs) {
     if (m.monto === null || banco === null || m.banco !== banco) continue;
     if (m.tipo === "gasto" && m.medio === "tarjeta") {
@@ -514,6 +518,7 @@ function aPagarEstimado(t, movs, hoy, unicaDelBanco) {
       if (ligados.has(m.id)) continue;
       monto += m.monto;
       avisos++;
+      sumados.push({ id: m.id, monto: m.monto });
     } else if (m.tipo === "traspaso" && m.clase === "pagoTarjeta" && m.origen !== "pareja") {
       if (m.fecha <= periodo.hasta || m.fecha > hoy) continue;
       if (!unicaDelBanco && !(m.terminacion && m.terminacion === t.terminacion)) continue;
@@ -522,12 +527,25 @@ function aPagarEstimado(t, movs, hoy, unicaDelBanco) {
   }
   const mesCorte = periodo.hasta.slice(0, 7);
   let meses = 0n;
+  const sinLigar = [];
+  const usados = /* @__PURE__ */ new Set();
   for (const c of msi) {
-    if (!c.movimientoId && c.fecha >= periodo.desde && c.fecha <= periodo.hasta) continue;
+    if (!c.movimientoId && c.fecha >= periodo.desde && c.fecha <= periodo.hasta) {
+      const total = units(c.monto);
+      const aviso = sumados.find((a) => {
+        const dif = a.monto > total ? a.monto - total : total - a.monto;
+        return !usados.has(a.id) && dif * 100n <= total;
+      });
+      if (aviso) {
+        usados.add(aviso.id);
+        sinLigar.push(c);
+        continue;
+      }
+    }
     for (const k of mensualidades(c)) if (k.mes === mesCorte) meses += k.monto;
   }
   const resto = monto + meses - pagado;
-  return { monto: resto > 0n ? resto : 0n, periodo, avisos, pagado, meses };
+  return { monto: resto > 0n ? resto : 0n, periodo, avisos, pagado, meses, sinLigar };
 }
 function pagoConOrigen(m, cuentas) {
   if (m.tipo !== "traspaso" || m.clase !== "pagoTarjeta" || m.medio !== "cuenta") return null;
@@ -1007,11 +1025,13 @@ function estimados(f, movs, hoy, avisosDesde) {
       if (desde >= inicioMes) rendimientoMes += monto - antes;
     };
     let cursor = base;
-    const propios = (eventos.get(c.id) ?? []).filter((e) => e.fecha > base).sort((a, b) => a.fecha.localeCompare(b.fecha));
-    for (const e of propios) {
-      crece(cursor, e.fecha);
-      cursor = e.fecha;
-      monto += e.delta;
+    const porDia = /* @__PURE__ */ new Map();
+    for (const e of eventos.get(c.id) ?? [])
+      if (e.fecha > base) porDia.set(e.fecha, (porDia.get(e.fecha) ?? 0n) + e.delta);
+    for (const [fecha, delta] of [...porDia].sort((a, b) => a[0].localeCompare(b[0]))) {
+      crece(cursor, fecha);
+      cursor = fecha;
+      monto += delta;
       ajustes = true;
       if (monto < 0n) {
         monto = 0n;
@@ -1057,21 +1077,25 @@ function deudaTarjeta(t, cuentas, movs, hoy, avisosDesde) {
   const banco = bancoTarjeta(t);
   const sinAvisos = banco === null || !bancoConComprasTarjeta(banco);
   const aMeses = porFacturar(t, hoy);
+  const sinLigar = msiSinLigar(t, cuentas, movs, hoy);
+  const fijo = { tarjeta: t, aMeses, sinAvisos, sinLigar, sinAjustesAnteriores: false, posibleDebito: false };
   const s = ultimoSaldo(t, hoy.slice(0, 7));
-  if (!s) return { tarjeta: t, monto: null, estado: "sinCaptura", aMeses, sinAvisos, sinAjustesAnteriores: false };
+  if (!s) return { ...fijo, monto: null, estado: "sinCaptura" };
   let monto = units(s.monto);
-  if (sinAvisos) return { tarjeta: t, monto, estado: "capturado", aMeses, sinAvisos, sinAjustesAnteriores: false };
+  if (sinAvisos) return { ...fijo, monto, estado: "capturado" };
   const base = fechaBase(s);
   const anteriores = sinAjustesAnteriores(base, avisosDesde);
   const unica = cuentas.filter((c) => c.tipo === "tarjeta" && bancoTarjeta(c) === banco).length === 1;
   const deEsta = (m) => m.terminacion ? m.terminacion === t.terminacion : unica;
   let aplicados = 0;
   let desactualizado = false;
+  let posibleDebito = false;
   for (const m of movs) {
     if (m.fecha <= base || m.fecha > hoy || m.banco !== banco) continue;
     if (m.tipo === "gasto" && m.medio === "tarjeta" && m.monto !== null && deEsta(m)) {
       monto += m.monto;
       aplicados++;
+      if (banco === "Nu" && !m.terminacion) posibleDebito = true;
     } else if (pagoConOrigen(m, cuentas)?.tarjeta.id === t.id) {
       monto -= m.monto ?? 0n;
       aplicados++;
@@ -1085,7 +1109,9 @@ function deudaTarjeta(t, cuentas, movs, hoy, avisosDesde) {
     estado: desactualizado ? "desactualizado" : aplicados > 0 || anteriores ? "estimado" : "capturado",
     aMeses,
     sinAvisos,
-    sinAjustesAnteriores: anteriores
+    sinAjustesAnteriores: anteriores,
+    posibleDebito,
+    sinLigar
   };
 }
 function encabezado(f, movs, hoy, avisosDesde) {
@@ -1118,6 +1144,14 @@ function encabezado(f, movs, hoy, avisosDesde) {
     generan30d,
     sinAjustesAnteriores: tarjetas.filter((d) => d.sinAjustesAnteriores).length + [...est.values()].filter((e) => e.sinAjustesAnteriores).length
   };
+}
+function msiSinLigar(t, cuentas, movs, hoy) {
+  if (t.corte === void 0 || t.limite === void 0) return [];
+  const banco = bancoTarjeta(t);
+  const unica = banco !== null && cuentas.filter(
+    (c) => c.tipo === "tarjeta" && c.corte !== void 0 && c.limite !== void 0 && bancoTarjeta(c) === banco
+  ).length === 1;
+  return aPagarEstimado(t, movs, hoy, unica).sinLigar;
 }
 
 // src/cierre.ts
@@ -1646,10 +1680,17 @@ function panorama(d, mes) {
       dias: t.dias
     }));
     const enc = encabezado(d.settings.finanzas, movs, d.hoy, d.ventana?.desde);
-    deudaTotal = MXN(enc.debo);
-    for (const t of enc.tarjetas)
+    if (enc.sinCaptura < enc.tarjetas.length) deudaTotal = MXN(enc.debo);
+    if (enc.sinCaptura > 0)
+      notas.push(
+        enc.sinCaptura === 1 ? "1 tarjeta sin deuda capturada: no entra en la deuda total." : `${enc.sinCaptura} tarjetas sin deuda capturada: no entran en la deuda total.`
+      );
+    for (const t of enc.tarjetas) {
       if (t.sinAjustesAnteriores)
         notas.push(`La deuda de ${t.tarjeta.nombre} est\xE1 incompleta: su saldo es anterior a los avisos cargados.`);
+      if (t.estado === "desactualizado")
+        notas.push(`Pagaste ${t.tarjeta.nombre}: actualiza su saldo; la deuda puede estar de m\xE1s.`);
+    }
     const s = sobresDelMes({
       cuentas: d.settings.finanzas.cuentas,
       reparto: d.settings.finanzas.reparto,

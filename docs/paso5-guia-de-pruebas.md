@@ -172,13 +172,15 @@ Después de publicar, **recarga miconta** (cierra y abre la pestaña) para tomar
 
 1. **Rendimiento**: en una cuenta o cajita de Nu, **Editar** › **«Rendimiento anual»** = `13` (también vale `13%` o ` 13.5 `; `13,5` debe dar un error). Guarda y revisa que el saldo diga «estimado» con su rendimiento.
 2. **Deuda**: en **Actualizar saldos** captura lo que debes en cada tarjeta. Arriba debe verse **«Debo en total»** con **Tengo / Debo / Neto**.
+   - **Ojo con el débito Nu:** el aviso «Compraste en …» de Nu no dice si pagaste con débito o con crédito, y miconta todavía lo cuenta siempre como crédito. Una compra con **débito Nu puede inflar «Debo en total» y «Pagar ~$X»** de tu tarjeta Nu hasta que vuelvas a capturar tu deuda. La fila de la tarjeta lo avisa («Si compraste con débito Nu, tu deuda puede salir de más…»). Para corregirlo hacen falta un aviso real de compra con débito y uno con crédito: avísame cuando los tengas.
+   - [ ] `/resumen` y el consejero no dicen «Debo en total» mientras ninguna tarjeta tenga deuda capturada, y avisan de las tarjetas sin capturar.
 3. **Compras a meses**: en una tarjeta, **«Compras a meses»** › agrega una (concepto, monto, meses, fecha y primer mes) y, si sale, liga el aviso de la compra.
    - [ ] La deuda no cambia al agregarla (ya la incluye) y dice «de eso, $X a meses por facturar».
    - [ ] **«Pagar ~$X»** baja o sube según lo que falta por facturar, sin contar dos veces.
 4. **Cajitas**: haz un depósito y un retiro chicos en una cajita de Nu.
    - [ ] Cada aviso aparece en **Pendientes** (no en Gastos ni Ingresos).
    - [ ] Teclea el monto y la cajita y guarda: el saldo estimado se mueve. **«Ya está en mi saldo»** lo quita sin moverlo; **«No era de mis cajitas»** lo ignora.
-   - [ ] Un aviso anterior a tu último saldo capturado no aparece como pendiente.
+   - [ ] Un aviso anterior a tu último saldo capturado, o del mismo día, no aparece como pendiente: ese saldo ya lo incluye. Si capturas tu saldo hoy y luego mueves dinero hoy mismo, el aviso no saldrá; pruébalo con un saldo capturado un día antes.
 5. **Chips**: todo saldo calculado dice **estimado**, **desactualizado** o **capturado**; un retiro mayor que el saldo deja $0 y «desactualizado».
 6. **Consejero**: `/resumen` y las alertas mencionan «Debo en total» y los movimientos de cajita sin registrar.
 

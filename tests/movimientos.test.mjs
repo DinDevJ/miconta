@@ -588,6 +588,20 @@ test('la respuesta guardada da monto y cajita, o enSaldo', () => {
   assert.equal(malo.cajita, undefined)
   assert.equal(cajitaRespondida(malo), false)
   assert.equal(leerAviso(nu('Retiraste dinero de tu Cajita', 'x', { cajita: { monto: '5', cuentaId: '' } })).monto, null)
+  // Un monto de $0 no es una respuesta: el aviso sigue pendiente.
+  for (const monto of ['0', '0.00', '000']) {
+    const cero = leerAviso(nu('Retiraste dinero de tu Cajita', 'x', { cajita: { monto, cuentaId: 'turbo' } }))
+    assert.equal(cero.monto, null, monto)
+    assert.equal(cero.cajita, undefined, monto)
+    assert.equal(cajitaRespondida(cero), false, monto)
+  }
+})
+
+test('montoCajitaError: el monto de un movimiento de cajita es mayor que 0 y habla de monto, no de saldo', async () => {
+  const { montoCajitaError } = await import('../src/movimientos.ts')
+  const msj = 'El monto debe ser mayor que 0, sin signo y con hasta 2 decimales, como 1,000.50.'
+  for (const ok of ['1', '0.01', '1000.50']) assert.equal(montoCajitaError(ok), null, ok)
+  for (const mal of ['', '0', '0.00', '-5', '1,000.50', '1.234', 'abc']) assert.equal(montoCajitaError(mal), msj, mal)
 })
 
 test('las reglas no cambian un aviso de cajita y una corrección solo puede ignorarlo', () => {

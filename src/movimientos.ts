@@ -217,10 +217,18 @@ export function bancoConComprasTarjeta(b: Banco): boolean {
 const CAJITA = /^(agregaste|retiraste) dinero (a|de) tu cajita/
 const MONTO_CAJITA = /^\d{1,15}(\.\d{1,2})?$/
 
+// Null si el monto (ya normalizado) sirve para contestar un aviso de cajita;
+// si no, el motivo. Un monto de 0 no es una respuesta.
+export function montoCajitaError(monto: string): string | null {
+  return MONTO_CAJITA.test(monto) && units(monto) > 0n
+    ? null
+    : 'El monto debe ser mayor que 0, sin signo y con hasta 2 decimales, como 1,000.50.'
+}
+
 function respuestaCajita(r: unknown): Pick<Movimiento, 'monto' | 'cajita' | 'enSaldo'> {
   if (!r || typeof r !== 'object') return { monto: null }
   const o = r as Record<string, unknown>
-  if (typeof o.monto === 'string' && MONTO_CAJITA.test(o.monto) && typeof o.cuentaId === 'string' && o.cuentaId) {
+  if (typeof o.monto === 'string' && montoCajitaError(o.monto) === null && typeof o.cuentaId === 'string' && o.cuentaId) {
     return { monto: units(o.monto), cajita: o.cuentaId }
   }
   if (o.enSaldo === true) return { monto: null, enSaldo: true }

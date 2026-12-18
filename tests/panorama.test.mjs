@@ -468,3 +468,44 @@ test('cajitas sin registrar: dos avisos de cajita pendientes dan la nota en plur
   assert.equal(sin.cajitasSinRegistrar, 0)
   assert.ok(!sin.avisos.some((a) => a.includes('cajita')))
 })
+
+test('deudaTotal: sin ninguna tarjeta con deuda capturada no hay cifra, y se dice', () => {
+  // La tarjeta de los datos no tiene saldos: "$0.00" diría que no debe nada.
+  const p = panorama(datos(), '2026-12')
+  assert.equal(p.deudaTotal, null)
+  assert.ok(p.avisos.includes('1 tarjeta sin deuda capturada: no entra en la deuda total.'), p.avisos.join('|'))
+  // Sin tarjetas tampoco hay cifra, ni nota.
+  const q = prefs()
+  const sin = readSettings({ ...q, finanzas: { ...q.finanzas, cuentas: q.finanzas.cuentas.filter((c) => c.tipo !== 'tarjeta') } })
+  const r = panorama(datos({ settings: sin }), '2026-12')
+  assert.equal(r.deudaTotal, null)
+  assert.ok(!r.avisos.some((a) => a.includes('sin deuda capturada')))
+})
+
+test('deudaTotal: las tarjetas sin deuda capturada se cuentan en una nota', () => {
+  const otra = (id) => ({ id, nombre: 'Tarjeta ' + id, institucion: 'BBVA', tipo: 'tarjeta', terminacion: '9' + id.padStart(3, '0'), saldos: [] })
+  const captura = [{ mes: '2026-12', fecha: '2026-12-01', monto: '3000.00' }]
+  const una = panorama(datos({ settings: conTarjeta(captura, [otra('1')]) }), '2026-12')
+  assert.equal(una.deudaTotal, '$3,400.50')
+  assert.ok(una.avisos.includes('1 tarjeta sin deuda capturada: no entra en la deuda total.'), una.avisos.join('|'))
+  const dos = panorama(datos({ settings: conTarjeta(captura, [otra('1'), otra('2')]) }), '2026-12')
+  assert.ok(dos.avisos.includes('2 tarjetas sin deuda capturada: no entran en la deuda total.'), dos.avisos.join('|'))
+  // Con todas capturadas no hay nota.
+  const todas = panorama(datos({ settings: conTarjeta(captura) }), '2026-12')
+  assert.ok(!todas.avisos.some((a) => a.includes('sin deuda capturada')))
+})
+
+test('deudaTotal: un pago visto solo del lado de la tarjeta deja la nota de desactualizada', () => {
+  const settings = conTarjeta([{ mes: '2026-12', fecha: '2026-12-01', monto: '3000.00' }])
+  const pago = aviso(NU, 'Recibimos tu pago por $3,000.00', '2026-12-12')
+  const d = datos({ settings, avisos: [...avisos, pago] })
+  const movs = movimientosDe(d.avisos, d.settings.reglas, d.acuses)
+  assert.equal(encabezado(d.settings.finanzas, movs, d.hoy).tarjetas[0].estado, 'desactualizado')
+  const p = panorama(d, '2026-12')
+  assert.equal(p.deudaTotal, '$3,400.50')
+  assert.ok(
+    p.avisos.includes('Pagaste Nu crédito: actualiza su saldo; la deuda puede estar de más.'),
+    p.avisos.join('|'),
+  )
+  assert.ok(!panorama(datos({ settings }), '2026-12').avisos.some((a) => a.startsWith('Pagaste ')))
+})

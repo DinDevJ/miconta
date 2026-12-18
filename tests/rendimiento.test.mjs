@@ -203,3 +203,31 @@ test('saldo anterior a los avisos cargados: estimado sin ajustes anteriores', ()
   assert.equal(enCero.estado, 'desactualizado')
   assert.equal(enCero.sinAjustesAnteriores, true)
 })
+
+test('retiro de una cajita y depósito a otra el mismo día: el piso se revisa con el neto del día, en cualquier orden', () => {
+  // Madre casi vacía ($100), cajita A con $1,000 y cajita B con $0.
+  const f = finanzas({
+    nu: { saldos: [saldo('2026-12-01', '100.00')] },
+    turbo: { rendimiento: undefined, saldos: [saldo('2026-12-01', '1000.00')] },
+  })
+  f.cuentas.push({ id: 'b', nombre: 'Cajita B', institucion: 'Nu', tipo: 'apartado', madre: 'nu', saldos: [saldo('2026-12-01', '0.00')] })
+  const retiro = cajita('2026-12-10', 'salida', '1000.00')
+  const deposito = cajita('2026-12-10', 'entrada', '1000.00', { cajita: 'b' })
+  for (const movs of [[retiro, deposito], [deposito, retiro]]) {
+    const e = estimados(f, movs, HOY)
+    assert.equal(e.get('nu').monto, units('100.00'))
+    assert.equal(e.get('nu').enCero, false)
+    assert.equal(e.get('nu').estado, 'estimado')
+    assert.equal(e.get('turbo').monto, 0n)
+    assert.equal(e.get('turbo').enCero, false)
+    assert.equal(e.get('b').monto, units('1000.00'))
+  }
+  // Si el neto del día sí deja el saldo debajo de 0, sigue quedando en 0 y desactualizado.
+  const grande = cajita('2026-12-10', 'entrada', '1500.00', { cajita: 'b' })
+  for (const movs of [[retiro, grande], [grande, retiro]]) {
+    const nu = estimados(f, movs, HOY).get('nu')
+    assert.equal(nu.monto, 0n)
+    assert.equal(nu.enCero, true)
+    assert.equal(nu.estado, 'desactualizado')
+  }
+})

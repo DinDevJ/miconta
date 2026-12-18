@@ -839,6 +839,9 @@ export function Finanzas({
   // Un saldo anterior a `desde` queda "estimado sin ajustes anteriores".
   const desde = mesMenos(mes, 12)
   const mov = useMovimientosRango(desde, mes, settings)
+  // Contestar un pendiente de cajita cambia un aviso que la lista Movimientos
+  // de abajo carga por su cuenta: esta señal la hace recargar.
+  const [contestadas, setContestadas] = useState(0)
   const listo = mov.state === 'listo'
   const enc = encabezado(finanzas, mov.movimientos, hoy, desde)
   const est = estimados(finanzas, mov.movimientos, hoy, desde)
@@ -1018,7 +1021,10 @@ export function Finanzas({
             avisos={mov.avisos}
             cajitas={cajitasNu(finanzas)}
             ultimaCajita={ultimaCajita}
-            cambio={mov.recargar}
+            cambio={() => {
+              mov.recargar()
+              setContestadas((n) => n + 1)
+            }}
           />
           <DeboCard datos={enc} carga={{ state: mov.state, error: mov.error }} abrirMsi={setMsiDe} />
           <section className="card fin-card" aria-labelledby="fin-total">
@@ -1092,7 +1098,13 @@ export function Finanzas({
         </div>
       )}
       {/* A correction also reloads the notices behind Debo, saldos, Sobres, Tarjetas and Gastos. */}
-      <Movimientos settings={settings} saved={saved} cambio={mov.recargar} cuentas={finanzas.cuentas} />
+      <Movimientos
+        settings={settings}
+        saved={saved}
+        cambio={mov.recargar}
+        cuentas={finanzas.cuentas}
+        recarga={contestadas}
+      />
       {editing && (
         <CuentaDialog
           finanzas={finanzas}

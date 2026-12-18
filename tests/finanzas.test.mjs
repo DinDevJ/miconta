@@ -576,7 +576,7 @@ test('rendimiento en una tarjeta es error de formulario', () => {
   for (const r of [0, -1, 100.01, 13.555])
     assert.equal(
       cuentaError({ nombre: 'A', institucion: '', tipo: 'cuenta', rendimiento: r }, []),
-      'El rendimiento debe ser mayor que 0 y hasta 100, con hasta 2 decimales.',
+      'El rendimiento debe ser mayor que 0 y hasta 100, con punto decimal y hasta 2 decimales, como 13.5.',
     )
 })
 

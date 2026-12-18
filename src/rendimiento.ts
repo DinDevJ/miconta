@@ -45,8 +45,8 @@ export function sinAjustesAnteriores(base: string, avisosDesde?: string): boolea
 
 // Una entrada por cuenta o apartado con saldo capturado hasta el mes de `hoy`
 // (las tarjetas no). Solo cuentan los movimientos con fecha estrictamente
-// posterior a la base de cada cuenta y hasta `hoy`. Un saldo que quedaría
-// debajo de 0 se deja en 0 y pasa a "desactualizado". Con `avisosDesde`, una
+// posterior a la base de cada cuenta y hasta `hoy`. Un saldo que al cierre de
+// un día quedaría debajo de 0 se deja en 0 y pasa a "desactualizado". Con `avisosDesde`, una
 // base anterior a los avisos cargados es al menos "estimado" (ver
 // `sinAjustesAnteriores`).
 export function estimados(
@@ -114,11 +114,15 @@ export function estimados(
       if (desde >= inicioMes) rendimientoMes += monto - antes
     }
     let cursor = base
-    const propios = (eventos.get(c.id) ?? []).filter((e) => e.fecha > base).sort((a, b) => a.fecha.localeCompare(b.fecha))
-    for (const e of propios) {
-      crece(cursor, e.fecha)
-      cursor = e.fecha
-      monto += e.delta
+    // El aviso solo trae la fecha: el orden dentro de un día no se conoce. Se
+    // aplica el neto de cada día y el piso en 0 se revisa una vez por día.
+    const porDia = new Map<string, bigint>()
+    for (const e of eventos.get(c.id) ?? [])
+      if (e.fecha > base) porDia.set(e.fecha, (porDia.get(e.fecha) ?? 0n) + e.delta)
+    for (const [fecha, delta] of [...porDia].sort((a, b) => a[0].localeCompare(b[0]))) {
+      crece(cursor, fecha)
+      cursor = fecha
+      monto += delta
       ajustes = true
       if (monto < 0n) {
         monto = 0n

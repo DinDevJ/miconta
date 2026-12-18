@@ -45,6 +45,12 @@ export type DeudaTarjeta = {
   sinAvisos: boolean
   // La captura es anterior a los avisos cargados (`sinAjustesAnteriores`).
   sinAjustesAnteriores: boolean
+  // Se sumó alguna compra de Nu sin terminación: el aviso no dice si fue con
+  // débito o crédito (sin confirmar con avisos reales), así que la deuda puede
+  // salir de más hasta la siguiente captura.
+  posibleDebito: boolean
+  // Compras a meses del periodo por pagar sin ligar cuyo aviso sí llegó.
+  sinLigar: Msi[]
 }
 
 // El último corte cerrado de la tarjeta (AAAA-MM); sin corte o límite, el mes de hoy.
@@ -77,10 +83,12 @@ export function deudaTarjeta(
   const banco = bancoTarjeta(t)
   const sinAvisos = banco === null || !bancoConComprasTarjeta(banco)
   const aMeses = porFacturar(t, hoy)
+  const sinLigar = msiSinLigar(t, cuentas, movs, hoy)
+  const fijo = { tarjeta: t, aMeses, sinAvisos, sinLigar, sinAjustesAnteriores: false, posibleDebito: false }
   const s = ultimoSaldo(t, hoy.slice(0, 7))
-  if (!s) return { tarjeta: t, monto: null, estado: 'sinCaptura', aMeses, sinAvisos, sinAjustesAnteriores: false }
+  if (!s) return { ...fijo, monto: null, estado: 'sinCaptura' }
   let monto = units(s.monto)
-  if (sinAvisos) return { tarjeta: t, monto, estado: 'capturado', aMeses, sinAvisos, sinAjustesAnteriores: false }
+  if (sinAvisos) return { ...fijo, monto, estado: 'capturado' }
 
   const base = fechaBase(s)
   const anteriores = sinAjustesAnteriores(base, avisosDesde)
@@ -88,11 +96,13 @@ export function deudaTarjeta(
   const deEsta = (m: Movimiento) => (m.terminacion ? m.terminacion === t.terminacion : unica)
   let aplicados = 0
   let desactualizado = false
+  let posibleDebito = false
   for (const m of movs) {
     if (m.fecha <= base || m.fecha > hoy || m.banco !== banco) continue
     if (m.tipo === 'gasto' && m.medio === 'tarjeta' && m.monto !== null && deEsta(m)) {
       monto += m.monto
       aplicados++
+      if (banco === 'Nu' && !m.terminacion) posibleDebito = true
     } else if (pagoConOrigen(m, cuentas)?.tarjeta.id === t.id) {
       monto -= m.monto ?? 0n
       aplicados++
@@ -107,6 +117,8 @@ export function deudaTarjeta(
     aMeses,
     sinAvisos,
     sinAjustesAnteriores: anteriores,
+    posibleDebito,
+    sinLigar,
   }
 }
 
@@ -194,11 +206,17 @@ export function avisosParaMsi(
   })
 }
 
-// Las compras a meses sin aviso ligado hechas en el periodo por pagar de la
-// tarjeta: su aviso ya se cuenta completo en "Pagar ~$X". Sin corte y límite no
-// hay periodo.
-export function msiSinLigar(t: Cuenta, hoy: string): Msi[] {
+// Las compras a meses sin aviso ligado del periodo por pagar de la tarjeta cuyo
+// aviso sí llegó y ya se cuenta completo en "Pagar ~$X" (`aPagarEstimado`): hay
+// algo que ligar. Sin corte y límite no hay periodo. La tarjeta es "única" de
+// su banco con el criterio de `proximosPagos` (tarjetas con corte y límite).
+export function msiSinLigar(t: Cuenta, cuentas: Cuenta[], movs: Movimiento[], hoy: string): Msi[] {
   if (t.corte === undefined || t.limite === undefined) return []
-  const { desde, hasta } = aPagarEstimado(t, [], hoy, true).periodo
-  return (t.msi ?? []).filter((m) => !m.movimientoId && m.fecha >= desde && m.fecha <= hasta)
+  const banco = bancoTarjeta(t)
+  const unica =
+    banco !== null &&
+    cuentas.filter(
+      (c) => c.tipo === 'tarjeta' && c.corte !== undefined && c.limite !== undefined && bancoTarjeta(c) === banco,
+    ).length === 1
+  return aPagarEstimado(t, movs, hoy, unica).sinLigar
 }
