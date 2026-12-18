@@ -10,7 +10,10 @@
       "destination": "https://miconta-facturas.sfo.appwrite.run/api/v1/movimientos"
     }
   ],
-  "crons": [{ "path": "/api/consejero/diario", "schedule": "0 14 * * *" }],
+  "crons": [
+    { "path": "/api/consejero/diario", "schedule": "0 14 * * *" },
+    { "path": "/api/push/rendimiento", "schedule": "0 14 * * *" }
+  ],
   "headers": [
     {
       "source": "/(.*)",

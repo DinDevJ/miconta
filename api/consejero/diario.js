@@ -1060,16 +1060,20 @@ async function cargarDatos(env, desde, hasta, hoy, fetchImpl = fetch) {
   const [facturas, acuses, avisos] = await Promise.all([
     filas(env, jwt, "facturas", [consulta("between", "month", ["0000-01", "9999-12"])], consulta("orderAsc", "$id"), fetchImpl),
     filas(env, jwt, "acuses", [consulta("between", "month", ["0000-01", "9999-12"])], consulta("orderDesc", "$createdAt"), fetchImpl),
-    filas(env, jwt, "movimientos", [consulta("between", "month", [desde, hasta])], consulta("orderAsc", "$id"), fetchImpl)
+    avisosConJwt(env, jwt, desde, hasta, fetchImpl)
   ]);
   return {
     settings: readSettings(prefs),
     facturas: facturas.map(entrada),
     acuses: acuses.map(acuse),
-    avisos: avisos.map(avisoDeFila).filter((a) => a !== null),
+    avisos,
     ventana: { desde, hasta },
     hoy
   };
+}
+async function avisosConJwt(env, jwt, desde, hasta, fetchImpl) {
+  const rows = await filas(env, jwt, "movimientos", [consulta("between", "month", [desde, hasta])], consulta("orderAsc", "$id"), fetchImpl);
+  return rows.map(avisoDeFila).filter((a) => a !== null);
 }
 
 // src/cajitas.ts

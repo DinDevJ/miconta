@@ -4,6 +4,14 @@
 import { waitUntil } from "@vercel/functions";
 import { sendNotification, setVapidDetails } from "web-push";
 
+// src/model.ts
+function units(amount) {
+  const [whole, fraction = ""] = amount.split(".");
+  return BigInt(whole) * 1000000n + BigInt(fraction.padEnd(6, "0"));
+}
+var taxAmount = /^\d{1,18}(\.\d{1,6})?$/;
+var CASH_LIMIT = 2000n * 1000000n * 1000000n;
+
 // src/push.ts
 var PUSH_TTL = 86400;
 var MAX_SUSCRIPCIONES = 5;
@@ -43,10 +51,25 @@ function sinSuscripciones(lista, endpoints) {
   const fuera = new Set(endpoints);
   return lista.filter((s) => !fuera.has(s.endpoint));
 }
-function prefsConPush(prefs, cambio) {
+var pushDe = (prefs) => {
   const stored = prefs && typeof prefs === "object" ? prefs : {};
-  const push = stored.push && typeof stored.push === "object" && !Array.isArray(stored.push) ? stored.push : {};
-  return { ...stored, push: { ...push, suscripciones: cambio(readSuscripciones(push.suscripciones)) } };
+  return stored.push && typeof stored.push === "object" && !Array.isArray(stored.push) ? stored.push : {};
+};
+function leerPush(prefs) {
+  const push = pushDe(prefs);
+  return { suscripciones: readSuscripciones(push.suscripciones), rendimiento: push.rendimiento !== false };
+}
+function prefsConPush(prefs, cambio, rendimiento) {
+  const stored = prefs && typeof prefs === "object" ? prefs : {};
+  const push = pushDe(prefs);
+  return {
+    ...stored,
+    push: {
+      ...push,
+      suscripciones: cambio(readSuscripciones(push.suscripciones)),
+      ...rendimiento === void 0 ? {} : { rendimiento }
+    }
+  };
 }
 function contenidoPush(id) {
   return {
@@ -56,14 +79,6 @@ function contenidoPush(id) {
     etiqueta: `cajita-${id}`
   };
 }
-
-// src/model.ts
-function units(amount) {
-  const [whole, fraction = ""] = amount.split(".");
-  return BigInt(whole) * 1000000n + BigInt(fraction.padEnd(6, "0"));
-}
-var taxAmount = /^\d{1,18}(\.\d{1,6})?$/;
-var CASH_LIMIT = 2000n * 1000000n * 1000000n;
 
 // src/movimientos.ts
 var CATEGORIAS = [
@@ -846,22 +861,10 @@ var caducada = (e) => {
   const status = e && typeof e === "object" ? e.statusCode : void 0;
   return status === 404 || status === 410;
 };
-async function avisarPendiente(id, deps) {
-  const { env, enviar, hoy, fetchImpl = fetch, registrar } = deps;
-  const aviso = await leerFilaAviso(env, id, fetchImpl);
-  if (!aviso) return { enviados: 0, borradas: 0, motivo: "no existe" };
-  const prefs = await leerPrefs(env, fetchImpl);
-  const settings = readSettings(prefs);
-  const movs = movimientosDe([aviso], settings.reglas, []);
-  const pendientes = pendientesCajita(movs, settings.finanzas, hoy).filter((m) => m.id === id);
-  if (pendientes.length !== 1) return { enviados: 0, borradas: 0, motivo: "no es pendiente" };
-  const push = prefs.push && typeof prefs.push === "object" ? prefs.push : {};
-  const suscripciones = readSuscripciones(push.suscripciones);
-  if (suscripciones.length === 0) return { enviados: 0, borradas: 0, motivo: "sin suscripciones" };
-  const cuerpo = JSON.stringify(contenidoPush(id));
-  const resultados = await Promise.allSettled(
-    suscripciones.map((s) => enviar(s, cuerpo, { TTL: PUSH_TTL, urgency: "high" }))
-  );
+async function enviarATodas(suscripciones, contenido, opciones, deps) {
+  const { env, enviar, fetchImpl = fetch, registrar } = deps;
+  const cuerpo = JSON.stringify(contenido);
+  const resultados = await Promise.allSettled(suscripciones.map((s) => enviar(s, cuerpo, opciones)));
   const caducados = [];
   let enviados = 0;
   resultados.forEach((r, i) => {
@@ -872,6 +875,19 @@ async function avisarPendiente(id, deps) {
   if (caducados.length > 0)
     await guardarPrefs(env, (p) => prefsConPush(p, (l) => sinSuscripciones(l, caducados)), fetchImpl);
   return { enviados, borradas: caducados.length };
+}
+async function avisarPendiente(id, deps) {
+  const { env, hoy, fetchImpl = fetch } = deps;
+  const aviso = await leerFilaAviso(env, id, fetchImpl);
+  if (!aviso) return { enviados: 0, borradas: 0, motivo: "no existe" };
+  const prefs = await leerPrefs(env, fetchImpl);
+  const settings = readSettings(prefs);
+  const movs = movimientosDe([aviso], settings.reglas, []);
+  const pendientes = pendientesCajita(movs, settings.finanzas, hoy).filter((m) => m.id === id);
+  if (pendientes.length !== 1) return { enviados: 0, borradas: 0, motivo: "no es pendiente" };
+  const { suscripciones } = leerPush(prefs);
+  if (suscripciones.length === 0) return { enviados: 0, borradas: 0, motivo: "sin suscripciones" };
+  return enviarATodas(suscripciones, contenidoPush(id), { TTL: PUSH_TTL, urgency: "high" }, deps);
 }
 
 // api-src/push/aviso.ts

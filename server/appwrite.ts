@@ -154,16 +154,38 @@ export async function cargarDatos(
   const [facturas, acuses, avisos] = await Promise.all([
     filas(env, jwt, 'facturas', [consulta('between', 'month', ['0000-01', '9999-12'])], consulta('orderAsc', '$id'), fetchImpl),
     filas(env, jwt, 'acuses', [consulta('between', 'month', ['0000-01', '9999-12'])], consulta('orderDesc', '$createdAt'), fetchImpl),
-    filas(env, jwt, 'movimientos', [consulta('between', 'month', [desde, hasta])], consulta('orderAsc', '$id'), fetchImpl),
+    avisosConJwt(env, jwt, desde, hasta, fetchImpl),
   ])
   return {
     settings: readSettings(prefs),
     facturas: facturas.map(entrada),
     acuses: acuses.map(acuse),
-    avisos: avisos.map(avisoDeFila).filter((a): a is Aviso => a !== null),
+    avisos,
     ventana: { desde, hasta },
     hoy,
   }
+}
+
+async function avisosConJwt(
+  env: EntornoAppwrite,
+  jwt: string,
+  desde: string,
+  hasta: string,
+  fetchImpl: FetchImpl,
+): Promise<Aviso[]> {
+  const rows = await filas(env, jwt, 'movimientos', [consulta('between', 'month', [desde, hasta])], consulta('orderAsc', '$id'), fetchImpl)
+  return rows.map(avisoDeFila).filter((a): a is Aviso => a !== null)
+}
+
+// Solo los avisos de los meses `desde`..`hasta` (AAAA-MM), leídos como el
+// dueño; un aviso dañado se descarta.
+export async function leerAvisos(
+  env: EntornoAppwrite,
+  desde: string,
+  hasta: string,
+  fetchImpl: FetchImpl = fetch,
+): Promise<Aviso[]> {
+  return avisosConJwt(env, await crearJwt(env, fetchImpl), desde, hasta, fetchImpl)
 }
 
 // Lee las preferencias de ahora, aplica `cambio` y manda el objeto completo
