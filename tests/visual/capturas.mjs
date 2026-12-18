@@ -390,6 +390,73 @@ async function revisarTarjetaNueva(page, archivo, problemas) {
   }
 }
 
+// «Anotar lo de mi próximo pago» de Mercado Pago Demo (con captura en los datos):
+// la lista dice «estimado» y «Partiendo de lo que anotaste…»; el diálogo trae lo
+// anotado, «Quitar lo anotado», y al guardar llama a PATCH /account/prefs.
+async function revisarAnotarPago(page, estado, archivo, problemas) {
+  const seccion = page.locator('section[aria-labelledby="fin-tarjetas"]').first()
+  const fila = seccion.locator('li').filter({ hasText: 'Mercado Pago Demo' }).first()
+  const texto = (await fila.innerText().catch(() => '')).replace(/\s+/g, ' ')
+  if (!/Partiendo de lo que anotaste el \d{1,2} de [a-z]+\./.test(texto)) problemas.push('Tarjetas no dice «Partiendo de lo que anotaste…» en Mercado Pago Demo: ' + texto)
+  if (!(await fila.locator('.chip', { hasText: /^estimado$/ }).count())) problemas.push('Mercado Pago Demo no lleva el chip «estimado»')
+  if (!/Pagar ~\$/.test(texto)) problemas.push('Mercado Pago Demo no dice «Pagar ~$X»: ' + texto)
+  try {
+    await fila.getByRole('button', { name: 'Anotar lo de mi próximo pago de Mercado Pago Demo' }).click({ timeout: 5000 })
+    const dialogo = page.getByRole('dialog', { name: 'Próximo pago · Mercado Pago Demo' })
+    await dialogo.waitFor({ timeout: 5000 })
+    const campo = dialogo.getByLabel('Monto (MXN)')
+    if ((await campo.inputValue()) !== '1250.00') problemas.push('el diálogo no trae lo anotado (1250.00)')
+    const cuerpo = (await dialogo.innerText()).replace(/\s+/g, ' ')
+    if (!/Tu pago del \d{1,2} de [a-z]+ de \d{4} \(corte del \d{1,2} de [a-z]+ de \d{4}\)\./.test(cuerpo)) problemas.push('el diálogo no dice la fecha de pago y de corte: ' + cuerpo)
+    if (!cuerpo.includes('Anota lo que llevas gastado en este periodo según tu banco.')) problemas.push('el diálogo no explica qué anotar antes del corte')
+    if (!(await dialogo.getByRole('button', { name: 'Quitar lo anotado' }).count())) problemas.push('el diálogo no ofrece «Quitar lo anotado»')
+    await page.waitForTimeout(300)
+    await page.screenshot({ path: archivo })
+    // Un monto inválido se marca sin guardar.
+    await campo.fill('1,5')
+    await dialogo.getByRole('button', { name: 'Guardar' }).click()
+    const alerta = await dialogo.getByRole('alert').innerText({ timeout: 3000 }).catch(() => '')
+    if (!alerta.includes('Mercado Pago Demo')) problemas.push('un monto inválido no se marcó con el nombre de la tarjeta: ' + alerta)
+    const antes = guardados
+    await campo.fill('1,300.00')
+    await dialogo.getByRole('button', { name: 'Guardar' }).click()
+    await dialogo.waitFor({ state: 'hidden', timeout: 5000 })
+    if (guardados === antes) problemas.push('«Anotar lo de mi próximo pago» no llamó a PATCH /account/prefs')
+    const mp = estado.prefs().finanzas.cuentas.find((c) => c.id === 'tarjeta-mp-demo')
+    if (mp?.pagosCapturados?.[0]?.monto !== '1300.00') problemas.push('no se guardó lo anotado: ' + JSON.stringify(mp?.pagosCapturados))
+    console.log(`ok ${archivo} (pago anotado)`)
+  } catch (e) {
+    problemas.push('no se pudo anotar el próximo pago de Mercado Pago Demo: ' + String(e.message).split('\n')[0])
+  }
+}
+
+// Compras a meses de Crédito Demo: Mueble Demo usa la mensualidad del banco
+// ($850.00 al mes) y su formulario trae el campo «Mensualidad del banco».
+async function revisarMsiMensualidad(page, archivo, problemas) {
+  try {
+    await page.getByRole('button', { name: 'Compras a meses (2)' }).click({ timeout: 5000 })
+    const lista = page.getByRole('dialog', { name: 'Compras a meses · Crédito Demo' })
+    await lista.waitFor({ timeout: 5000 })
+    const fila = (await lista.locator('li').filter({ hasText: 'Mueble Demo' }).innerText()).replace(/\s+/g, ' ')
+    if (!fila.includes('$850.00')) problemas.push('Mueble Demo no muestra la mensualidad del banco: ' + fila)
+    await lista.getByRole('button', { name: 'Editar Mueble Demo' }).click()
+    const form = page.getByRole('dialog', { name: 'Editar compra a meses' })
+    await form.waitFor({ timeout: 5000 })
+    const campo = form.getByLabel(/^Mensualidad del banco \(opcional\)/)
+    if ((await campo.inputValue()) !== '850.00') problemas.push('el formulario no trae la mensualidad del banco de Mueble Demo')
+    if (!(await form.innerText()).includes('La que dice tu estado de cuenta en «Pago requerido».')) problemas.push('el campo de mensualidad no explica de dónde sale')
+    await campo.scrollIntoViewIfNeeded()
+    await page.waitForTimeout(300)
+    await page.screenshot({ path: archivo })
+    await form.getByRole('button', { name: 'Cancelar' }).click()
+    await lista.getByRole('button', { name: 'Cerrar' }).last().click()
+    await lista.waitFor({ state: 'hidden', timeout: 5000 })
+    console.log(`ok ${archivo}`)
+  } catch (e) {
+    problemas.push('no se pudo revisar la mensualidad de Mueble Demo: ' + String(e.message).split('\n')[0])
+  }
+}
+
 // Finanzas debe mostrar Movimientos, Tarjetas, Sobres y la gráfica por categoría,
 // con los avisos falsos ya leídos (nada en «Cargando» ni en error).
 async function revisarFinanzasAvisos(page, problemas) {
@@ -1091,6 +1158,8 @@ try {
         if (vista === 'configuracion') await revisarConfiguracion(page, problemas, join(salida, `configuracion-${tema}-${tam}`))
         if (vista !== 'finanzas') await revisarDesborde(page, problemas)
         if (vista === 'finanzas') await revisarTarjetaNueva(page, join(salida, `finanzas-tarjeta-${tema}-${tam}.png`), problemas)
+        if (vista === 'finanzas') await revisarAnotarPago(page, estado, join(salida, `finanzas-pago-${tema}-${tam}.png`), problemas)
+        if (vista === 'finanzas') await revisarMsiMensualidad(page, join(salida, `finanzas-msi-${tema}-${tam}.png`), problemas)
         if (vista === 'finanzas') await revisarSaldos(page, join(salida, `finanzas-saldos-${tema}-${tam}.png`), problemas)
         if (vista === 'finanzas') await revisarMapa(page, estado, join(salida, `finanzas-mapa-${tema}-${tam}.png`), tam, problemas)
         if (vista === 'finanzas') await revisarCajita(page, estado, join(salida, `finanzas-cajita-${tema}-${tam}`), problemas)

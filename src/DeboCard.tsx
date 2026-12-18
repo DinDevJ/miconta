@@ -61,9 +61,11 @@ function Fila({
         {d.posibleDebito && <small className="help">{POSIBLE_DEBITO}</small>}
         {pago && <span className="fin-line">Pagar antes del {diaMes(pago.fechaLimite)}</span>}
         {sinLigar && <small className="help">Liga el aviso de {sinLigar.concepto} para no contarla completa</small>}
-        <button className="secondary debo-msi" onClick={() => abrirMsi(d.tarjeta.id)}>
-          Compras a meses ({d.tarjeta.msi?.length ?? 0})
-        </button>
+        <span className="debo-acciones">
+          <button className="secondary" onClick={() => abrirMsi(d.tarjeta.id)}>
+            Compras a meses ({d.tarjeta.msi?.length ?? 0})
+          </button>
+        </span>
       </div>
       {chip && pago && <span className={'chip ' + (pago.dias < 0 ? 'bad' : 'warn')}>{chip}</span>}
     </li>
@@ -107,7 +109,12 @@ export function DeboCard({
           {datos.tarjetas.length > 0 && (
             <ul className="tarjetas">
               {datos.tarjetas.map((d) => (
-                <Fila key={d.tarjeta.id} d={d} pago={pagos.get(d.tarjeta.id)} abrirMsi={abrirMsi} />
+                <Fila
+                  key={d.tarjeta.id}
+                  d={d}
+                  pago={pagos.get(d.tarjeta.id)}
+                  abrirMsi={abrirMsi}
+                />
               ))}
             </ul>
           )}

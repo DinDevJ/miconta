@@ -583,6 +583,7 @@ var mesValido = /^\d{4}-(0[1-9]|1[0-2])$/;
 var saldoMonto = /^\d{1,15}(\.\d{1,2})?$/;
 var rendimientoValido = (r) => typeof r === "number" && r > 0 && r <= 100 && Math.abs(Math.round(r * 100) - r * 100) < 1e-6;
 var MAX_MSI = 60;
+var MAX_PAGOS_CAPTURADOS = 24;
 function saldoError(monto) {
   return saldoMonto.test(monto) ? null : "El saldo debe ser un n\xFAmero sin signo con hasta 2 decimales.";
 }
@@ -594,6 +595,11 @@ function msiError(m) {
   if (!Number.isInteger(m.meses) || m.meses < 2 || m.meses > 48) return "Los meses deben ser de 2 a 48.";
   if (!readDate(m.fecha)) return "La fecha de compra no es v\xE1lida.";
   if (!mesValido.test(m.primerMes)) return "El primer mes no es v\xE1lido.";
+  if (m.mensualidad !== void 0) {
+    if (saldoError(m.mensualidad) !== null) return "La mensualidad debe ser un n\xFAmero sin signo con hasta 2 decimales.";
+    const cada = units(m.mensualidad);
+    if (cada <= 0n || cada * BigInt(m.meses - 1) >= units(m.monto)) return "La mensualidad no cuadra con el monto y los meses.";
+  }
   return null;
 }
 function repartoError(r, cuentas) {
@@ -657,9 +663,28 @@ function readMsi(value) {
     };
     if (msiError(m) !== null) continue;
     if (typeof r.movimientoId === "string" && r.movimientoId) m.movimientoId = r.movimientoId;
+    if (typeof r.mensualidad === "string" && msiError({ ...m, mensualidad: r.mensualidad }) === null)
+      m.mensualidad = r.mensualidad;
     msi.push(m);
   }
   return msi;
+}
+var recortarPagos = (pagos) => [...pagos].sort((a, b) => a.corte.localeCompare(b.corte)).slice(-MAX_PAGOS_CAPTURADOS);
+function readPagosCapturados(value) {
+  if (!Array.isArray(value)) return [];
+  const porCorte = /* @__PURE__ */ new Map();
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw;
+    if (typeof r.corte !== "string" || !mesValido.test(r.corte)) continue;
+    if (typeof r.monto !== "string" || saldoError(r.monto) !== null) continue;
+    const fecha = readDate(r.fecha);
+    if (!fecha) continue;
+    const p = { corte: r.corte, fecha, monto: r.monto };
+    if (typeof r.capturado === "string" && enMexico(r.capturado)) p.capturado = r.capturado;
+    porCorte.set(r.corte, p);
+  }
+  return recortarPagos([...porCorte.values()]);
 }
 function readFinanzas(value) {
   const v = value && typeof value === "object" ? value : {};
@@ -688,6 +713,8 @@ function readFinanzas(value) {
       if (typeof r.primerCorte === "string" && mesValido.test(r.primerCorte)) c.primerCorte = r.primerCorte;
       const msi = readMsi(r.msi);
       if (msi.length) c.msi = msi;
+      const pagos = readPagosCapturados(r.pagosCapturados);
+      if (pagos.length) c.pagosCapturados = pagos;
     } else if (rendimientoValido(r.rendimiento)) {
       c.rendimiento = r.rendimiento;
       if (topeValido(r.tope)) c.tope = r.tope;

@@ -1,7 +1,9 @@
 // Tarjetas de crédito: periodo de corte, fecha límite y lo que se estima pagar
 // con los gastos de los avisos. Puro y probado; fechas AAAA-MM-DD, montos en
 // millonésimas `bigint`.
-import type { Cuenta, Msi } from './finanzas.ts'
+// `avisoDespuesDelSaldo` es una declaración de función: el ciclo de imports con
+// finanzas.ts (que usa `bancoDe`) no la deja sin inicializar.
+import { avisoDespuesDelSaldo, type Cuenta, type Msi, type PagoCapturado } from './finanzas.ts'
 import { units } from './model.ts'
 import { bancoDe as bancoDeAviso, normalizarTexto, type Banco, type Movimiento } from './movimientos.ts'
 
@@ -63,11 +65,12 @@ export function corteQueContiene(corte: number, fecha: string): string {
   return diaDelMes(sig.y, sig.m, corte)
 }
 
-// Las mensualidades de una compra a meses, desde `primerMes`: el total entre
-// los meses, redondeado a centavos hacia abajo; la última se lleva el residuo.
+// Las mensualidades de una compra a meses, desde `primerMes`: la mensualidad
+// del banco (`m.mensualidad`) o, sin ella, el total entre los meses redondeado
+// a centavos hacia abajo; la última se lleva el residuo.
 export function mensualidades(m: Msi): { mes: string; monto: bigint }[] {
   const total = units(m.monto)
-  const cada = (total / BigInt(m.meses) / 10_000n) * 10_000n
+  const cada = m.mensualidad !== undefined ? units(m.mensualidad) : (total / BigInt(m.meses) / 10_000n) * 10_000n
   const y = +m.primerMes.slice(0, 4)
   const mes = +m.primerMes.slice(5, 7)
   return Array.from({ length: m.meses }, (_, k) => {
@@ -98,7 +101,7 @@ export function periodoTarjeta(t: Cuenta, hoy: string): Periodo {
 // corte vence el estado anterior); si ni el cerrado está a tiempo, es el que
 // sigue abierto. Con `primerCorte`, un periodo que termina antes del primer
 // corte no existe: se paga el del primer corte.
-function periodoPorPagar(t: Cuenta, hoy: string): Periodo {
+export function periodoPorPagar(t: Cuenta, hoy: string): Periodo {
   const p = periodoPorPagarSinPrimerCorte(t, hoy)
   const primero = fechaPrimerCorte(t)
   return primero !== null && p.hasta < primero ? periodoQueTermina(t, primero) : p
@@ -249,58 +252,112 @@ export function bancoDeFuente(fuente: string): ClaveBanco | null {
 // pago visto de los dos lados se resta una vez. Sin `cuentas`, los pagos se
 // resuelven como si `t` fuera la única cuenta registrada. Nunca queda debajo
 // de 0.
+//
+// Con lo anotado para el corte del periodo (`t.pagosCapturados`, `capturado`):
+// - Anotado después del corte: es el pago del estado de cuenta, que ya incluye
+//   avisos y mensualidades; queda lo anotado − los pagos (`meses` 0, sin
+//   `sinLigar`). `sinAviso` es lo anotado − lo que daría el cálculo con avisos
+//   y mensualidades, si es > 0 y hubo algún aviso de esta tarjeta en el periodo.
+// - Anotado en o antes del corte: es "lo que llevas"; se suman solo los avisos
+//   posteriores a la captura (`avisoDespuesDelSaldo`, por instante si se anotó
+//   con hora), las mensualidades y se restan los pagos. `sinAviso` es null.
 export function aPagarEstimado(
   t: Cuenta,
   movs: Movimiento[],
   hoy: string,
   unicaDelBanco: boolean,
   cuentas: Cuenta[] = [t],
-): { monto: bigint; periodo: Periodo; avisos: number; pagado: bigint; meses: bigint; sinLigar: Msi[] } {
+): {
+  monto: bigint
+  periodo: Periodo
+  avisos: number
+  pagado: bigint
+  meses: bigint
+  sinLigar: Msi[]
+  capturado: PagoCapturado | null
+  sinAviso: bigint | null
+} {
   const periodo = periodoPorPagar(t, hoy)
   const banco = bancoTarjeta(t)
   const msi = t.msi ?? []
   const ligados = new Set(msi.flatMap((c) => (c.movimientoId ? [c.movimientoId] : [])))
-  let monto = 0n
-  let avisos = 0
-  let pagado = 0n
-  // Los avisos sumados completos, por si alguno es de una compra a meses sin ligar.
-  const sumados: { id: string; monto: bigint }[] = []
+  const mesCorte = periodo.hasta.slice(0, 7)
+  const capturado = t.pagosCapturados?.find((p) => p.corte === mesCorte) ?? null
+  const despuesDelCorte = capturado !== null && capturado.fecha > periodo.hasta
+  // Lo anotado antes del corte, como un saldo: solo cuentan los avisos posteriores.
+  const llevas =
+    capturado && !despuesDelCorte
+      ? { mes: capturado.fecha.slice(0, 7), fecha: capturado.fecha, monto: capturado.monto, capturado: capturado.capturado }
+      : null
+  // Los gastos de esta tarjeta en el periodo, sumados completos.
+  const delPeriodo: { id: string; monto: bigint; fecha: string; instante?: number }[] = []
   for (const m of movs) {
     if (m.monto === null || banco === null || m.banco !== banco) continue
     if (m.tipo === 'gasto' && m.medio === 'tarjeta') {
       if (m.fecha < periodo.desde || m.fecha > periodo.hasta) continue
       if (m.terminacion ? m.terminacion !== t.terminacion : !unicaDelBanco) continue
       if (ligados.has(m.id)) continue
-      monto += m.monto
-      avisos++
-      sumados.push({ id: m.id, monto: m.monto })
+      delPeriodo.push({ id: m.id, monto: m.monto, fecha: m.fecha, instante: m.instante })
     }
   }
+  let pagado = 0n
   for (const p of pagosDeTarjeta(movs, cuentas).values()) {
     if (p.tarjeta?.id !== t.id || p.fechaTarjeta <= periodo.hasta || p.fechaTarjeta > hoy) continue
     pagado += p.monto
   }
-  const mesCorte = periodo.hasta.slice(0, 7)
-  let meses = 0n
-  const sinLigar: Msi[] = []
-  const usados = new Set<string>()
-  for (const c of msi) {
-    if (!c.movimientoId && c.fecha >= periodo.desde && c.fecha <= periodo.hasta) {
-      const total = units(c.monto)
-      const aviso = sumados.find((a) => {
-        const dif = a.monto > total ? a.monto - total : total - a.monto
-        return !usados.has(a.id) && dif * 100n <= total
-      })
-      if (aviso) {
-        usados.add(aviso.id)
-        sinLigar.push(c)
-        continue
+  // Avisos sumados + mensualidades del corte, con la excepción de las MSI sin
+  // ligar cuyo aviso está entre los sumados.
+  const conAvisos = (sumados: typeof delPeriodo) => {
+    let meses = 0n
+    const sinLigar: Msi[] = []
+    const usados = new Set<string>()
+    for (const c of msi) {
+      if (!c.movimientoId && c.fecha >= periodo.desde && c.fecha <= periodo.hasta) {
+        const total = units(c.monto)
+        const aviso = sumados.find((a) => {
+          const dif = a.monto > total ? a.monto - total : total - a.monto
+          return !usados.has(a.id) && dif * 100n <= total
+        })
+        if (aviso) {
+          usados.add(aviso.id)
+          sinLigar.push(c)
+          continue
+        }
       }
+      for (const k of mensualidades(c)) if (k.mes === mesCorte) meses += k.monto
     }
-    for (const k of mensualidades(c)) if (k.mes === mesCorte) meses += k.monto
+    const compras = sumados.reduce((s, a) => s + a.monto, 0n)
+    return { compras, meses, sinLigar, avisos: sumados.length }
   }
-  const resto = monto + meses - pagado
-  return { monto: resto > 0n ? resto : 0n, periodo, avisos, pagado, meses, sinLigar }
+  const sinNegativo = (v: bigint) => (v > 0n ? v : 0n)
+  if (capturado && despuesDelCorte) {
+    const anotado = units(capturado.monto)
+    const todo = conAvisos(delPeriodo)
+    const resto = anotado - todo.compras - todo.meses
+    return {
+      monto: sinNegativo(anotado - pagado),
+      periodo,
+      avisos: 0,
+      pagado,
+      meses: 0n,
+      sinLigar: [],
+      capturado,
+      sinAviso: todo.avisos > 0 && resto > 0n ? resto : null,
+    }
+  }
+  const sumados = llevas ? delPeriodo.filter((a) => avisoDespuesDelSaldo(a, llevas)) : delPeriodo
+  const { compras, meses, sinLigar, avisos } = conAvisos(sumados)
+  const inicio = capturado ? units(capturado.monto) : 0n
+  return {
+    monto: sinNegativo(inicio + compras + meses - pagado),
+    periodo,
+    avisos,
+    pagado,
+    meses,
+    sinLigar,
+    capturado,
+    sinAviso: null,
+  }
 }
 
 // Un pago a una tarjeta de crédito, visto del lado de la cuenta (cargo a la
@@ -399,21 +456,46 @@ export function pagosDeTarjeta(movs: Movimiento[], cuentas: Cuenta[]): Map<strin
   return out
 }
 
+// La ayuda del diálogo «Anotar lo de mi próximo pago»: hasta el día del corte
+// se anota lo que lleva el periodo; después, el pago del estado de cuenta.
+export function ayudaAnotarPago(periodo: Periodo, hoy: string): string {
+  return hoy <= periodo.hasta
+    ? 'Anota lo que llevas gastado en este periodo según tu banco. Las compras que lleguen con aviso después de hoy se suman.'
+    : 'Anota el «pago para no generar intereses» de tu estado de cuenta. Ya incluye tus mensualidades a meses.'
+}
+
+// El próximo pago de cada tarjeta con corte y límite, por fecha límite.
+// `estado` es 'capturado' solo si el monto es exactamente lo anotado del estado
+// de cuenta (anotado después del corte y sin pagos que restar); si no,
+// 'estimado'. `capturado` y `sinAviso` vienen de `aPagarEstimado`.
 export function proximosPagos(
   cuentas: Cuenta[],
   movs: Movimiento[],
   hoy: string,
-): { tarjeta: Cuenta; monto: bigint; fechaLimite: string; dias: number; avisos: number }[] {
+): {
+  tarjeta: Cuenta
+  monto: bigint
+  fechaLimite: string
+  dias: number
+  avisos: number
+  estado: 'capturado' | 'estimado'
+  capturado: PagoCapturado | null
+  sinAviso: bigint | null
+}[] {
   const tarjetas = cuentas.filter((c) => c.tipo === 'tarjeta' && c.corte !== undefined && c.limite !== undefined)
   return tarjetas
     .map((tarjeta) => {
       const banco = bancoTarjeta(tarjeta)
       const unica = banco !== null && tarjetas.filter((o) => bancoTarjeta(o) === banco).length === 1
-      const { monto, periodo, avisos } = aPagarEstimado(tarjeta, movs, hoy, unica, cuentas)
+      const { monto, periodo, avisos, pagado, capturado, sinAviso } = aPagarEstimado(tarjeta, movs, hoy, unica, cuentas)
+      const exacto = capturado !== null && capturado.fecha > periodo.hasta && pagado === 0n
       return {
         tarjeta,
         monto,
         avisos,
+        estado: exacto ? ('capturado' as const) : ('estimado' as const),
+        capturado,
+        sinAviso,
         fechaLimite: periodo.fechaLimite,
         dias: Math.round((utc(periodo.fechaLimite) - utc(hoy)) / MS_DIA),
       }

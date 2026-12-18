@@ -11,7 +11,9 @@ export type Saldo = { mes: string; fecha: string; monto: string; capturado?: str
 export type TipoCuenta = 'cuenta' | 'apartado' | 'tarjeta'
 // Una compra a meses sin intereses de una tarjeta: `monto` es el total de la
 // compra; `primerMes` es el mes del corte que cobra la primera mensualidad;
-// `movimientoId`, el aviso de esa compra si el dueño lo ligó.
+// `movimientoId`, el aviso de esa compra si el dueño lo ligó; `mensualidad`,
+// el «pago requerido» mensual que dice el banco (las primeras `meses − 1`; la
+// última se lleva el resto). Sin ella se divide el monto entre los meses.
 export type Msi = {
   id: string
   concepto: string
@@ -20,7 +22,15 @@ export type Msi = {
   fecha: string
   primerMes: string
   movimientoId?: string
+  mensualidad?: string
 }
+// Lo que el banco dice que se paga en un periodo de una tarjeta, anotado por el
+// dueño: `corte` (AAAA-MM) es el mes del corte que cierra ese periodo; `fecha`
+// (AAAA-MM-DD, México), el día en que se anotó, y `capturado`, el instante
+// (ISO UTC) si se anotó ese mismo día (como `Saldo.capturado`). Anotado en o
+// antes del corte es "lo que llevas"; después, el pago del estado de cuenta
+// (ver `aPagarEstimado`).
+export type PagoCapturado = { corte: string; fecha: string; monto: string; capturado?: string }
 export type Cuenta = {
   id: string
   nombre: string
@@ -45,6 +55,8 @@ export type Cuenta = {
   // Solo 'tarjeta': sus compras a meses (máximo 60). Los `saldos` de una
   // tarjeta son su deuda, que ya incluye lo que falta de estas compras.
   msi?: Msi[]
+  // Solo 'tarjeta': lo anotado de su próximo pago, uno por corte (máximo 24).
+  pagosCapturados?: PagoCapturado[]
   saldos: Saldo[]
 }
 export type Reparto = { cuentaId: string; porcentaje: number }[]
@@ -59,6 +71,7 @@ const saldoMonto = /^\d{1,15}(\.\d{1,2})?$/
 const rendimientoValido = (r: unknown): r is number =>
   typeof r === 'number' && r > 0 && r <= 100 && Math.abs(Math.round(r * 100) - r * 100) < 1e-6
 const MAX_MSI = 60
+const MAX_PAGOS_CAPTURADOS = 24
 
 export function saldoError(monto: string): string | null {
   return saldoMonto.test(monto) ? null : 'El saldo debe ser un número sin signo con hasta 2 decimales.'
@@ -110,6 +123,11 @@ export function msiError(m: Omit<Msi, 'id'>): string | null {
   if (!Number.isInteger(m.meses) || m.meses < 2 || m.meses > 48) return 'Los meses deben ser de 2 a 48.'
   if (!readDate(m.fecha)) return 'La fecha de compra no es válida.'
   if (!mesValido.test(m.primerMes)) return 'El primer mes no es válido.'
+  if (m.mensualidad !== undefined) {
+    if (saldoError(m.mensualidad) !== null) return 'La mensualidad debe ser un número sin signo con hasta 2 decimales.'
+    const cada = units(m.mensualidad)
+    if (cada <= 0n || cada * BigInt(m.meses - 1) >= units(m.monto)) return 'La mensualidad no cuadra con el monto y los meses.'
+  }
   return null
 }
 
@@ -227,9 +245,34 @@ function readMsi(value: unknown): Msi[] {
     }
     if (msiError(m) !== null) continue
     if (typeof r.movimientoId === 'string' && r.movimientoId) m.movimientoId = r.movimientoId
+    // Una mensualidad mala se descarta; la compra se queda.
+    if (typeof r.mensualidad === 'string' && msiError({ ...m, mensualidad: r.mensualidad }) === null)
+      m.mensualidad = r.mensualidad
     msi.push(m)
   }
   return msi
+}
+
+// Ordena por corte y deja los 24 más recientes.
+const recortarPagos = (pagos: PagoCapturado[]): PagoCapturado[] =>
+  [...pagos].sort((a, b) => a.corte.localeCompare(b.corte)).slice(-MAX_PAGOS_CAPTURADOS)
+
+function readPagosCapturados(value: unknown): PagoCapturado[] {
+  if (!Array.isArray(value)) return []
+  const porCorte = new Map<string, PagoCapturado>()
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object') continue
+    const r = raw as Record<string, unknown>
+    if (typeof r.corte !== 'string' || !mesValido.test(r.corte)) continue
+    if (typeof r.monto !== 'string' || saldoError(r.monto) !== null) continue
+    const fecha = readDate(r.fecha)
+    if (!fecha) continue
+    const p: PagoCapturado = { corte: r.corte, fecha, monto: r.monto }
+    if (typeof r.capturado === 'string' && enMexico(r.capturado)) p.capturado = r.capturado
+    // Uno por corte: el último anotado gana.
+    porCorte.set(r.corte, p)
+  }
+  return recortarPagos([...porCorte.values()])
 }
 
 // Tolerant reader for prefs.finanzas: garbage is dropped, it never throws.
@@ -263,6 +306,8 @@ export function readFinanzas(value: unknown): Finanzas {
       if (typeof r.primerCorte === 'string' && mesValido.test(r.primerCorte)) c.primerCorte = r.primerCorte
       const msi = readMsi(r.msi)
       if (msi.length) c.msi = msi
+      const pagos = readPagosCapturados(r.pagosCapturados)
+      if (pagos.length) c.pagosCapturados = pagos
     } else if (rendimientoValido(r.rendimiento)) {
       c.rendimiento = r.rendimiento
       // El tope solo tiene sentido con rendimiento; uno inválido se descarta.
@@ -400,14 +445,17 @@ export function conCuenta(f: Finanzas, id: string, datos: DatosCuenta): Finanzas
   const pierde = pierdeHistorial(previa, limpia.tipo)
   const cuenta: Cuenta = { id, ...limpia, saldos: previa && !pierde ? previa.saldos : [] }
   if (previa?.tipo === 'tarjeta' && previa.msi && limpia.tipo === 'tarjeta') cuenta.msi = previa.msi
+  if (previa?.tipo === 'tarjeta' && previa.pagosCapturados && limpia.tipo === 'tarjeta')
+    cuenta.pagosCapturados = previa.pagosCapturados
   return { ...f, cuentas: previa ? f.cuentas.map((c) => (c.id === id ? cuenta : c)) : [...f.cuentas, cuenta] }
 }
 
 // True si pasar `previa` al tipo `tipo` cruza la frontera de las tarjetas
-// (hacia o desde 'tarjeta') y tiene saldos o compras a meses que se borrarían.
+// (hacia o desde 'tarjeta') y tiene saldos, compras a meses o pagos anotados
+// que se borrarían.
 export function pierdeHistorial(previa: Cuenta | undefined, tipo: TipoCuenta): boolean {
   if (!previa || (previa.tipo === 'tarjeta') === (tipo === 'tarjeta')) return false
-  return previa.saldos.length > 0 || !!previa.msi?.length
+  return previa.saldos.length > 0 || !!previa.msi?.length || !!previa.pagosCapturados?.length
 }
 
 // Guarda el reparto por apartado; `null` lo quita. Lanza el error del
@@ -436,12 +484,12 @@ export function editarCuenta(f: Finanzas, id: string, datos: DatosCuenta): Finan
   return conCuenta(f, id, datos)
 }
 
-// La tarjeta `tarjetaId` para cambiar sus compras a meses; lanza `CuentaBorrada`
-// si otra sesión ya la borró.
-function tarjetaPara(f: Finanzas, tarjetaId: string): Cuenta {
+// La tarjeta `tarjetaId` para cambiar sus compras a meses (o lo anotado de su
+// próximo pago); lanza `CuentaBorrada` si otra sesión ya la borró.
+function tarjetaPara(f: Finanzas, tarjetaId: string, soloTarjetas = 'Las compras a meses son solo de tarjetas.'): Cuenta {
   const t = f.cuentas.find((c) => c.id === tarjetaId)
   if (!t) throw new CuentaBorrada()
-  if (t.tipo !== 'tarjeta') throw new Error('Las compras a meses son solo de tarjetas.')
+  if (t.tipo !== 'tarjeta') throw new Error(soloTarjetas)
   return t
 }
 
@@ -455,8 +503,8 @@ const conMsiDe = (f: Finanzas, tarjetaId: string, msi: Msi[]): Finanzas => ({
 })
 
 // Agrega la compra a meses `id` de la tarjeta, o la edita conservando su lugar.
-// El monto se normaliza como un saldo; un dato inválido lanza el error del
-// formulario.
+// El monto y la mensualidad se normalizan como un saldo; un dato inválido lanza
+// el error del formulario.
 export function conMsi(f: Finanzas, tarjetaId: string, id: string, datos: Omit<Msi, 'id'>): Finanzas {
   const t = tarjetaPara(f, tarjetaId)
   const m: Msi = {
@@ -467,6 +515,9 @@ export function conMsi(f: Finanzas, tarjetaId: string, id: string, datos: Omit<M
     fecha: datos.fecha,
     primerMes: datos.primerMes,
   }
+  // Vacía o en blanco: sin mensualidad del banco.
+  const mensualidad = normalizarMonto(datos.mensualidad ?? '')
+  if (mensualidad) m.mensualidad = mensualidad
   const error = msiError(m)
   if (error) throw new Error(error)
   if (datos.movimientoId) m.movimientoId = datos.movimientoId
@@ -479,6 +530,48 @@ export function conMsi(f: Finanzas, tarjetaId: string, id: string, datos: Omit<M
 export function sinMsi(f: Finanzas, tarjetaId: string, id: string): Finanzas {
   const t = tarjetaPara(f, tarjetaId)
   return conMsiDe(f, tarjetaId, (t.msi ?? []).filter((m) => m.id !== id))
+}
+
+const SOLO_TARJETAS_PAGO = 'Lo de tu próximo pago es solo de tarjetas.'
+
+const conPagosDe = (f: Finanzas, tarjetaId: string, pagos: PagoCapturado[]): Finanzas => ({
+  ...f,
+  cuentas: f.cuentas.map((c) => {
+    if (c.id !== tarjetaId) return c
+    const { pagosCapturados: _, ...resto } = c
+    return pagos.length ? { ...resto, pagosCapturados: pagos } : resto
+  }),
+})
+
+// Anota lo que el banco dice del pago del periodo que cierra en el mes `corte`
+// (reemplaza lo anotado para ese corte; se quedan los 24 cortes más recientes).
+// El monto se normaliza como un saldo; uno inválido lanza un error que nombra
+// la tarjeta. Con `ahora` (ISO) y `fecha` igual a la fecha de `ahora` en México,
+// guarda `capturado: ahora` (misma regla que `conSaldos`).
+export function conPagoCapturado(
+  f: Finanzas,
+  tarjetaId: string,
+  pago: Omit<PagoCapturado, 'capturado'>,
+  ahora?: string,
+): Finanzas {
+  const t = tarjetaPara(f, tarjetaId, SOLO_TARJETAS_PAGO)
+  if (!mesValido.test(pago.corte)) throw new Error('El corte del pago no es válido.')
+  if (!readDate(pago.fecha)) throw new Error('La fecha del pago no es válida.')
+  const monto = normalizarMonto(pago.monto)
+  if (saldoError(monto) !== null)
+    throw new Error(
+      `El próximo pago de ${t.nombre} debe ser un número sin signo con hasta 2 decimales, como 1,000.50.`,
+    )
+  const nuevo: PagoCapturado = { corte: pago.corte, fecha: pago.fecha, monto }
+  if (ahora !== undefined && enMexico(ahora)?.fecha === pago.fecha) nuevo.capturado = ahora
+  const otros = (t.pagosCapturados ?? []).filter((p) => p.corte !== pago.corte)
+  return conPagosDe(f, tarjetaId, recortarPagos([...otros, nuevo]))
+}
+
+// Quita lo anotado para el corte `corte` de la tarjeta.
+export function sinPagoCapturado(f: Finanzas, tarjetaId: string, corte: string): Finanzas {
+  const t = tarjetaPara(f, tarjetaId, SOLO_TARJETAS_PAGO)
+  return conPagosDe(f, tarjetaId, (t.pagosCapturados ?? []).filter((p) => p.corte !== corte))
 }
 
 // The preferences to save after applying `cambio` to the stored finanzas (not

@@ -53,7 +53,8 @@ export type Panorama = {
   flujoLibre: string | null
   // Tarjetas, pago al SAT, sobres, liquidez y deuda son de hoy: solo en el mes en curso.
   pagoSat: PagoSat | null
-  tarjetas: { nombre: string; monto: string; fechaLimite: string; dias: number }[] | null
+  /** `estado` 'capturado': el monto es el pago que el dueño anotó de su estado de cuenta; 'estimado': calculado con avisos (o partiendo de lo anotado). */
+  tarjetas: { nombre: string; monto: string; fechaLimite: string; dias: number; estado: 'capturado' | 'estimado' }[] | null
   sobres: { cuenta: string; debio: string; movido: string }[] | null
   liquidez: { monto: string; tono: Tono } | null
   /** "Debo en total" de Finanzas (deuda capturada o estimada de las tarjetas). */
@@ -166,6 +167,7 @@ export function panorama(d: Datos, mes: string): Panorama {
       monto: MXN(t.monto),
       fechaLimite: t.fechaLimite,
       dias: t.dias,
+      estado: t.estado,
     }))
     // La misma cuenta que "Debo en total"; un saldo anterior a los avisos
     // cargados no pudo sumar las compras de antes: se dice que está incompleta.
