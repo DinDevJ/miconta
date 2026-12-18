@@ -3,7 +3,7 @@
 // millonésimas `bigint`.
 import type { Cuenta, Msi } from './finanzas.ts'
 import { units } from './model.ts'
-import { normalizarTexto, type Banco, type Movimiento } from './movimientos.ts'
+import { bancoDe as bancoDeAviso, normalizarTexto, type Banco, type Movimiento } from './movimientos.ts'
 
 export type Periodo = { desde: string; hasta: string; fechaLimite: string }
 
@@ -138,16 +138,97 @@ export function notaPrimerCorte(t: Cuenta, hoy: string): string {
   return ' · primer corte ' + MESES_CORTOS[+fecha.slice(5, 7) - 1] + ' ' + fecha.slice(0, 4)
 }
 
-// Banco de la tarjeta según su institución, sin importar mayúsculas, acentos
-// ni signos ('Nu México', 'Nubank', 'BBVA Bancomer', 'MercadoPago', 'Citi Banamex').
-export function bancoTarjeta(t: Cuenta): Banco | null {
-  const i = ` ${normalizarTexto(t.institucion).replace(/[^a-z0-9]+/g, ' ')} `
+// Bancos que miconta reconoce para pintar cuentas, tarjetas y avisos: la
+// insignia (texto corto, siempre visible: nunca solo color), el nombre completo
+// y, si tiene lector de avisos, su `Banco` de movimientos. El color de cada
+// clave vive en style.css (`[data-banco='…']`).
+export type ClaveBanco =
+  | 'nu'
+  | 'bbva'
+  | 'mp'
+  | 'banamex'
+  | 'santander'
+  | 'banorte'
+  | 'hsbc'
+  | 'azteca'
+  | 'bienestar'
+  | 'spin'
+  | 'hey'
+  | 'stori'
+  | 'klar'
+  | 'didi'
+  | 'inbursa'
+  | 'scotiabank'
+export const BANCOS: Record<ClaveBanco, { insignia: string; nombre: string; aviso?: Banco }> = {
+  nu: { insignia: 'Nu', nombre: 'Nu', aviso: 'Nu' },
+  bbva: { insignia: 'BBVA', nombre: 'BBVA', aviso: 'BBVA' },
+  mp: { insignia: 'MP', nombre: 'Mercado Pago', aviso: 'Mercado Pago' },
+  banamex: { insignia: 'Banamex', nombre: 'Banamex', aviso: 'Banamex' },
+  santander: { insignia: 'Santander', nombre: 'Santander' },
+  banorte: { insignia: 'Banorte', nombre: 'Banorte' },
+  hsbc: { insignia: 'HSBC', nombre: 'HSBC' },
+  azteca: { insignia: 'Azteca', nombre: 'Banco Azteca' },
+  bienestar: { insignia: 'Bienestar', nombre: 'Banco del Bienestar' },
+  spin: { insignia: 'Spin', nombre: 'Spin by OXXO' },
+  hey: { insignia: 'Hey', nombre: 'Hey Banco' },
+  stori: { insignia: 'Stori', nombre: 'Stori' },
+  klar: { insignia: 'Klar', nombre: 'Klar' },
+  didi: { insignia: 'DiDi', nombre: 'DiDi' },
+  inbursa: { insignia: 'Inbursa', nombre: 'Inbursa' },
+  scotiabank: { insignia: 'Scotia', nombre: 'Scotiabank' },
+}
+
+// La clave del banco según una institución tecleada, sin importar mayúsculas,
+// acentos ni signos ('Nu México', 'Nubank', 'BBVA Bancomer', 'MercadoPago',
+// 'Citi Banamex', 'Spin by OXXO'); null si no se reconoce. Los nombres cortos
+// se comparan como palabra completa ('Hey Banco' sí, 'Heyday' no).
+export function bancoDe(institucion: string): ClaveBanco | null {
+  const i = ` ${normalizarTexto(institucion).replace(/[^a-z0-9]+/g, ' ')} `
   const junto = i.replace(/ /g, '')
-  if (i.includes(' nu ') || junto.includes('nubank')) return 'Nu'
-  if (i.includes(' bbva ') || i.includes(' bancomer ')) return 'BBVA'
-  if (junto.includes('mercadopago')) return 'Mercado Pago'
-  if (junto.includes('banamex') || i.includes(' banco nacional de mexico ')) return 'Banamex'
+  const palabra = (...ps: string[]) => ps.some((p) => i.includes(` ${p} `))
+  if (palabra('nu') || junto.includes('nubank')) return 'nu'
+  if (palabra('bbva', 'bancomer')) return 'bbva'
+  if (junto.includes('mercadopago')) return 'mp'
+  if (junto.includes('banamex') || palabra('banco nacional de mexico')) return 'banamex'
+  if (junto.includes('santander')) return 'santander'
+  if (junto.includes('banorte')) return 'banorte'
+  if (palabra('hsbc')) return 'hsbc'
+  if (palabra('azteca')) return 'azteca'
+  if (palabra('bienestar')) return 'bienestar'
+  if (palabra('spin')) return 'spin'
+  if (palabra('hey')) return 'hey'
+  if (palabra('stori')) return 'stori'
+  if (palabra('klar')) return 'klar'
+  if (palabra('didi')) return 'didi'
+  if (junto.includes('inbursa')) return 'inbursa'
+  if (junto.includes('scotiabank') || palabra('scotia')) return 'scotiabank'
   return null
+}
+
+// Banco de la tarjeta según su institución (`bancoDe`), solo si tiene lector
+// de avisos: 'Nu', 'BBVA', 'Mercado Pago' o 'Banamex'.
+export function bancoTarjeta(t: Cuenta): Banco | null {
+  const clave = bancoDe(t.institucion)
+  return (clave && BANCOS[clave].aviso) ?? null
+}
+
+// Paquetes de las apps de los bancos (Android) que mandan avisos.
+const PAQUETES_BANCO: Record<string, ClaveBanco> = {
+  'com.nu.production': 'nu',
+  'mx.nu.production': 'nu',
+  'com.mercadopago.wallet': 'mp',
+  'com.bbva.bbvacontigo': 'bbva',
+  'com.bancomer.mbanking': 'bbva',
+  'com.citibanamex.banamexmobile': 'banamex',
+}
+
+// La clave del banco de un aviso por su `fuente`: el paquete de la app o el
+// correo del banco (como `bancoDe` de movimientos); null si no se reconoce.
+export function bancoDeFuente(fuente: string): ClaveBanco | null {
+  const paquete = PAQUETES_BANCO[fuente.trim().toLowerCase()]
+  if (paquete) return paquete
+  const banco = bancoDeAviso(fuente)
+  return (Object.keys(BANCOS) as ClaveBanco[]).find((k) => BANCOS[k].aviso === banco) ?? null
 }
 
 // Suma las compras con tarjeta (`medio` 'tarjeta') del periodo por pagar que son

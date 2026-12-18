@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp } from 'lucide-react'
-import type { Cuenta, Finanzas } from './finanzas'
+import { bancoDeCuenta, type Cuenta, type Finanzas } from './finanzas'
 import { columnasMapa, type Destino } from './mapa'
 
 // El grupo dentro del cual se arrastra una cuenta (el mismo de `moverCuenta`).
@@ -111,6 +111,9 @@ export function MapaCuentas({
         }
       : {}
 
+  // La franja del banco de cada cuenta (sin banco reconocido, neutra).
+  const banco = (c: Cuenta) => bancoDeCuenta(c, finanzas.cuentas) ?? undefined
+
   const clase = (c: Cuenta, extra = '') =>
     'mapa-nodo' +
     extra +
@@ -124,7 +127,7 @@ export function MapaCuentas({
       aria-labelledby={etiqueta.labelledBy}
     >
       {apartados.map((a, i) => (
-        <li key={a.id} className={clase(a)} {...arrastrar(a, grupoDe(a, madre))}>
+        <li key={a.id} className={clase(a)} data-banco={banco(a)} {...arrastrar(a, grupoDe(a, madre))}>
           {tarjeta(a, 0, orden(a, i, apartados.length))}
         </li>
       ))}
@@ -147,7 +150,11 @@ export function MapaCuentas({
               const apartados = grupos.find((g) => g.madre?.id === c.id)?.apartados ?? []
               return (
                 <li key={c.id} className="mapa-fila">
-                  <div className={clase(c, ' mapa-madre' + (apartados.length ? ' con-hijos' : ''))} {...arrastrar(c, 'cuenta')}>
+                  <div
+                    className={clase(c, ' mapa-madre' + (apartados.length ? ' con-hijos' : ''))}
+                    data-banco={banco(c)}
+                    {...arrastrar(c, 'cuenta')}
+                  >
                     {tarjeta(c, apartados.length, orden(c, i, debito.length))}
                   </div>
                   {apartados.length > 0 && hijos(c, apartados, { label: 'Apartados de ' + c.nombre })}
@@ -170,7 +177,7 @@ export function MapaCuentas({
         {tarjetas.length ? (
           <ul className="mapa-lista" aria-labelledby="mapa-tarjetas">
             {tarjetas.map((c, i) => (
-              <li key={c.id} className={clase(c)} {...arrastrar(c, 'tarjeta')}>
+              <li key={c.id} className={clase(c)} data-banco={banco(c)} {...arrastrar(c, 'tarjeta')}>
                 {tarjeta(c, 0, orden(c, i, tarjetas.length))}
               </li>
             ))}

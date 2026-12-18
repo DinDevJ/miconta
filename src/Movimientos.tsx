@@ -23,7 +23,8 @@ import type { Settings } from './settings'
 import type { Cuenta } from './finanzas'
 import { cajitasNu } from './cajitas'
 import { RespuestaCajita } from './PendientesCajita'
-import { cuentaDelMovimiento, pagosDeTarjeta } from './tarjetas'
+import { bancoDeFuente, cuentaDelMovimiento, pagosDeTarjeta } from './tarjetas'
+import { InsigniaBanco } from './InsigniaBanco'
 import { abiertaAlSoltar, clicTrasDeslizar, decidirGesto, esTactil, posicion, sePuedeDeslizar } from './deslizar'
 import { useMovimientos } from './useMovimientos'
 
@@ -438,6 +439,8 @@ export function Movimientos({
   const pagos = pagosDeTarjeta(movimientos, cuentas)
   const actual = movimientos.find((m) => m.id === abierto)
   const aviso = avisos.find((a) => a.id === abierto)
+  // El banco de cada aviso por la app (o el correo) que lo mandó.
+  const bancos = new Map(avisos.map((a) => [a.id, bancoDeFuente(a.fuente)]))
   return (
     <section className="card fin-wide" aria-labelledby="fin-movimientos">
       <div className="fin-head">
@@ -500,6 +503,7 @@ export function Movimientos({
             const [, etiqueta, tono] = tipoInfo(m.tipo)
             const cuenta = cuentaDelMovimiento(m, cuentas, pagos)
             const titulo = m.comercio || resumenTexto(m)
+            const banco = bancos.get(m.id) ?? null
             const contenido = (
               <>
                 <span className="mov-fecha">
@@ -508,9 +512,9 @@ export function Movimientos({
                 </span>
                 <span className="mov-que">
                   <b>{titulo}</b>
-                  <small>
-                    {m.banco}
-                    {cuenta ? ' · ' + cuenta : m.terminacion && ' · ' + m.terminacion}
+                  <small className="banco-linea mov-banco">
+                    {banco ? <InsigniaBanco banco={banco} /> : <span>{m.banco}</span>}
+                    {(cuenta || m.terminacion) && <span>· {cuenta || m.terminacion}</span>}
                   </small>
                   <span className="fin-chips">
                     <span className={'chip ' + tono}>

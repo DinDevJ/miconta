@@ -19,6 +19,7 @@ import { destinoPendiente } from './enlace'
 import {
   agrupar,
   alcance,
+  bancoDeCuenta,
   conCuenta,
   conReparto,
   conSaldos,
@@ -45,6 +46,7 @@ import {
 import { aCentavos } from './flujo'
 import { fullDate, lastMonths, mesMenos, pesos } from './inicio'
 import { Modal } from './ImportDialog'
+import { InsigniaBanco } from './InsigniaBanco'
 import { MapaCuentas } from './MapaCuentas'
 import { moverCuenta, type Destino } from './mapa'
 import { MsiDialog } from './MsiDialog'
@@ -463,11 +465,15 @@ function SaldosDialog({
   }
   const campo = (c: Cuenta, ayuda: string | null) => {
     const ultimo = ultimoSaldo(c, mes)
+    const banco = bancoDeCuenta(c, finanzas.cuentas)
     return (
       <label key={c.id}>
-        <span>
-          {c.nombre}
-          {c.institucion && <small className="fin-inst"> · {c.institucion}</small>}
+        <span className="banco-linea">
+          <InsigniaBanco banco={banco} />
+          <span>
+            {c.nombre}
+            {!banco && c.institucion && <small className="fin-inst"> · {c.institucion}</small>}
+          </span>
         </span>
         <input
           id={campoId(c)}
@@ -1015,12 +1021,16 @@ export function Finanzas({
     const e = listo ? est.get(c.id) : undefined
     const pago = pagos.get(c.id)
     const aMeses = listo ? deudas.get(c.id)?.aMeses : undefined
+    const banco = bancoDeCuenta(c, finanzas.cuentas)
     return (
       <div className="fin-row">
         <div className="fin-name">
-          <b>{c.nombre}</b>
+          <span className="banco-linea">
+            <InsigniaBanco banco={banco} />
+            <b>{c.nombre}</b>
+          </span>
           <small>
-            {c.institucion && c.institucion + ' · '}
+            {!banco && c.institucion && c.institucion + ' · '}
             {c.tipo === 'tarjeta'
               ? 'Corte día ' + (c.corte ?? '—') + ' · pago día ' + (c.limite ?? '—') + notaPrimerCorte(c, hoy)
               : ultimo

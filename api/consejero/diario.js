@@ -542,14 +542,49 @@ function fechaPrimerCorte(t) {
   if (t.primerCorte === void 0) return null;
   return diaDelMes(+t.primerCorte.slice(0, 4), +t.primerCorte.slice(5, 7), t.corte ?? 31);
 }
-function bancoTarjeta(t) {
-  const i = ` ${normalizarTexto(t.institucion).replace(/[^a-z0-9]+/g, " ")} `;
+var BANCOS = {
+  nu: { insignia: "Nu", nombre: "Nu", aviso: "Nu" },
+  bbva: { insignia: "BBVA", nombre: "BBVA", aviso: "BBVA" },
+  mp: { insignia: "MP", nombre: "Mercado Pago", aviso: "Mercado Pago" },
+  banamex: { insignia: "Banamex", nombre: "Banamex", aviso: "Banamex" },
+  santander: { insignia: "Santander", nombre: "Santander" },
+  banorte: { insignia: "Banorte", nombre: "Banorte" },
+  hsbc: { insignia: "HSBC", nombre: "HSBC" },
+  azteca: { insignia: "Azteca", nombre: "Banco Azteca" },
+  bienestar: { insignia: "Bienestar", nombre: "Banco del Bienestar" },
+  spin: { insignia: "Spin", nombre: "Spin by OXXO" },
+  hey: { insignia: "Hey", nombre: "Hey Banco" },
+  stori: { insignia: "Stori", nombre: "Stori" },
+  klar: { insignia: "Klar", nombre: "Klar" },
+  didi: { insignia: "DiDi", nombre: "DiDi" },
+  inbursa: { insignia: "Inbursa", nombre: "Inbursa" },
+  scotiabank: { insignia: "Scotia", nombre: "Scotiabank" }
+};
+function bancoDe2(institucion) {
+  const i = ` ${normalizarTexto(institucion).replace(/[^a-z0-9]+/g, " ")} `;
   const junto = i.replace(/ /g, "");
-  if (i.includes(" nu ") || junto.includes("nubank")) return "Nu";
-  if (i.includes(" bbva ") || i.includes(" bancomer ")) return "BBVA";
-  if (junto.includes("mercadopago")) return "Mercado Pago";
-  if (junto.includes("banamex") || i.includes(" banco nacional de mexico ")) return "Banamex";
+  const palabra = (...ps) => ps.some((p) => i.includes(` ${p} `));
+  if (palabra("nu") || junto.includes("nubank")) return "nu";
+  if (palabra("bbva", "bancomer")) return "bbva";
+  if (junto.includes("mercadopago")) return "mp";
+  if (junto.includes("banamex") || palabra("banco nacional de mexico")) return "banamex";
+  if (junto.includes("santander")) return "santander";
+  if (junto.includes("banorte")) return "banorte";
+  if (palabra("hsbc")) return "hsbc";
+  if (palabra("azteca")) return "azteca";
+  if (palabra("bienestar")) return "bienestar";
+  if (palabra("spin")) return "spin";
+  if (palabra("hey")) return "hey";
+  if (palabra("stori")) return "stori";
+  if (palabra("klar")) return "klar";
+  if (palabra("didi")) return "didi";
+  if (junto.includes("inbursa")) return "inbursa";
+  if (junto.includes("scotiabank") || palabra("scotia")) return "scotiabank";
   return null;
+}
+function bancoTarjeta(t) {
+  const clave = bancoDe2(t.institucion);
+  return (clave && BANCOS[clave].aviso) ?? null;
 }
 function aPagarEstimado(t, movs, hoy, unicaDelBanco, cuentas = [t]) {
   const periodo = periodoPorPagar(t, hoy);

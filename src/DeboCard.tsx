@@ -3,7 +3,8 @@ import type { encabezado, DeudaTarjeta } from './deuda'
 import { aCentavos } from './flujo'
 import { money, today } from './model'
 import { chipVencimiento, mensajeAvisos } from './sobres'
-import { proximosPagos } from './tarjetas'
+import { InsigniaBanco } from './InsigniaBanco'
+import { bancoDe, proximosPagos } from './tarjetas'
 
 // Los estimados traen millonésimas: se muestran al centavo.
 const mxn = (v: bigint) => money(aCentavos(v), 'MXN')
@@ -34,10 +35,13 @@ function Fila({
   return (
     <li>
       <div>
-        <b>
-          {d.tarjeta.nombre}
-          {d.tarjeta.terminacion && <small> ·· {d.tarjeta.terminacion}</small>}
-        </b>
+        <span className="banco-linea">
+          <InsigniaBanco banco={bancoDe(d.tarjeta.institucion)} />
+          <b>
+            {d.tarjeta.nombre}
+            {d.tarjeta.terminacion && <small> ·· {d.tarjeta.terminacion}</small>}
+          </b>
+        </span>
         {d.estado === 'sinCaptura' || d.monto === null ? (
           <span className="fin-line">Sin deuda capturada</span>
         ) : (

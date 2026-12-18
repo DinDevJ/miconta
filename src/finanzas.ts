@@ -1,7 +1,7 @@
 import { money, units } from './model.ts'
 import { enMexico } from './movimientos.ts'
 import { readDate } from './settings.ts'
-import { bancoTarjeta } from './tarjetas.ts'
+import { bancoDe, bancoTarjeta, type ClaveBanco } from './tarjetas.ts'
 
 // Accounts and savings pockets ("apartados") with balances typed by hand from
 // the bank app, stored in prefs.finanzas. Pesos only; one balance per month.
@@ -561,6 +561,15 @@ export function esCajitaNu(c: Cuenta, cuentas: Cuenta[]): boolean {
   if (bancoTarjeta(c) === 'Nu') return true
   const madre = cuentas.find((o) => o.id === c.madre && o.tipo === 'cuenta')
   return !!madre && bancoTarjeta(madre) === 'Nu'
+}
+
+// El banco de una cuenta para pintarla (`bancoDe`): su institución o, si no
+// se reconoce, la de su cuenta madre.
+export function bancoDeCuenta(c: Cuenta, cuentas: Cuenta[]): ClaveBanco | null {
+  const propio = bancoDe(c.institucion)
+  if (propio || !c.madre) return propio
+  const madre = cuentas.find((o) => o.id === c.madre && o.tipo === 'cuenta')
+  return madre ? bancoDe(madre.institucion) : null
 }
 
 // La cuenta madre de un apartado; a una cajita de Nu sin madre le toca la única

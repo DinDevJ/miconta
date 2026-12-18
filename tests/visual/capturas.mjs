@@ -297,7 +297,8 @@ async function revisarSaldos(page, archivo, problemas) {
     await dialogo.waitFor({ timeout: 5000 })
     await page.waitForTimeout(300)
     await page.screenshot({ path: archivo, fullPage: true })
-    await dialogo.getByLabel(/^Cuenta Demo/).fill('30000')
+    // La etiqueta empieza con la insignia del banco («Nu Cuenta Demo»).
+    await dialogo.getByLabel(/^(Nu ?)?Cuenta Demo/).fill('30000')
     await dialogo.getByRole('button', { name: 'Guardar saldos' }).click()
     await dialogo.waitFor({ state: 'hidden', timeout: 5000 })
     await page.locator('.mapa').getByText('$30,000.00').first().waitFor({ timeout: 5000 })
@@ -314,7 +315,7 @@ async function revisarSaldos(page, archivo, problemas) {
 // lo guarda con PATCH /account/prefs y deja el foco en un botón de Cuenta Demo.
 async function revisarMapa(page, estado, archivo, tam, problemas) {
   const mapa = page.locator('.mapa')
-  const debito = () => mapa.locator('ul[aria-labelledby="mapa-debito"] > li > .mapa-nodo .fin-name > b').allInnerTexts()
+  const debito = () => mapa.locator('ul[aria-labelledby="mapa-debito"] > li > .mapa-nodo .fin-name .banco-linea > b').allInnerTexts()
   try {
     await mapa.waitFor({ timeout: 5000 })
     for (const [id, nombre] of [['mapa-debito', 'Débito'], ['mapa-tarjetas', 'Tarjetas']])
@@ -347,7 +348,7 @@ async function revisarMapa(page, estado, archivo, tam, problemas) {
     if (!(await mapa.getByRole('button', { name: 'Subir Cuenta Demo' }).isDisabled())) problemas.push('«Subir Cuenta Demo» no está deshabilitado en el extremo')
     await mapa.getByRole('button', { name: 'Bajar Cuenta Demo' }).click({ timeout: 5000 })
     await page.waitForFunction(() => {
-      const b = [...document.querySelectorAll('ul[aria-labelledby="mapa-debito"] > li > .mapa-nodo .fin-name > b')].map((x) => x.textContent)
+      const b = [...document.querySelectorAll('ul[aria-labelledby="mapa-debito"] > li > .mapa-nodo .fin-name .banco-linea > b')].map((x) => x.textContent)
       return b[1] === 'Cuenta Demo'
     }, null, { timeout: 5000 })
     const despues = await debito()

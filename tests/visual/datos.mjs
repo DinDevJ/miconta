@@ -43,7 +43,8 @@ export function preferencias(hoy = new Date()) {
     finanzas: {
       cuentas: [
         { id: 'cuenta-demo', nombre: 'Cuenta Demo', institucion: 'Nu', tipo: 'cuenta', saldos: saldos(['18500.00', '21300.50', '24750.00']) },
-        { id: 'cajita-demo', nombre: 'Fondo de emergencia', institucion: 'Nu', tipo: 'apartado', madre: 'cuenta-demo', rendimiento: 13, saldos: saldos(['5000.00', '5500.00', '6000.00']) },
+        // Con tope de rendimiento y ya en su tope: «hasta $6,000.00», «En su tope» y deshabilitada para una entrada.
+        { id: 'cajita-demo', nombre: 'Fondo de emergencia', institucion: 'Nu', tipo: 'apartado', madre: 'cuenta-demo', rendimiento: 13, tope: '6000.00', saldos: saldos(['5000.00', '5500.00', '6000.00']) },
         { id: 'cajita-viaje-demo', nombre: 'Viaje Demo', institucion: 'Nu', tipo: 'apartado', madre: 'cuenta-demo', rendimiento: 6.25, saldos: saldos(['800.00', '900.00', '1000.00']) },
         { id: 'impuestos-demo', nombre: 'Para el SAT', institucion: 'Banco Demo', tipo: 'apartado', impuestos: true, saldos: saldos(['2000.00', '2500.00', '3000.00']) },
         // Cuenta donde cae el dinero del negocio y un apartado más para el reparto 15/25/60.
