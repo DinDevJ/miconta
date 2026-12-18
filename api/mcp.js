@@ -84,7 +84,7 @@ var CATEGORIAS = [
   "Efectivo",
   "Otros"
 ];
-var TIPOS = ["gasto", "ingreso", "traspaso", "impuestos", "ignorado", "revisar"];
+var TIPOS_ELEGIBLES = ["gasto", "ingreso", "traspaso", "impuestos", "ignorado", "revisar"];
 function leerPayload(raw) {
   if (typeof raw !== "string") return null;
   let v;
@@ -176,6 +176,17 @@ var LECTORES = [
   { banco: "Mercado Pago", texto: /^Pagaste \$\s?[\d,.]+ a (?<c>.+?)\.?$/i, tipo: "gasto", medio: "cuenta", clase: "pago" }
   // sin confirmar con avisos reales
 ];
+var CAJITA = /^(agregaste|retiraste) dinero (a|de) tu cajita/;
+var MONTO_CAJITA = /^\d{1,15}(\.\d{1,2})?$/;
+function respuestaCajita(r) {
+  if (!r || typeof r !== "object") return { monto: null };
+  const o = r;
+  if (typeof o.monto === "string" && MONTO_CAJITA.test(o.monto) && typeof o.cuentaId === "string" && o.cuentaId) {
+    return { monto: units(o.monto), cajita: o.cuentaId };
+  }
+  if (o.enSaldo === true) return { monto: null, enSaldo: true };
+  return { monto: null };
+}
 var OCULTO = /contenido sensible|contenido oculto|contenido de la notificaci[oó]n/i;
 var PUBLICIDAD = /\b(gana|ganas|invita|invitas|invitar|promo|promocion|descuento|descuentos|cashback|oferta|ofertas|participa|sorteo|regalo|premio|cupon|aprovecha|obten|referido|referidos|meses sin intereses)\b/;
 var CLAVES = [
@@ -213,6 +224,16 @@ function leerAviso(a) {
     texto: titulo && titulo !== texto3 ? `${titulo} \u2014 ${texto3}` : texto3,
     nota: ""
   };
+  const cajita = banco === "Nu" ? CAJITA.exec(normalizarTexto(titulo)) : null;
+  if (cajita) {
+    return {
+      ...base,
+      tipo: "cajita",
+      clase: "cajita",
+      direccion: cajita[1] === "agregaste" ? "entrada" : "salida",
+      ...respuestaCajita(a.payload.cajita)
+    };
+  }
   const conocido = banco !== "Otro" && banco !== "Correo";
   const cuerpo = texto3.trim();
   if (conocido && (cuerpo === "" || OCULTO.test(cuerpo))) return { ...base, tipo: "revisar" };
@@ -239,6 +260,12 @@ function leerAviso(a) {
   return { ...base, tipo: "revisar", monto };
 }
 function aplicar(m, a, reglas) {
+  if (m.clase === "cajita") {
+    const c2 = a.payload.correccion;
+    if (!c2) return { ...m };
+    const r2 = { ...m, nota: c2.nota ?? m.nota };
+    return c2.tipo === "ignorado" ? { ...r2, tipo: "ignorado", origen: "correccion" } : r2;
+  }
   let r = { ...m };
   const t = normalizarTexto(`${a.payload.titulo ?? ""} ${a.payload.texto ?? ""}`);
   for (const x of reglas) {
@@ -251,8 +278,9 @@ function aplicar(m, a, reglas) {
   const c = a.payload.correccion;
   if (!c) return r;
   r.nota = c.nota ?? r.nota;
-  if (c.tipo || c.categoria !== void 0) {
-    r = { ...r, tipo: c.tipo ?? r.tipo, categoria: c.categoria ?? r.categoria, origen: "correccion" };
+  const tipo = c.tipo && TIPOS_ELEGIBLES.includes(c.tipo) ? c.tipo : void 0;
+  if (tipo || c.categoria !== void 0) {
+    r = { ...r, tipo: tipo ?? r.tipo, categoria: c.categoria ?? r.categoria, origen: "correccion" };
   }
   return r;
 }
@@ -262,7 +290,7 @@ function reglaError(r) {
   if (r.categoria !== void 0 && !CATEGORIAS.includes(r.categoria)) {
     return "Elige una categor\xEDa de la lista.";
   }
-  if (r.tipo !== void 0 && !TIPOS.includes(r.tipo)) return "Elige un tipo v\xE1lido.";
+  if (r.tipo !== void 0 && !TIPOS_ELEGIBLES.includes(r.tipo)) return "Elige un tipo v\xE1lido.";
   return null;
 }
 function readReglas(v) {
@@ -274,8 +302,9 @@ function readReglas(v) {
     const o = x;
     if (typeof o.texto !== "string") continue;
     const regla = { texto: o.texto.trim() };
-    if (typeof o.tipo === "string" && TIPOS.includes(o.tipo)) regla.tipo = o.tipo;
+    if (typeof o.tipo === "string" && TIPOS_ELEGIBLES.includes(o.tipo)) regla.tipo = o.tipo;
     if (typeof o.categoria === "string") regla.categoria = o.categoria;
+    if (o.tipo !== void 0 && regla.tipo === void 0 && regla.categoria === void 0) continue;
     if (reglaError(regla)) continue;
     out.push(regla);
   }
@@ -1389,7 +1418,7 @@ function ventanaAvisos(hoy) {
 // server/consejero.ts
 var MAX_FILAS = 100;
 var MES = { type: "string", description: "Mes en formato AAAA-MM, por ejemplo 2026-12." };
-var TIPOS2 = ["gasto", "ingreso", "traspaso", "impuestos", "ignorado", "revisar"];
+var TIPOS = ["gasto", "ingreso", "traspaso", "impuestos", "ignorado", "revisar"];
 var HERRAMIENTAS = [
   {
     name: "panorama",
@@ -1408,7 +1437,7 @@ var HERRAMIENTAS = [
       type: "object",
       properties: {
         mes: MES,
-        tipo: { type: "string", enum: TIPOS2, description: "Tipo de movimiento." },
+        tipo: { type: "string", enum: TIPOS, description: "Tipo de movimiento." },
         categoria: { type: "string", description: `Categor\xEDa de gasto: ${CATEGORIAS.join(", ")}.` },
         texto: { type: "string", description: "Texto a buscar en el comercio o en el aviso." }
       },
@@ -1443,7 +1472,7 @@ var mesValido2 = (v) => typeof v === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(
 var texto = (v) => typeof v === "string" ? v.trim() : "";
 function herramientaMovimientos(movs, input, mes) {
   const tipo = texto(input.tipo);
-  if (tipo && !TIPOS2.includes(tipo)) return { error: "Tipo inv\xE1lido" };
+  if (tipo && !TIPOS.includes(tipo)) return { error: "Tipo inv\xE1lido" };
   const categoria = normalizarTexto(texto(input.categoria));
   const buscar = normalizarTexto(texto(input.texto));
   const encontrados = movs.filter(

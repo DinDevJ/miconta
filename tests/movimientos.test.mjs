@@ -15,7 +15,11 @@ import {
   CATEGORIAS,
   prefsConReglas,
   filtrarMovimientos,
+  cajitaRespondida,
+  bancoConComprasTarjeta,
+  TIPOS_ELEGIBLES,
 } from '../src/movimientos.ts'
+import { units } from '../src/model.ts'
 
 const NU = 'com.nu.production'
 const BBVA = 'com.bancomer.mbanking'
@@ -538,4 +542,106 @@ test('la palabra de publicidad no tapa un aviso reconocido ni uno raro sin publi
   assert.equal(leer(NU, 'Movimiento', 'Se registró un cargo de $50.00').tipo, 'revisar')
   // "abono" no es "bono" ni "regalo".
   assert.equal(leer(BBVA, '', 'Recibiste un abono de $300.00 en tu cuenta').tipo, 'revisar')
+})
+
+// ---------------------------------------------------------------- cajitas de Nu
+
+const nu = (titulo, texto, extra = {}, fecha = '2026-12-17') => aviso(NU, titulo, texto, fecha, extra)
+
+test('los avisos reales de cajita de Nu son tipo cajita con dirección', () => {
+  const r = leerAviso(nu('Retiraste dinero de tu Cajita 🤑', 'Tus ahorros ya están disponibles para ti en el saldo de tu Cuenta.'))
+  assert.equal(r.tipo, 'cajita')
+  assert.equal(r.clase, 'cajita')
+  assert.equal(r.direccion, 'salida')
+  assert.equal(r.monto, null)
+  assert.equal(cajitaRespondida(r), false)
+  const a = leerAviso(
+    nu(
+      'Agregaste dinero a tu Cajita 💰',
+      '¡Tu dinero ya está trabajando para ti! Lo haremos crecer y podrás cumplir tus propósitos más rápido.',
+    ),
+  )
+  assert.equal(a.tipo, 'cajita')
+  assert.equal(a.direccion, 'entrada')
+  // Sin distinguir mayúsculas ni acentos.
+  assert.equal(leerAviso(nu('AGREGASTE DINERO A TU CAJITA', 'x')).direccion, 'entrada')
+  // Solo Nu: el mismo título de otro banco no es cajita.
+  assert.notEqual(leer(BBVA, 'Agregaste dinero a tu Cajita', 'x').tipo, 'cajita')
+})
+
+test('un aviso de cajita con texto vacío u oculto sigue siendo cajita', () => {
+  assert.equal(leerAviso(nu('Agregaste dinero a tu Cajita 💰', '')).tipo, 'cajita')
+  assert.equal(leerAviso(nu('Agregaste dinero a tu Cajita 💰', 'Contenido sensible oculto')).tipo, 'cajita')
+})
+
+test('la respuesta guardada da monto y cajita, o enSaldo', () => {
+  const r = leerAviso(nu('Retiraste dinero de tu Cajita', 'x', { cajita: { monto: '500.00', cuentaId: 'turbo' } }))
+  assert.equal(r.monto, units('500.00'))
+  assert.equal(r.cajita, 'turbo')
+  assert.equal(cajitaRespondida(r), true)
+  const s = leerAviso(nu('Retiraste dinero de tu Cajita', 'x', { cajita: { enSaldo: true } }))
+  assert.equal(s.enSaldo, true)
+  assert.equal(s.monto, null)
+  assert.equal(cajitaRespondida(s), true)
+  const malo = leerAviso(nu('Retiraste dinero de tu Cajita', 'x', { cajita: { monto: '-3', cuentaId: 'turbo' } }))
+  assert.equal(malo.monto, null)
+  assert.equal(malo.cajita, undefined)
+  assert.equal(cajitaRespondida(malo), false)
+  assert.equal(leerAviso(nu('Retiraste dinero de tu Cajita', 'x', { cajita: { monto: '5', cuentaId: '' } })).monto, null)
+})
+
+test('las reglas no cambian un aviso de cajita y una corrección solo puede ignorarlo', () => {
+  const a = nu('Agregaste dinero a tu Cajita', 'x', { correccion: { tipo: 'gasto', categoria: 'Salud', nota: 'ahorro' } })
+  const r = aplicar(leerAviso(a), a, [{ texto: 'cajita', tipo: 'gasto' }])
+  assert.equal(r.tipo, 'cajita')
+  assert.equal(r.categoria, '')
+  assert.equal(r.nota, 'ahorro')
+  const b = nu('Agregaste dinero a tu Cajita', 'x', { correccion: { tipo: 'ignorado' } })
+  assert.equal(aplicar(leerAviso(b), b, []).tipo, 'ignorado')
+})
+
+test('readReglas descarta tipo cajita y reglaError lo rechaza', () => {
+  assert.deepEqual(readReglas([{ texto: 'cajita', tipo: 'cajita' }]), [])
+  assert.match(reglaError({ texto: 'cajita', tipo: 'cajita' }), /tipo válido/)
+  assert.equal(TIPOS_ELEGIBLES.includes('cajita'), false)
+  assert.deepEqual(TIPOS_ELEGIBLES, ['gasto', 'ingreso', 'traspaso', 'impuestos', 'ignorado', 'revisar'])
+})
+
+test('un movimiento de cajita respondido no cuenta en resumen, traspasos ni acuses', () => {
+  const retiro = nu('Retiraste dinero de tu Cajita', 'x', { cajita: { monto: '500.00', cuentaId: 'turbo' } })
+  const deposito = nu('Agregaste dinero a tu Cajita', 'x', { cajita: { monto: '500.00', cuentaId: 'turbo' } })
+  const recibiste = nu('Nu', 'Recibiste $500.00 en tu Cuenta Nu.')
+  // Un abono de otro banco: si la cajita contara como salida de cuenta, se emparejaría.
+  const abono = aviso(BBVA, 'BBVA', 'Tienes un abono a tu cuenta *5678 de $500.00.', '2026-12-17')
+  const acuses = [{ amount: '500.00', paidOn: '2026-12-17' }]
+  const ms = movimientosDe([retiro, deposito, recibiste, abono], [], acuses)
+  const de = (a) => ms.find((m) => m.id === a.id)
+  assert.equal(de(retiro).tipo, 'cajita')
+  assert.equal(de(retiro).origen, 'lector')
+  assert.equal(de(deposito).tipo, 'cajita')
+  assert.equal(de(recibiste).tipo, 'ingreso')
+  assert.equal(de(abono).tipo, 'ingreso')
+  assert.equal(ms.some((m) => m.tipo === 'impuestos' || m.tipo === 'traspaso'), false)
+  const r = resumenMovimientos(ms, '2026-12')
+  assert.equal(r.ingresos, 1000_000000n)
+  assert.equal(r.gastos, 0n)
+  assert.equal(r.revisar, 0)
+  assert.equal(r.ignorados, 0)
+  assert.deepEqual(r.porCategoria, [])
+  assert.deepEqual(filtrarMovimientos(ms, 'todos').length, 4)
+  assert.equal(['revisar', 'gastos', 'ingresos', 'traspasos'].some((f) => filtrarMovimientos(ms, f).some((m) => m.tipo === 'cajita')), false)
+})
+
+test('bancoConComprasTarjeta: Nu y BBVA sí, Mercado Pago no', () => {
+  assert.equal(bancoConComprasTarjeta('Nu'), true)
+  assert.equal(bancoConComprasTarjeta('BBVA'), true)
+  assert.equal(bancoConComprasTarjeta('Mercado Pago'), false)
+  assert.equal(bancoConComprasTarjeta('Banamex'), false)
+})
+
+test('solo el lector produce cajita: una corrección guardada con tipo cajita no cambia otro aviso', () => {
+  const a = aviso(BBVA, 'BBVA', 'COMPRA TDC EN OXXO $50.00 15 mayo', '2026-12-17', { correccion: { tipo: 'cajita', nota: 'x' } })
+  const r = aplicar(leerAviso(a), a, [])
+  assert.equal(r.tipo, 'gasto')
+  assert.equal(r.nota, 'x')
 })

@@ -4,7 +4,10 @@ import type { Receipt } from './api.ts'
 import { units } from './model.ts'
 
 export type Banco = 'Nu' | 'BBVA' | 'Mercado Pago' | 'Banamex' | 'Correo' | 'Otro'
-export type TipoMov = 'gasto' | 'ingreso' | 'traspaso' | 'impuestos' | 'ignorado' | 'revisar'
+// `cajita` solo lo produce el lector de avisos de cajita de Nu: nunca es
+// gasto, ingreso, traspaso, impuestos ni "por revisar", y no se elige en
+// reglas ni en correcciones (`TIPOS_ELEGIBLES`).
+export type TipoMov = 'gasto' | 'ingreso' | 'traspaso' | 'impuestos' | 'ignorado' | 'revisar' | 'cajita'
 
 export const CATEGORIAS = [
   'Comida',
@@ -20,10 +23,14 @@ export const CATEGORIAS = [
   'Otros',
 ] as const
 
-const TIPOS: TipoMov[] = ['gasto', 'ingreso', 'traspaso', 'impuestos', 'ignorado', 'revisar']
+// Los tipos que el dueño puede elegir en reglas y correcciones (sin `cajita`).
+export const TIPOS_ELEGIBLES: TipoMov[] = ['gasto', 'ingreso', 'traspaso', 'impuestos', 'ignorado', 'revisar']
 
 export type Correccion = { tipo?: TipoMov; categoria?: string; nota?: string }
 export type Regla = { texto: string; tipo?: TipoMov; categoria?: string }
+// Lo que el dueño contestó a un aviso de cajita: cuánto y a qué cajita, o que
+// ya estaba en su saldo capturado. Se guarda en la misma fila del aviso.
+export type RespuestaCajita = { monto: string; cuentaId: string } | { enSaldo: true }
 export type Aviso = {
   id: string
   month: string
@@ -39,6 +46,7 @@ export type Aviso = {
     titulo?: string
     texto: string
     correccion?: Correccion
+    cajita?: RespuestaCajita
   }
 }
 // Tolerant parse of a stored payload: null when it is empty, corrupt or not an
@@ -77,7 +85,7 @@ export function avisoDeFila(row: { $id: string; [columna: string]: any }): Aviso
 // cuentas propias ('transferencia'), un pago desde la cuenta a un tercero
 // ('pago') y el pago de una tarjeta de crédito ('pagoTarjeta').
 export type Medio = 'tarjeta' | 'cuenta'
-export type Clase = 'compra' | 'transferencia' | 'pago' | 'pagoTarjeta'
+export type Clase = 'compra' | 'transferencia' | 'pago' | 'pagoTarjeta' | 'cajita'
 export type Movimiento = {
   id: string
   fecha: string
@@ -92,6 +100,16 @@ export type Movimiento = {
   nota: string
   medio?: Medio
   clase?: Clase
+  // Solo en avisos de cajita: entrada = dinero que entra a la cajita;
+  // `cajita` = id de la cuenta contestada; `enSaldo` = "ya está en mi saldo".
+  direccion?: 'entrada' | 'salida'
+  cajita?: string
+  enSaldo?: true
+}
+
+// Un aviso de cajita ya contestado (con monto o "ya está en mi saldo").
+export function cajitaRespondida(m: Movimiento): boolean {
+  return m.monto !== null || m.enSaldo === true
 }
 
 // ---------------------------------------------------------------- texto
@@ -189,6 +207,26 @@ const LECTORES: Lector[] = [
   { banco: 'Mercado Pago', texto: /^Pagaste \$\s?[\d,.]+ a (?<c>.+?)\.?$/i, tipo: 'gasto', medio: 'cuenta', clase: 'pago' }, // sin confirmar con avisos reales
 ]
 
+// True si algún lector de ese banco reconoce compras con tarjeta.
+export function bancoConComprasTarjeta(b: Banco): boolean {
+  return LECTORES.some((l) => l.banco === b && l.medio === 'tarjeta' && l.clase === 'compra')
+}
+
+// Avisos de cajita de Nu, sobre el título normalizado. Traen el monto vacío:
+// lo contesta el dueño y se guarda en `payload.cajita`.
+const CAJITA = /^(agregaste|retiraste) dinero (a|de) tu cajita/
+const MONTO_CAJITA = /^\d{1,15}(\.\d{1,2})?$/
+
+function respuestaCajita(r: unknown): Pick<Movimiento, 'monto' | 'cajita' | 'enSaldo'> {
+  if (!r || typeof r !== 'object') return { monto: null }
+  const o = r as Record<string, unknown>
+  if (typeof o.monto === 'string' && MONTO_CAJITA.test(o.monto) && typeof o.cuentaId === 'string' && o.cuentaId) {
+    return { monto: units(o.monto), cajita: o.cuentaId }
+  }
+  if (o.enSaldo === true) return { monto: null, enSaldo: true }
+  return { monto: null }
+}
+
 // Cuando Android oculta el contenido de la notificación.
 const OCULTO = /contenido sensible|contenido oculto|contenido de la notificaci[oó]n/i
 
@@ -236,6 +274,17 @@ export function leerAviso(a: Aviso): Movimiento {
     texto: titulo && titulo !== texto ? `${titulo} — ${texto}` : texto,
     nota: '',
   }
+  // Antes de los retornos de cuerpo vacío/oculto y sin `$`: solo hace falta el título.
+  const cajita = banco === 'Nu' ? CAJITA.exec(normalizarTexto(titulo)) : null
+  if (cajita) {
+    return {
+      ...base,
+      tipo: 'cajita',
+      clase: 'cajita',
+      direccion: cajita[1] === 'agregaste' ? 'entrada' : 'salida',
+      ...respuestaCajita(a.payload.cajita),
+    }
+  }
   const conocido = banco !== 'Otro' && banco !== 'Correo'
   const cuerpo = texto.trim()
   if (conocido && (cuerpo === '' || OCULTO.test(cuerpo))) return { ...base, tipo: 'revisar' }
@@ -267,6 +316,14 @@ export function leerAviso(a: Aviso): Movimiento {
 // ---------------------------------------------------------------- reglas
 
 export function aplicar(m: Movimiento, a: Aviso, reglas: Regla[]): Movimiento {
+  // Solo el lector produce `cajita`: sin reglas, y de la corrección solo
+  // cuentan "ignorado" (no era de mis cajitas) y la nota.
+  if (m.clase === 'cajita') {
+    const c = a.payload.correccion
+    if (!c) return { ...m }
+    const r = { ...m, nota: c.nota ?? m.nota }
+    return c.tipo === 'ignorado' ? { ...r, tipo: 'ignorado', origen: 'correccion' } : r
+  }
   let r: Movimiento = { ...m }
   const t = normalizarTexto(`${a.payload.titulo ?? ''} ${a.payload.texto ?? ''}`)
   for (const x of reglas) {
@@ -279,9 +336,11 @@ export function aplicar(m: Movimiento, a: Aviso, reglas: Regla[]): Movimiento {
   const c = a.payload.correccion
   if (!c) return r
   r.nota = c.nota ?? r.nota
-  // Una categoría vacía corregida ("Sin categoría") también cuenta.
-  if (c.tipo || c.categoria !== undefined) {
-    r = { ...r, tipo: c.tipo ?? r.tipo, categoria: c.categoria ?? r.categoria, origen: 'correccion' }
+  // Una categoría vacía corregida ("Sin categoría") también cuenta. Un tipo no
+  // elegible (como `cajita`) se ignora: solo el lector lo produce.
+  const tipo = c.tipo && TIPOS_ELEGIBLES.includes(c.tipo) ? c.tipo : undefined
+  if (tipo || c.categoria !== undefined) {
+    r = { ...r, tipo: tipo ?? r.tipo, categoria: c.categoria ?? r.categoria, origen: 'correccion' }
   }
   return r
 }
@@ -308,7 +367,7 @@ export function reglaError(r: Regla): string | null {
   if (r.categoria !== undefined && !(CATEGORIAS as readonly string[]).includes(r.categoria)) {
     return 'Elige una categoría de la lista.'
   }
-  if (r.tipo !== undefined && !TIPOS.includes(r.tipo)) return 'Elige un tipo válido.'
+  if (r.tipo !== undefined && !TIPOS_ELEGIBLES.includes(r.tipo)) return 'Elige un tipo válido.'
   return null
 }
 
@@ -321,8 +380,10 @@ export function readReglas(v: unknown): Regla[] {
     const o = x as Record<string, unknown>
     if (typeof o.texto !== 'string') continue
     const regla: Regla = { texto: o.texto.trim() }
-    if (typeof o.tipo === 'string' && TIPOS.includes(o.tipo as TipoMov)) regla.tipo = o.tipo as TipoMov
+    if (typeof o.tipo === 'string' && TIPOS_ELEGIBLES.includes(o.tipo as TipoMov)) regla.tipo = o.tipo as TipoMov
     if (typeof o.categoria === 'string') regla.categoria = o.categoria
+    // Una regla que solo cambiaba el tipo a uno no elegible (como `cajita`) ya no hace nada.
+    if (o.tipo !== undefined && regla.tipo === undefined && regla.categoria === undefined) continue
     if (reglaError(regla)) continue
     out.push(regla)
   }

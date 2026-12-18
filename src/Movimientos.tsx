@@ -10,6 +10,7 @@ import {
   filtrarMovimientos,
   normalizarTexto,
   reglaError,
+  TIPOS_ELEGIBLES,
   type Aviso,
   type Correccion,
   type FiltroMov,
@@ -37,6 +38,7 @@ const TIPOS: [TipoMov, string, string][] = [
   ['impuestos', 'Impuestos', 'brand'],
   ['ignorado', 'Ignorado', 'plain'],
   ['revisar', 'Por revisar', 'warn'],
+  ['cajita', 'Cajita', 'brand'],
 ]
 const tipoInfo = (t: TipoMov) => TIPOS.find((x) => x[0] === t)!
 
@@ -146,7 +148,7 @@ function MovimientoDialog({
             <label>
               Tipo
               <select value={tipo} onChange={(e) => setTipo(e.target.value as TipoMov)}>
-                {TIPOS.map(([v, texto]) => (
+                {TIPOS.filter(([v]) => TIPOS_ELEGIBLES.includes(v)).map(([v, texto]) => (
                   <option key={v} value={v}>
                     {texto}
                   </option>
