@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { ChevronLeft, ChevronRight, Smartphone } from 'lucide-react'
-import { corregirMovimiento, saveReglas } from './api'
+import { borrarMovimiento, corregirMovimiento, saveReglas } from './api'
 import { fullDate } from './inicio'
 import { Modal } from './ImportDialog'
 import { message, money, monthLabel, today } from './model'
@@ -18,6 +18,8 @@ import {
   type TipoMov,
 } from './movimientos'
 import type { Settings } from './settings'
+import type { Cuenta } from './finanzas'
+import { cuentaDelMovimiento } from './tarjetas'
 import { useMovimientos } from './useMovimientos'
 
 const FILTROS: [FiltroMov, string][] = [
@@ -93,6 +95,18 @@ function MovimientoDialog({
         ])
         reglaGuardada(s)
       }
+      guardado()
+    } catch (err) {
+      setError(message(err))
+      setBusy(false)
+    }
+  }
+  async function borrar() {
+    if (!confirm('¿Eliminar este aviso? Desaparece de miconta y no se puede deshacer.')) return
+    setBusy(true)
+    setError('')
+    try {
+      await borrarMovimiento(aviso.id)
       guardado()
     } catch (err) {
       setError(message(err))
@@ -179,6 +193,9 @@ function MovimientoDialog({
             </p>
           )}
           <div className="actions">
+            <button type="button" className="secondary danger" onClick={() => void borrar()}>
+              Eliminar aviso
+            </button>
             {previa && (
               <button type="button" className="secondary" onClick={() => void quitar()}>
                 Quitar corrección
@@ -201,10 +218,12 @@ export function Movimientos({
   settings,
   saved,
   cambio,
+  cuentas = [],
 }: {
   settings: Settings
   saved: (s: Settings) => void
   cambio?: () => void
+  cuentas?: Cuenta[]
 }) {
   const [mes, setMes] = useState(today().slice(0, 7)),
     [filtro, setFiltro] = useState<FiltroMov>('todos'),
@@ -268,6 +287,7 @@ export function Movimientos({
         <ul className="fin-list mov-list">
           {lista.map((m) => {
             const [, etiqueta, tono] = tipoInfo(m.tipo)
+            const cuenta = cuentaDelMovimiento(m, cuentas)
             return (
               <li key={m.id}>
                 <button className="mov-row" onClick={() => setAbierto(m.id)}>
@@ -276,7 +296,7 @@ export function Movimientos({
                     <b>{m.comercio || resumenTexto(m)}</b>
                     <small>
                       {m.banco}
-                      {m.terminacion && ' · ' + m.terminacion}
+                      {cuenta ? ' · ' + cuenta : m.terminacion && ' · ' + m.terminacion}
                     </small>
                     <span className="fin-chips">
                       <span className={'chip ' + tono}>{etiqueta}</span>

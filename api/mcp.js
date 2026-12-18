@@ -263,6 +263,7 @@ var LECTORES = [
   // sin confirmar con avisos reales
 ];
 var OCULTO = /contenido sensible|contenido oculto|contenido de la notificaci[oó]n/i;
+var PUBLICIDAD = /\b(gana|ganas|invita|invitas|invitar|promo|promocion|descuento|descuentos|cashback|oferta|ofertas|participa|sorteo|regalo|premio|cupon|aprovecha|obten|referido|referidos|meses sin intereses)\b/;
 var CLAVES = [
   [/\b(uber eats|didi food|rappi)\b/, "Comida"],
   [/\b(oxxo|walmart|soriana|chedraui)\b/, "S\xFAper"],
@@ -320,6 +321,7 @@ function leerAviso(a) {
       categoria: l.tipo === "gasto" ? categoriaDe(comercio, cuerpo) : ""
     };
   }
+  if (PUBLICIDAD.test(normalizarTexto(`${titulo} ${cuerpo}`))) return base;
   return { ...base, tipo: "revisar", monto };
 }
 function aplicar(m, a, reglas) {

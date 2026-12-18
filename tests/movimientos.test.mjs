@@ -513,3 +513,29 @@ test('E2E: un traspaso emparejado o un pago al SAT no conserva la categoría de 
   assert.equal(r.ingresos, 0n)
   assert.deepEqual(r.porCategoria.map((c) => c.categoria), [por(avisos[3].id).categoria])
 })
+
+test('publicidad con cifra que ningún lector reconoce queda ignorada (aviso real de Mercado Pago)', () => {
+  const m = leer(
+    MP,
+    'Gana $400 por compartir💸',
+    '¡Invita a tus amigo a comprar una terminal y empieza el año ganando con Mercado Pago!💛',
+  )
+  assert.equal(m.tipo, 'ignorado')
+  assert.equal(m.monto, null)
+  assert.equal(leer(NU, 'Promoción', 'Obtén $200 de cashback en tu próxima compra').tipo, 'ignorado')
+  assert.equal(leer(BBVA, '', 'Aprovecha 12 meses sin intereses desde $1,000').tipo, 'ignorado')
+})
+
+test('la palabra de publicidad no tapa un aviso reconocido ni uno raro sin publicidad', () => {
+  // Real, de Nu: un lector lo reconoce aunque el texto dijera algo de promoción.
+  const real = leer(NU, 'Transferencia exitosa', 'Enviaste $1.37 a Yo BBVA.')
+  assert.equal(real.tipo, 'gasto')
+  assert.equal(real.medio, 'cuenta')
+  assert.equal(real.clase, 'transferencia')
+  assert.equal(real.comercio, 'Yo BBVA')
+  assert.equal(real.monto, 1370000n)
+  // Con cifra, sin lector y sin palabras de publicidad: sigue por revisar.
+  assert.equal(leer(NU, 'Movimiento', 'Se registró un cargo de $50.00').tipo, 'revisar')
+  // "abono" no es "bono" ni "regalo".
+  assert.equal(leer(BBVA, '', 'Recibiste un abono de $300.00 en tu cuenta').tipo, 'revisar')
+})

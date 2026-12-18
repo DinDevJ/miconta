@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { periodoTarjeta, aPagarEstimado, proximosPagos, bancoTarjeta } from '../src/tarjetas.ts'
+import { periodoTarjeta, aPagarEstimado, proximosPagos, bancoTarjeta, cuentaDelMovimiento } from '../src/tarjetas.ts'
 
 const M = 1000000n
 const tarjeta = (id, o = {}) => ({
@@ -224,4 +224,29 @@ test('ayudaTarjetas: pide agregar tarjeta solo si no hay; si falta corte o pago,
     ayudaTarjetas([completa, sinDias, sinPago]),
     'Completa el día de corte y de pago de BBVA Azul y MP para estimar cuánto pagar.',
   )
+})
+
+test('cuentaDelMovimiento: compra con tarjeta por terminación, o la única tarjeta del banco', () => {
+  const nuCredito = tarjeta('nc', { nombre: 'Nu crédito', terminacion: '1234' })
+  const bbva = tarjeta('bb', { nombre: 'BBVA Azul', institucion: 'BBVA Bancomer', terminacion: '9876' })
+  const cuentaNu = { id: 'cn', nombre: 'Cuenta Nu', institucion: 'Nu', tipo: 'cuenta', saldos: [] }
+  const cuentas = [nuCredito, bbva, cuentaNu]
+  assert.equal(cuentaDelMovimiento(mov({ terminacion: '1234' }), cuentas), 'Nu crédito')
+  assert.equal(cuentaDelMovimiento(mov({ terminacion: '' }), cuentas), 'Nu crédito')
+  assert.equal(cuentaDelMovimiento(mov({ terminacion: '5555' }), cuentas), 'Tarjeta 5555')
+  assert.equal(cuentaDelMovimiento(mov({ banco: 'BBVA' }), cuentas), 'BBVA Azul')
+  // Dos tarjetas Nu y el aviso sin terminación: no se adivina.
+  const dos = [...cuentas, tarjeta('n2', { nombre: 'Nu 2', terminacion: '4321' })]
+  assert.equal(cuentaDelMovimiento(mov({ terminacion: '' }), dos), 'Tarjeta')
+})
+
+test('cuentaDelMovimiento: transferencia desde la cuenta, sin tarjetas ni apartados', () => {
+  const cuentaNu = { id: 'cn', nombre: 'Cuenta Nu', institucion: 'Nu', tipo: 'cuenta', saldos: [] }
+  const cajita = { id: 'cj', nombre: 'Cajita IVA', institucion: 'Nu', tipo: 'apartado', saldos: [] }
+  const envio = mov({ medio: 'cuenta', clase: 'transferencia' })
+  assert.equal(cuentaDelMovimiento(envio, [cuentaNu, cajita, tarjeta('nc')]), 'Cuenta Nu')
+  assert.equal(cuentaDelMovimiento(envio, [cajita]), 'Cuenta')
+  assert.equal(cuentaDelMovimiento(mov({ medio: 'cuenta', banco: 'BBVA', terminacion: '0001' }), []), 'Cuenta 0001')
+  // Por revisar o ignorado: sin medio, sin cuenta.
+  assert.equal(cuentaDelMovimiento(mov({ medio: undefined, tipo: 'revisar' }), [cuentaNu]), '')
 })

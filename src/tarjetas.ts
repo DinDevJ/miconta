@@ -163,3 +163,24 @@ export function ayudaTarjetas(cuentas: Cuenta[]): string | null {
     incompletas.length === 1 ? incompletas[0] : incompletas.slice(0, -1).join(', ') + ' y ' + incompletas[incompletas.length - 1]
   return 'Completa el día de corte y de pago de ' + nombres + ' para estimar cuánto pagar.'
 }
+
+// De qué cuenta de Finanzas salió (o a cuál llegó) un movimiento, para
+// mostrarlo en la lista. La compra con tarjeta busca una tarjeta del mismo
+// banco con la misma terminación (sin terminación en el aviso, la única tarjeta
+// de ese banco); una transferencia o un pago desde la cuenta busca la única
+// cuenta de ese banco. Sin coincidencia segura dice solo «Tarjeta» o «Cuenta»;
+// sin `medio` (por revisar, ignorado) no dice nada.
+export function cuentaDelMovimiento(m: Movimiento, cuentas: Cuenta[]): string {
+  if (!m.medio) return ''
+  const tipo = m.medio === 'tarjeta' ? 'tarjeta' : 'cuenta'
+  const delBanco = cuentas.filter((c) => c.tipo === tipo && bancoTarjeta(c) === m.banco)
+  if (tipo === 'tarjeta') {
+    const t = m.terminacion
+      ? delBanco.filter((c) => c.terminacion === m.terminacion)
+      : delBanco
+    if (t.length === 1) return t[0].nombre
+    return m.terminacion ? `Tarjeta ${m.terminacion}` : 'Tarjeta'
+  }
+  if (delBanco.length === 1) return delBanco[0].nombre
+  return m.terminacion ? `Cuenta ${m.terminacion}` : 'Cuenta'
+}

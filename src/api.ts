@@ -699,6 +699,11 @@ export async function listMovimientos(month: string): Promise<Aviso[]> {
     (a, b) => b.fecha.localeCompare(a.fecha) || a.id.localeCompare(b.id),
   )
 }
+// Deletes a bank notice for good (promotions or junk the owner doesn't want to
+// keep). Row security lets only its owner do it; the phone won't resend it.
+export async function borrarMovimiento(id: string): Promise<void> {
+  await db.deleteRow({ ...movimientosTable, rowId: id })
+}
 // Saves (or, with null, removes) the user's correction and marks the notice
 // as reviewed. Applied to the stored payload, not to this tab's copy.
 export async function corregirMovimiento(

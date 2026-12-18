@@ -980,7 +980,7 @@ export function Finanzas({
         </div>
       )}
       {/* A correction also reloads the notices behind Sobres, Tarjetas and Gastos. */}
-      <Movimientos settings={settings} saved={saved} cambio={mov.recargar} />
+      <Movimientos settings={settings} saved={saved} cambio={mov.recargar} cuentas={finanzas.cuentas} />
       {editing && (
         <CuentaDialog
           finanzas={finanzas}

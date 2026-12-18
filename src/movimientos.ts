@@ -192,6 +192,12 @@ const LECTORES: Lector[] = [
 // Cuando Android oculta el contenido de la notificación.
 const OCULTO = /contenido sensible|contenido oculto|contenido de la notificaci[oó]n/i
 
+// Publicidad del banco con una cifra ("Gana $400 por compartir"): sobre el
+// título y el texto normalizados. Solo se usa si ningún lector reconoció el
+// aviso, así que nunca tapa un movimiento real reconocido.
+const PUBLICIDAD =
+  /\b(gana|ganas|invita|invitas|invitar|promo|promocion|descuento|descuentos|cashback|oferta|ofertas|participa|sorteo|regalo|premio|cupon|aprovecha|obten|referido|referidos|meses sin intereses)\b/
+
 const CLAVES: [RegExp, string][] = [
   [/\b(uber eats|didi food|rappi)\b/, 'Comida'],
   [/\b(oxxo|walmart|soriana|chedraui)\b/, 'Súper'],
@@ -254,6 +260,7 @@ export function leerAviso(a: Aviso): Movimiento {
       categoria: l.tipo === 'gasto' ? categoriaDe(comercio, cuerpo) : '',
     }
   }
+  if (PUBLICIDAD.test(normalizarTexto(`${titulo} ${cuerpo}`))) return base
   return { ...base, tipo: 'revisar', monto }
 }
 
