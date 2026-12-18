@@ -486,7 +486,12 @@ Cada tarjeta de cuenta muestra:
 
 ## Aún no verificado (decirlo al dueño)
 
-- Si Nu usa el mismo texto, "Compraste en … por $", para compras con la **tarjeta de débito**. Hoy el lector lo trata siempre como `medio 'tarjeta'`, y con una sola tarjeta Nu se lo asigna a Crédito Nu. Si el dueño compra con débito Nu, eso inflaría Debo. Se le pregunta (ver abajo) y, si aplica, se pide un aviso real de compra con débito para distinguirlos.
+- **Compras con débito Nu (el dueño confirmó el 2026-12-18 que sí compra con débito).**
+  - Hoy el lector "Compraste en … por $" no está confirmado con avisos reales. Lo trata siempre como `medio 'tarjeta'` (crédito), así que una compra con débito inflaría Debo.
+  - **Antes de construir la parte de deuda de la entrega 1** se leen un aviso real de compra con débito Nu y uno con crédito Nu. Según lo que traigan:
+    - si el texto los distingue, hay dos lectores: el de débito da `medio 'cuenta'` y `clase 'compra'`, cuenta como gasto y no toca Debo;
+    - si solo los distingue la terminación, se agrega `terminacion` (4 dígitos, opcional) también a las cuentas `tipo 'cuenta'` (la tarjeta de débito), y la compra va a la cuenta o a la tarjeta con esa terminación;
+    - si no los distingue nada, una compra de Nu sin terminación **no** suma a Debo. Queda como gasto, con la nota "No sé si fue con débito o crédito", y Debo se corrige con la siguiente captura.
 
 - Qué cifra de deuda muestran las apps de Nu, BBVA y Mercado Pago, y si incluye lo que falta de los meses sin intereses. El diseño pide la deuda **total** y el texto de ayuda lo dice. Si una app muestra otra cosa, se ajusta el texto. Se confirma con los estados de cuenta que ofreció el dueño.
 - Si Chrome en su Samsung ofrece "Instalar app" con un service worker sin `fetch`. Mi entendimiento es que ya no se exige, pero no lo he probado en su equipo. La push funciona aunque solo se agregue a la pantalla principal.
