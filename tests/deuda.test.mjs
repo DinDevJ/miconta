@@ -231,15 +231,15 @@ test('avisosParaMsi: gastos de la tarjeta en ±3 días y ±1% del monto', async 
 
 test('msiSinLigar: compra del periodo por pagar sin ligar cuyo aviso sí llegó', async () => {
   const { msiSinLigar } = await import('../src/deuda.ts')
-  // Corte 5, límite 25, hoy 18-dic: el periodo por pagar es 6-oct a 5-nov (límite 25-dic).
+  // Corte 5, límite 25, hoy 18-dic: el periodo por pagar es 6-nov a 5-dic (límite 25-dic).
   const base = { corte: 5, limite: 25 }
-  const dentro = { ...msi, id: 'a', fecha: '2026-10-20', primerMes: '2026-11' }
+  const dentro = { ...msi, id: 'a', fecha: '2026-11-20', primerMes: '2026-12' }
   const ligada = { ...dentro, id: 'b', movimientoId: 'm1' }
   const fuera = { ...msi, id: 'c', fecha: '2026-09-01', primerMes: '2026-10' }
   const t = tarjeta('t', 'BBVA', { ...base, msi: [dentro, ligada, fuera] })
   const avisos = [
-    mov({ id: 'm1', fecha: '2026-10-20', monto: units('1000') }), // ligado a 'b'
-    mov({ id: 'm2', fecha: '2026-10-21', monto: units('1000') }), // el de 'a', sin ligar
+    mov({ id: 'm1', fecha: '2026-11-20', monto: units('1000') }), // ligado a 'b'
+    mov({ id: 'm2', fecha: '2026-11-21', monto: units('1000') }), // el de 'a', sin ligar
   ]
   assert.deepEqual(msiSinLigar(t, [t], avisos, HOY).map((m) => m.id), ['a'])
   // Sin un aviso que ligar no se pide ligarlo.

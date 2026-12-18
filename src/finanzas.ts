@@ -29,6 +29,9 @@ export type Cuenta = {
   terminacion?: string
   corte?: number
   limite?: number
+  // Solo tipo 'tarjeta' nueva: mes (AAAA-MM) de su primer corte. Antes de ese
+  // corte no hay estado de cuenta anterior que pagar.
+  primerCorte?: string
   // La cuenta donde cae el dinero del negocio; solo una en todo Finanzas.
   operacion?: true
   // Solo 'cuenta' y 'apartado': % anual, mayor que 0 y hasta 100, 2 decimales.
@@ -113,12 +116,17 @@ export function cuentaError(
     if (!otras.some((o) => o.id === c.madre && o.tipo === 'cuenta'))
       return 'La cuenta madre debe ser una cuenta, no un apartado.'
   }
-  if (c.tipo !== 'tarjeta' && (c.terminacion !== undefined || c.corte !== undefined || c.limite !== undefined))
-    return 'La terminación, el corte y el límite son solo de tarjetas.'
+  if (
+    c.tipo !== 'tarjeta' &&
+    (c.terminacion !== undefined || c.corte !== undefined || c.limite !== undefined || c.primerCorte !== undefined)
+  )
+    return 'La terminación, el corte, el límite y el primer corte son solo de tarjetas.'
   if (c.terminacion !== undefined && !terminacionValida.test(c.terminacion))
     return 'La terminación debe tener 4 dígitos.'
   if (c.corte !== undefined && !diaValido(c.corte)) return 'El día de corte debe ser de 1 a 31.'
   if (c.limite !== undefined && !diaValido(c.limite)) return 'El día límite de pago debe ser de 1 a 31.'
+  if (c.primerCorte !== undefined && !mesValido.test(c.primerCorte))
+    return 'El primer corte debe ser un mes válido (AAAA-MM).'
   if (c.operacion && otras.some((o) => o.operacion)) return 'Solo una cuenta puede ser la de operación.'
   if (c.rendimiento !== undefined) {
     if (c.tipo === 'tarjeta') return 'El rendimiento es solo de cuentas y apartados.'
@@ -226,6 +234,7 @@ export function readFinanzas(value: unknown): Finanzas {
       if (typeof r.terminacion === 'string' && terminacionValida.test(r.terminacion)) c.terminacion = r.terminacion
       if (diaValido(r.corte)) c.corte = r.corte
       if (diaValido(r.limite)) c.limite = r.limite
+      if (typeof r.primerCorte === 'string' && mesValido.test(r.primerCorte)) c.primerCorte = r.primerCorte
       const msi = readMsi(r.msi)
       if (msi.length) c.msi = msi
     } else if (rendimientoValido(r.rendimiento)) c.rendimiento = r.rendimiento
@@ -336,6 +345,7 @@ export function conCuenta(f: Finanzas, id: string, datos: DatosCuenta): Finanzas
     if (datos.terminacion !== undefined) limpia.terminacion = datos.terminacion
     if (datos.corte !== undefined) limpia.corte = datos.corte
     if (datos.limite !== undefined) limpia.limite = datos.limite
+    if (datos.primerCorte !== undefined) limpia.primerCorte = datos.primerCorte
   }
   if (datos.operacion === true) limpia.operacion = true
   if (datos.tipo !== 'tarjeta' && datos.rendimiento !== undefined) limpia.rendimiento = datos.rendimiento

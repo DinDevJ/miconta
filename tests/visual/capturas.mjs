@@ -258,6 +258,28 @@ async function revisarSaldos(page, archivo, problemas) {
   else console.log(`ok ${archivo} (saldo guardado)`)
 }
 
+// La tarjeta nueva dice su primer corte en la lista y su formulario tiene el
+// campo «Primer corte»: captura el diálogo y lo cierra sin guardar.
+async function revisarTarjetaNueva(page, archivo, problemas) {
+  const fila = page.locator('.fin-row').filter({ hasText: 'Mercado Pago Demo' }).first()
+  const texto = await fila.innerText().catch(() => '')
+  if (!/primer corte [a-z]{3} \d{4}/.test(texto)) problemas.push('Mercado Pago Demo no dice su primer corte: ' + texto.replace(/\s+/g, ' '))
+  try {
+    await page.getByRole('button', { name: 'Editar Mercado Pago Demo' }).click({ timeout: 5000 })
+    const dialogo = page.getByRole('dialog', { name: 'Editar cuenta' })
+    await dialogo.waitFor({ timeout: 5000 })
+    const campo = dialogo.getByLabel(/^Primer corte/)
+    if (!(await campo.inputValue()).match(/^\d{4}-\d{2}$/)) problemas.push('El formulario no trae el primer corte de Mercado Pago Demo')
+    await page.waitForTimeout(300)
+    await page.screenshot({ path: archivo })
+    await dialogo.getByRole('button', { name: 'Cancelar' }).click()
+    await dialogo.waitFor({ state: 'hidden', timeout: 5000 })
+    console.log(`ok ${archivo}`)
+  } catch (e) {
+    problemas.push('no se pudo abrir el formulario de Mercado Pago Demo: ' + String(e.message).split('\n')[0])
+  }
+}
+
 // Finanzas debe mostrar Movimientos, Tarjetas, Sobres y la gráfica por categoría,
 // con los avisos falsos ya leídos (nada en «Cargando» ni en error).
 async function revisarFinanzasAvisos(page, problemas) {
@@ -590,6 +612,7 @@ try {
         }
         if (vista === 'configuracion') await revisarConfiguracion(page, problemas, join(salida, `configuracion-${tema}-${tam}`))
         if (vista !== 'finanzas') await revisarDesborde(page, problemas)
+        if (vista === 'finanzas') await revisarTarjetaNueva(page, join(salida, `finanzas-tarjeta-${tema}-${tam}.png`), problemas)
         if (vista === 'finanzas') await revisarSaldos(page, join(salida, `finanzas-saldos-${tema}-${tam}.png`), problemas)
         // Gráficas del mes: en móvil están plegadas; hay que abrirlas y esperar a Recharts.
         if (vista === 'mensual') {

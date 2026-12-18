@@ -26,6 +26,11 @@ export function mesesRecientes(n, hoy = new Date()) {
   return lista.reverse()
 }
 
+function mesSiguiente(hoy) {
+  const d = new Date(Date.UTC(hoy.getUTCFullYear(), hoy.getUTCMonth() + 1, 1))
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`
+}
+
 // Líneas y cuentas genéricas: nada del dueño real.
 export function preferencias(hoy = new Date()) {
   const [m1, m2, m3] = mesesRecientes(3, hoy)
@@ -62,6 +67,8 @@ export function preferencias(hoy = new Date()) {
           ],
         },
         { id: 'tarjeta-nu-demo', nombre: 'Nu Demo', institucion: 'Nu', tipo: 'tarjeta', terminacion: '1111', corte: 20, limite: 10, saldos: [] },
+        // Tarjeta nueva con límite mayor que el corte (se paga el mismo mes) y su primer corte el mes que entra.
+        { id: 'tarjeta-mp-demo', nombre: 'Mercado Pago Demo', institucion: 'Mercado Pago', tipo: 'tarjeta', corte: 7, limite: 18, primerCorte: mesSiguiente(hoy), saldos: [] },
       ],
       reparto: [
         { cuentaId: 'cajita-demo', porcentaje: 15 },

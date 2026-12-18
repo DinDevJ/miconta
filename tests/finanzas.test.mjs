@@ -661,3 +661,38 @@ test('esCajitaNu por institución propia o por madre Nu; madreDe cae en la únic
   assert.equal(esCajitaNu(hijaBanco, [banco, hijaBanco]), false)
   assert.equal(madreDe(hijaBanco, [banco, hijaBanco]), banco)
 })
+
+// ---- Primer corte de una tarjeta nueva
+test('cuentaError: el primer corte es solo de tarjetas y debe ser AAAA-MM', () => {
+  const t = { nombre: 'MP', institucion: 'Mercado Pago', tipo: 'tarjeta', corte: 7, limite: 18 }
+  assert.equal(cuentaError({ ...t, primerCorte: '2027-01' }, []), null)
+  assert.equal(
+    cuentaError({ nombre: 'Cajita', institucion: 'Nu', tipo: 'apartado', primerCorte: '2027-01' }, []),
+    'La terminación, el corte, el límite y el primer corte son solo de tarjetas.',
+  )
+  for (const malo of ['2027-13', '27-01', '2027-1', ''])
+    assert.equal(cuentaError({ ...t, primerCorte: malo }, []), 'El primer corte debe ser un mes válido (AAAA-MM).', malo)
+})
+
+test('readFinanzas conserva un primer corte válido y descarta el malo sin perder la tarjeta', () => {
+  const f = readFinanzas({
+    cuentas: [
+      { ...cuenta('t', { tipo: 'tarjeta' }), corte: 7, limite: 18, primerCorte: '2027-01' },
+      { ...cuenta('u', { tipo: 'tarjeta' }), corte: 7, limite: 18, primerCorte: '2027-13' },
+      { ...cuenta('v'), primerCorte: '2027-01' },
+    ],
+  })
+  assert.deepEqual(f.cuentas.map((c) => c.id), ['t', 'u', 'v'])
+  assert.equal(f.cuentas[0].primerCorte, '2027-01')
+  assert.equal('primerCorte' in f.cuentas[1], false)
+  assert.equal(f.cuentas[1].corte, 7)
+  assert.equal('primerCorte' in f.cuentas[2], false)
+})
+
+test('conCuenta guarda el primer corte de una tarjeta y lo descarta al cambiarla a cuenta', () => {
+  const f = conCuenta({ cuentas: [] }, 't', datos({ tipo: 'tarjeta', corte: 7, limite: 18, primerCorte: '2027-01' }))
+  assert.equal(f.cuentas[0].primerCorte, '2027-01')
+  assert.equal('primerCorte' in editarCuenta(f, 't', datos({ tipo: 'tarjeta', corte: 7, limite: 18 })).cuentas[0], false)
+  assert.equal('primerCorte' in editarCuenta(f, 't', datos({ tipo: 'cuenta', primerCorte: '2027-01' })).cuentas[0], false)
+  assert.throws(() => conCuenta({ cuentas: [] }, 't', datos({ tipo: 'tarjeta', primerCorte: '2027-13' })), /primer corte/)
+})

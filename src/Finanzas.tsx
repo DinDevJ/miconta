@@ -50,7 +50,7 @@ import { estimados, type Estimado } from './rendimiento'
 import { comparacionMotivo, esProvisional, moneyOr } from './saldo'
 import type { Settings } from './settings'
 import { cargaSobres, chipVencimiento, mensajeAvisos, pagosVisibles, sobresDelMes } from './sobres'
-import { ayudaTarjetas, type proximosPagos } from './tarjetas'
+import { ayudaTarjetas, notaPrimerCorte, type proximosPagos } from './tarjetas'
 import { useMovimientosRango } from './useMovimientos'
 import { useProximoPago } from './useProximoPago'
 
@@ -162,6 +162,7 @@ function CuentaDialog({
           terminacion: cuenta.terminacion,
           corte: cuenta.corte,
           limite: cuenta.limite,
+          primerCorte: cuenta.primerCorte,
           operacion: cuenta.operacion,
           rendimiento: cuenta.rendimiento,
         }
@@ -236,6 +237,7 @@ function CuentaDialog({
                     terminacion: tarjeta ? datos.terminacion : undefined,
                     corte: tarjeta ? datos.corte : undefined,
                     limite: tarjeta ? datos.limite : undefined,
+                    primerCorte: tarjeta ? datos.primerCorte : undefined,
                     impuestos: tarjeta ? undefined : datos.impuestos,
                     operacion: tarjeta ? undefined : datos.operacion,
                   })
@@ -296,9 +298,23 @@ function CuentaDialog({
                 />
               </label>
               <small className="help">
-                El día límite cae en el mes siguiente al corte. Con la terminación
+                El día límite es el primero después del corte: el mismo mes si es
+                mayor que el día de corte; si no, el mes siguiente. Con la terminación
                 se reconocen los avisos de esta tarjeta.
               </small>
+              <label className="fin-primer-corte">
+                Primer corte (solo si la tarjeta es nueva)
+                <input
+                  type="month"
+                  placeholder="AAAA-MM"
+                  value={datos.primerCorte ?? ''}
+                  onChange={(e) => change({ primerCorte: e.target.value || undefined })}
+                />
+                <small className="help">
+                  El mes de su primer estado de cuenta. Antes de ese corte, miconta no te
+                  pide pagar.
+                </small>
+              </label>
             </div>
           )}
           {datos.tipo !== 'tarjeta' && (
@@ -931,7 +947,7 @@ export function Finanzas({
           <small>
             {c.institucion && c.institucion + ' · '}
             {c.tipo === 'tarjeta'
-              ? 'Corte día ' + (c.corte ?? '—') + ' · pago día ' + (c.limite ?? '—')
+              ? 'Corte día ' + (c.corte ?? '—') + ' · pago día ' + (c.limite ?? '—') + notaPrimerCorte(c, hoy)
               : ultimo
                 ? monthLabel(ultimo.mes) + ', capturado el ' + fullDate(ultimo.fecha)
                 : 'Sin saldo todavía'}

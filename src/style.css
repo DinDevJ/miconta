@@ -2915,7 +2915,8 @@ dialog .modal-head h2 {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
-.fin-tarjeta .help {
+.fin-tarjeta .help,
+.fin-tarjeta .fin-primer-corte {
   grid-column: 1 / -1;
 }
 .tarjetas,
