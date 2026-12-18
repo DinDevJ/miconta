@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { ChevronLeft, ChevronRight, Smartphone } from 'lucide-react'
+import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type ReactNode } from 'react'
+import { ChevronLeft, ChevronRight, Smartphone, Trash2 } from 'lucide-react'
 import { borrarMovimiento, corregirMovimiento, saveReglas } from './api'
 import { fullDate } from './inicio'
 import { Modal } from './ImportDialog'
@@ -24,6 +24,7 @@ import type { Cuenta } from './finanzas'
 import { cajitasNu } from './cajitas'
 import { RespuestaCajita } from './PendientesCajita'
 import { cuentaDelMovimiento, pagosDeTarjeta } from './tarjetas'
+import { abiertaAlSoltar, decidirGesto, esTactil, posicion, sePuedeDeslizar } from './deslizar'
 import { useMovimientos } from './useMovimientos'
 
 const FILTROS: [FiltroMov, string][] = [
@@ -253,6 +254,107 @@ function MovimientoDialog({
   )
 }
 
+// Una fila de aviso ignorado: con el dedo se desliza a la izquierda y deja ver
+// «Eliminar» detrás (`deslizar.ts`). La fila se mueve con la variable CSS
+// `--desliz` por CSSOM (la CSP no permite el atributo `style`). Con mouse o
+// teclado se porta como cualquier fila; el detalle sigue teniendo «Eliminar aviso».
+function FilaDeslizable({
+  titulo,
+  abierta,
+  borrando,
+  abrir,
+  cerrar,
+  borrar,
+  detalle,
+  children,
+}: {
+  titulo: string
+  abierta: boolean
+  borrando: boolean
+  abrir: () => void
+  cerrar: () => void
+  borrar: () => void
+  detalle: () => void
+  children: ReactNode
+}) {
+  const fila = useRef<HTMLButtonElement>(null)
+  const gesto = useRef<{ id: number; x: number; y: number; eje: 'horizontal' | 'vertical' | null; dx: number } | null>(null)
+  // Un deslizamiento no abre el detalle: se ignora el clic que pueda seguirle.
+  const deslizo = useRef(false)
+  const [arrastrando, setArrastrando] = useState(false)
+  const mover = (px: number | null) => {
+    if (px === null) fila.current?.style.removeProperty('--desliz')
+    else fila.current?.style.setProperty('--desliz', px + 'px')
+  }
+  const soltar = (e: PointerEvent<HTMLButtonElement>, cancelado: boolean) => {
+    const g = gesto.current
+    if (!g || g.id !== e.pointerId) return
+    gesto.current = null
+    if (g.eje !== 'horizontal') return
+    deslizo.current = true
+    setArrastrando(false)
+    mover(null)
+    if (!cancelado && abiertaAlSoltar(g.dx, abierta)) abrir()
+    else if (!cancelado || !abierta) cerrar()
+  }
+  return (
+    <li className={'mov-item deslizable' + (abierta ? ' abierta' : '') + (arrastrando ? ' arrastrando' : '')}>
+      <button
+        type="button"
+        className="mov-borrar"
+        aria-label={'Eliminar aviso ' + titulo}
+        hidden={!abierta && !arrastrando}
+        tabIndex={abierta ? 0 : -1}
+        disabled={borrando}
+        onClick={borrar}
+      >
+        <Trash2 size={18} aria-hidden="true" />
+        Eliminar
+      </button>
+      <button
+        ref={fila}
+        type="button"
+        className="mov-row"
+        onPointerDown={(e) => {
+          deslizo.current = false
+          if (!esTactil(e.pointerType, matchMedia('(pointer: coarse)').matches)) return
+          gesto.current = { id: e.pointerId, x: e.clientX, y: e.clientY, eje: null, dx: 0 }
+        }}
+        onPointerMove={(e) => {
+          const g = gesto.current
+          if (!g || g.id !== e.pointerId) return
+          const dx = e.clientX - g.x
+          if (g.eje === null) {
+            g.eje = decidirGesto(dx, e.clientY - g.y)
+            if (g.eje === null) return
+            // Más vertical que horizontal: es scroll, la fila no se mueve.
+            if (g.eje === 'vertical') {
+              gesto.current = null
+              return
+            }
+            setArrastrando(true)
+            e.currentTarget.setPointerCapture?.(e.pointerId)
+          }
+          g.dx = dx
+          mover(posicion(dx, abierta))
+        }}
+        onPointerUp={(e) => soltar(e, false)}
+        onPointerCancel={(e) => soltar(e, true)}
+        onClick={() => {
+          if (deslizo.current) {
+            deslizo.current = false
+            return
+          }
+          if (abierta) cerrar()
+          else detalle()
+        }}
+      >
+        {children}
+      </button>
+    </li>
+  )
+}
+
 // The month's bank notices from the phone, read as movements. `cambio` runs
 // after a correction so the page can reload what it derives from them.
 export function Movimientos({
@@ -271,12 +373,60 @@ export function Movimientos({
 }) {
   const [mes, setMes] = useState(today().slice(0, 7)),
     [filtro, setFiltro] = useState<FiltroMov>('todos'),
-    [abierto, setAbierto] = useState<string | null>(null)
+    [abierto, setAbierto] = useState<string | null>(null),
+    // La fila deslizada (solo una a la vez) y el aviso que se está eliminando.
+    [deslizada, setDeslizada] = useState<string | null>(null),
+    [borrando, setBorrando] = useState<string | null>(null),
+    [errorBorrar, setErrorBorrar] = useState('')
   const { state, error, avisos, movimientos, recargar } = useMovimientos(mes, settings)
   useEffect(() => {
     if (recarga > 0) recargar()
     // Solo al cambiar la señal: `recargar` es una función nueva en cada render.
   }, [recarga])
+  // Con una fila abierta, un toque fuera de ella (o Escape) la cierra; un
+  // toque en otra fila de la lista solo cierra, no abre su detalle.
+  useEffect(() => {
+    if (!deslizada) return
+    const toque = (e: MouseEvent) => {
+      const el = e.target instanceof Element ? e.target : null
+      if (el?.closest('.mov-item.abierta')) return
+      setDeslizada(null)
+      if (el?.closest('.mov-list')) {
+        e.preventDefault()
+        e.stopPropagation()
+      }
+    }
+    const tecla = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDeslizada(null)
+    }
+    document.addEventListener('click', toque, true)
+    document.addEventListener('keydown', tecla)
+    return () => {
+      document.removeEventListener('click', toque, true)
+      document.removeEventListener('keydown', tecla)
+    }
+  }, [deslizada])
+  // Tras guardar, corregir o eliminar un aviso: se recarga la lista y lo que
+  // la página deriva de ella.
+  const trasCambio = () => {
+    recargar()
+    cambio?.()
+  }
+  // Deslizar y tocar «Eliminar» ya es la confirmación: sin `confirm()`.
+  async function borrarDeslizada(id: string) {
+    setBorrando(id)
+    setErrorBorrar('')
+    try {
+      await borrarMovimiento(id)
+      setDeslizada(null)
+      trasCambio()
+    } catch (err) {
+      setDeslizada(null)
+      setErrorBorrar(message(err))
+    } finally {
+      setBorrando(null)
+    }
+  }
   const lista = filtrarMovimientos(movimientos, filtro)
   // Los pagos de tarjeta del mes, para decir de qué cuenta a qué tarjeta.
   const pagos = pagosDeTarjeta(movimientos, cuentas)
@@ -318,6 +468,11 @@ export function Movimientos({
           </button>
         ))}
       </div>
+      {errorBorrar && (
+        <p role="alert" className="error">
+          {errorBorrar}
+        </p>
+      )}
       {state === 'cargando' ? (
         <p className="quiet">Cargando movimientos…</p>
       ) : state === 'error' ? (
@@ -338,30 +493,49 @@ export function Movimientos({
           {lista.map((m) => {
             const [, etiqueta, tono] = tipoInfo(m.tipo)
             const cuenta = cuentaDelMovimiento(m, cuentas, pagos)
-            return (
+            const titulo = m.comercio || resumenTexto(m)
+            const contenido = (
+              <>
+                <span className="mov-fecha">
+                  {fullDate(m.fecha)}
+                  {m.hora && <span className="mov-hora num">{m.hora}</span>}
+                </span>
+                <span className="mov-que">
+                  <b>{titulo}</b>
+                  <small>
+                    {m.banco}
+                    {cuenta ? ' · ' + cuenta : m.terminacion && ' · ' + m.terminacion}
+                  </small>
+                  <span className="fin-chips">
+                    <span className={'chip ' + tono}>
+                      {etiqueta}
+                      {m.tipo === 'cajita' && m.monto === null && !m.enSaldo && ' · falta monto'}
+                    </span>
+                    {m.categoria && <span className="chip plain">{m.categoria}</span>}
+                  </span>
+                </span>
+                <b className="num mov-monto">
+                  {m.monto === null ? '—' : money(m.monto, 'MXN')}
+                </b>
+              </>
+            )
+            return sePuedeDeslizar(m) ? (
+              <FilaDeslizable
+                key={m.id}
+                titulo={titulo}
+                abierta={deslizada === m.id}
+                borrando={borrando === m.id}
+                abrir={() => setDeslizada(m.id)}
+                cerrar={() => setDeslizada((d) => (d === m.id ? null : d))}
+                borrar={() => void borrarDeslizada(m.id)}
+                detalle={() => setAbierto(m.id)}
+              >
+                {contenido}
+              </FilaDeslizable>
+            ) : (
               <li key={m.id}>
                 <button className="mov-row" onClick={() => setAbierto(m.id)}>
-                  <span className="mov-fecha">
-                    {fullDate(m.fecha)}
-                    {m.hora && <span className="mov-hora num">{m.hora}</span>}
-                  </span>
-                  <span className="mov-que">
-                    <b>{m.comercio || resumenTexto(m)}</b>
-                    <small>
-                      {m.banco}
-                      {cuenta ? ' · ' + cuenta : m.terminacion && ' · ' + m.terminacion}
-                    </small>
-                    <span className="fin-chips">
-                      <span className={'chip ' + tono}>
-                        {etiqueta}
-                        {m.tipo === 'cajita' && m.monto === null && !m.enSaldo && ' · falta monto'}
-                      </span>
-                      {m.categoria && <span className="chip plain">{m.categoria}</span>}
-                    </span>
-                  </span>
-                  <b className="num mov-monto">
-                    {m.monto === null ? '—' : money(m.monto, 'MXN')}
-                  </b>
+                  {contenido}
                 </button>
               </li>
             )
@@ -376,8 +550,7 @@ export function Movimientos({
           close={() => setAbierto(null)}
           guardado={() => {
             setAbierto(null)
-            recargar()
-            cambio?.()
+            trasCambio()
           }}
           reglaGuardada={saved}
         />

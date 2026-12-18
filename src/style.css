@@ -3214,6 +3214,57 @@ dialog .modal-head h2 {
 .mov-row:hover {
   background: var(--surface-2);
 }
+/* Un aviso ignorado se desliza a la izquierda con el dedo y deja ver
+   «Eliminar» detrás (Movimientos.tsx, deslizar.ts). La fila se mueve con
+   --desliz, que el gesto pone por CSSOM; abierta, se queda en -88 px (el
+   ancho del botón, ANCHO_BORRAR). */
+.mov-item {
+  position: relative;
+  overflow: hidden;
+}
+.mov-item.deslizable > .mov-row,
+.mov-item.deslizable > .mov-row:active:not(:disabled) {
+  position: relative;
+  background: var(--surface);
+  touch-action: pan-y;
+  transform: translateX(var(--desliz, 0));
+  transition:
+    transform 180ms var(--ease-out),
+    background-color 140ms ease;
+}
+.mov-item.deslizable > .mov-row:hover {
+  background: var(--surface-2);
+}
+.mov-item.abierta > .mov-row {
+  --desliz: -88px;
+}
+.mov-item.arrastrando > .mov-row,
+.mov-item.arrastrando > .mov-row:active:not(:disabled) {
+  transition: none;
+}
+.mov-borrar {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 88px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 4px;
+  border-radius: 0;
+  background: var(--bad);
+  color: var(--surface);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.mov-borrar[hidden] {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mov-item.deslizable > .mov-row,
+  .mov-item.deslizable > .mov-row:active:not(:disabled) {
+    transition: none;
+  }
+}
 .mov-fecha {
   color: var(--ink-2);
   font-size: 0.85rem;

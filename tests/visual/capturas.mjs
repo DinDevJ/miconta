@@ -12,6 +12,9 @@
 // `pendiente` abre el enlace de la notificación (`/?pendiente=<id>`) sin sesión,
 // inicia sesión y comprueba que el formulario de ese aviso de cajita tiene el foco;
 // `pendiente-registrado` abre el de un aviso ya respondido.
+// `movimientos` (solo móvil, 390 px, táctil): desliza con el dedo un aviso
+// ignorado en Movimientos, captura la fila abierta con «Eliminar», revisa que
+// un gasto no se desliza y elimina el aviso (también con el borrado fallando).
 // Falla (código ≠ 0) si la consola registra una violación de CSP o un error.
 import { createServer } from 'node:http'
 import { spawnSync } from 'node:child_process'
@@ -111,7 +114,7 @@ const servidor = createServer((req, res) => {
 await new Promise((ok) => servidor.listen(0, '127.0.0.1', ok))
 const origen = `http://127.0.0.1:${servidor.address().port}`
 
-const vistas = ['acceso', 'inicio', 'mensual', 'anual', 'finanzas', 'configuracion', 'pendiente', 'pendiente-registrado']
+const vistas = ['acceso', 'inicio', 'mensual', 'anual', 'finanzas', 'configuracion', 'pendiente', 'pendiente-registrado', 'movimientos']
 const elegidas = modoCifras ? [] : pedidas.length ? pedidas.flatMap((p) => p.split(',').filter(Boolean)) : vistas
 for (const v of elegidas) if (!vistas.includes(v)) throw new Error(`Vista desconocida: ${v}`)
 const temas = ['claro', 'oscuro']
@@ -148,6 +151,7 @@ function consulta(url, tabla) {
 }
 
 const FALLA_AVISOS = 'Falla simulada de avisos.'
+const FALLA_BORRADO = 'Falla simulada al eliminar el aviso.'
 
 // `fallarAvisos`: la lista de avisos (GET .../movimientos/rows) responde 500.
 async function simular(page, sesion, { fallarAvisos = false } = {}) {
@@ -158,6 +162,9 @@ async function simular(page, sesion, { fallarAvisos = false } = {}) {
   // `quitarCajitas()` borra las cajitas de Nu (apartados de Cuenta Demo) de lo guardado.
   const estado = {
     patchesMovimientos: 0,
+    deletesMovimientos: 0,
+    // Con true, DELETE .../movimientos/rows/<id> responde 500.
+    fallarBorrado: false,
     prefs: () => prefs,
     quitarCajitas: () => {
       prefs = { ...prefs, finanzas: { ...prefs.finanzas, cuentas: prefs.finanzas.cuentas.filter((c) => !(c.tipo === 'apartado' && c.madre === 'cuenta-demo')) } }
@@ -227,6 +234,12 @@ async function simular(page, sesion, { fallarAvisos = false } = {}) {
         Object.assign(fila, req.postDataJSON().data, { $updatedAt: ahora })
         estado.patchesMovimientos++
         return json(route, 200, fila)
+      }
+      if (metodo === 'DELETE' && fila) {
+        if (estado.fallarBorrado) return json(route, 500, { message: FALLA_BORRADO, code: 500, type: 'general_unknown' })
+        movs.splice(movs.indexOf(fila), 1)
+        estado.deletesMovimientos++
+        return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': origen, 'access-control-allow-credentials': 'true' } })
       }
     }
     if (/\/(functions|storage)\//.test(ruta)) return json(route, 404, { message: 'No simulado', code: 404 })
@@ -543,6 +556,157 @@ async function revisarCajitaSinCajitas(page, estado, archivo, problemas) {
   }
 }
 
+// Un dedo de `desde` a `hasta` (px de la ventana) con eventos táctiles reales
+// de Chromium (CDP): el navegador los convierte en pointer events `touch` y
+// respeta `touch-action`.
+async function dedo(cdp, desde, hasta, pasos = 10) {
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: desde.x, y: desde.y }] })
+  for (let i = 1; i <= pasos; i++) {
+    const x = desde.x + ((hasta.x - desde.x) * i) / pasos
+    const y = desde.y + ((hasta.y - desde.y) * i) / pasos
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y }] })
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+}
+
+// Movimientos en móvil táctil (390 px, claro y oscuro): un aviso ignorado se
+// desliza a la izquierda y deja ver «Eliminar»; un gasto no se desliza; un
+// deslizamiento vertical no la abre; tocar la fila cerrada abre el detalle;
+// «Eliminar» con el borrado fallando muestra el error y la fila vuelve; sin
+// falla, borra el aviso (DELETE) y la fila desaparece. Devuelve los fallos.
+async function revisarDeslizar() {
+  let malos = 0
+  for (const tema of temas) {
+    const ctx = await navegador.newContext({
+      viewport: tamanos.movil,
+      deviceScaleFactor: 1,
+      hasTouch: true,
+      isMobile: true,
+      colorScheme: tema === 'claro' ? 'light' : 'dark',
+      locale: 'es-MX',
+    })
+    const page = await ctx.newPage()
+    const problemas = []
+    page.on('console', (m) => {
+      // El 500 simulado del borrado se registra como error de red: es esperado.
+      if (m.type() === 'error' && !/status of 500/.test(m.text())) problemas.push(`console.error: ${m.text()}`)
+      else if (/content security policy/i.test(m.text())) problemas.push(`CSP: ${m.text()}`)
+    })
+    page.on('pageerror', (e) => problemas.push(`pageerror: ${e.message}`))
+    const estado = await simular(page, true)
+    const base = join(salida, `movimientos-deslizar-${tema}-movil`)
+    try {
+      await abrir(page, 'finanzas')
+      const cdp = await ctx.newCDPSession(page)
+      const seccion = page.locator('section[aria-labelledby="fin-movimientos"]')
+      const ignorado = seccion.locator('li.mov-item.deslizable').filter({ has: page.locator('.chip', { hasText: /^Ignorado$/ }) }).first()
+      await ignorado.waitFor({ timeout: 10000 })
+      const titulo = (await ignorado.locator('.mov-que b').innerText()).trim()
+      const borrar = ignorado.getByRole('button', { name: 'Eliminar aviso ' + titulo })
+      const dialogo = page.getByRole('dialog', { name: 'Movimiento' })
+      const caja = async (loc) => {
+        await loc.scrollIntoViewIfNeeded()
+        await page.waitForTimeout(150)
+        const b = await loc.boundingBox()
+        return { x: b.x + b.width * 0.7, y: b.y + b.height / 2 }
+      }
+      const abierta = () => ignorado.evaluate((li) => li.classList.contains('abierta'))
+
+      // Solo los ignorados se deslizan: ningún gasto tiene botón ni clase.
+      const gasto = seccion.locator('li').filter({ has: page.locator('.chip', { hasText: /^Gasto$/ }) }).first()
+      if (await gasto.locator('.mov-borrar').count()) problemas.push('una fila de gasto tiene botón «Eliminar» para deslizar')
+      const g = await caja(gasto)
+      await dedo(cdp, g, { x: g.x - 150, y: g.y })
+      await page.waitForTimeout(300)
+      const movido = await gasto.locator('.mov-row').evaluate((b) => getComputedStyle(b).transform)
+      if (movido !== 'none') problemas.push(`una fila de gasto se movió al deslizarla (transform ${movido})`)
+      if (await dialogo.count()) {
+        problemas.push('deslizar una fila de gasto abrió su detalle')
+        await page.keyboard.press('Escape')
+      }
+
+      // Cerrada, el botón no se ve ni se alcanza con el teclado.
+      if (await borrar.isVisible()) problemas.push('el botón «Eliminar» se ve con la fila cerrada')
+
+      // Un deslizamiento vertical (scroll) no la abre.
+      const p = await caja(ignorado)
+      await dedo(cdp, p, { x: p.x - 8, y: p.y - 120 })
+      await page.waitForTimeout(300)
+      if (await abierta()) problemas.push('un deslizamiento vertical abrió la fila')
+      if (await dialogo.count()) {
+        problemas.push('un deslizamiento vertical abrió el detalle')
+        await page.keyboard.press('Escape')
+      }
+
+      // Menos del umbral: regresa.
+      let q = await caja(ignorado)
+      await dedo(cdp, q, { x: q.x - 40, y: q.y })
+      await page.waitForTimeout(300)
+      if (await abierta()) problemas.push('deslizar 40 px (menos de 72) dejó la fila abierta')
+
+      // Más del umbral: queda abierta con «Eliminar» y no abre el detalle.
+      q = await caja(ignorado)
+      await dedo(cdp, q, { x: q.x - 130, y: q.y + 4 })
+      await page.waitForTimeout(400)
+      if (!(await abierta())) problemas.push('deslizar 130 px a la izquierda no abrió la fila')
+      if (await dialogo.count()) problemas.push('deslizar la fila abrió su detalle')
+      if (!(await borrar.isVisible())) problemas.push(`no se ve el botón «Eliminar aviso ${titulo}» con la fila abierta`)
+      const mov = await ignorado.locator('.mov-row').evaluate((b) => new DOMMatrix(getComputedStyle(b).transform).m41)
+      if (Math.round(mov) !== -88) problemas.push(`la fila abierta se movió ${mov} px (se esperaban -88)`)
+      await ignorado.screenshot({ path: `${base}-fila.png` })
+      await page.screenshot({ path: `${base}.png` })
+
+      // Un toque fuera la cierra sin abrir otro detalle.
+      await seccion.locator('h2#fin-movimientos').tap()
+      await page.waitForTimeout(300)
+      if (await abierta()) problemas.push('un toque fuera no cerró la fila')
+
+      // Tocar la fila cerrada abre el detalle, como siempre.
+      await ignorado.locator('.mov-row').tap()
+      if (!(await dialogo.waitFor({ timeout: 4000 }).then(() => true, () => false))) problemas.push('tocar la fila cerrada no abrió el detalle')
+      else {
+        await dialogo.getByRole('button', { name: 'Cancelar' }).click()
+        await dialogo.waitFor({ state: 'hidden', timeout: 4000 })
+      }
+
+      // «Eliminar» con el borrado fallando: error a la vista y la fila vuelve.
+      q = await caja(ignorado)
+      await dedo(cdp, q, { x: q.x - 130, y: q.y })
+      await page.waitForTimeout(400)
+      estado.fallarBorrado = true
+      await borrar.tap()
+      const error = seccion.getByRole('alert').filter({ hasText: FALLA_BORRADO })
+      if (!(await error.waitFor({ timeout: 5000 }).then(() => true, () => false))) problemas.push('si falla el borrado, no se muestra el error')
+      await page.waitForTimeout(300)
+      if (await abierta()) problemas.push('si falla el borrado, la fila no regresa')
+      if (estado.deletesMovimientos !== 0) problemas.push('el borrado fallido contó como borrado')
+
+      // Sin falla: borra el aviso sin confirm() y la fila desaparece.
+      estado.fallarBorrado = false
+      page.on('dialog', (d) => {
+        problemas.push(`eliminar deslizando pidió confirmación: «${d.message()}»`)
+        void d.dismiss()
+      })
+      q = await caja(ignorado)
+      await dedo(cdp, q, { x: q.x - 130, y: q.y })
+      await page.waitForTimeout(400)
+      await borrar.tap()
+      const fuera = await seccion.locator('.mov-que b', { hasText: titulo }).waitFor({ state: 'detached', timeout: 5000 }).then(() => true, () => false)
+      if (!fuera) problemas.push('tras eliminar deslizando, el aviso sigue en la lista')
+      if (estado.deletesMovimientos !== 1) problemas.push(`eliminar deslizando hizo ${estado.deletesMovimientos} DELETE (se esperaba 1)`)
+      if (await error.count()) problemas.push('el error del borrado fallido sigue a la vista tras borrar bien')
+    } catch (e) {
+      problemas.push('no se pudo revisar el deslizamiento: ' + String(e.message).split('\n')[0])
+    }
+    if (problemas.length) {
+      malos++
+      console.error(`FALLO movimientos-deslizar-${tema}-movil:\n  ${problemas.join('\n  ')}`)
+    } else console.log(`ok ${base}.png`)
+    await ctx.close()
+  }
+  return malos
+}
+
 // Configuración trae las dos secciones de token nuevas, cada una con su botón,
 // sus pasos y (avisos) el último aviso por banco con fecha larga; cada sección
 // se captura aparte en `configuracion-<tema>-<tamaño>-<sección>.png`.
@@ -772,6 +936,8 @@ try {
     await ctx.close()
   }
   for (const vista of elegidas) {
+    // Movimientos táctil va aparte (`revisarDeslizar`): otro contexto, solo móvil.
+    if (vista === 'movimientos') continue
     for (const tema of temas) {
       for (const [tam, viewport] of Object.entries(tamanos)) {
         const ctx = await navegador.newContext({
@@ -862,6 +1028,7 @@ try {
       }
     }
   }
+  if (elegidas.includes('movimientos')) fallos += await revisarDeslizar()
   const vistasFalla = elegidas.filter((v) => ['inicio', 'finanzas', 'configuracion'].includes(v))
   if (vistasFalla.length) await revisarFallas(vistasFalla)
 } finally {
