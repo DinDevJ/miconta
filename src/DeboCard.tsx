@@ -23,8 +23,8 @@ type PagoVisible = Omit<ReturnType<typeof proximosPagos>[number], 'monto' | 'avi
   avisos: number | null
 }
 
-// Lo que se paga de tarjetas en el mes más próximo con pagos (no la deuda
-// total, que incluye las compras a meses que faltan) y, abajo, los pagos
+// Lo que se paga de tarjetas en el mes más próximo con pagos, por el mes del
+// corte (no la deuda total, que incluye las compras a meses que faltan) y, abajo, los pagos
 // siguientes de cada tarjeta. Recibe los pagos de `pagosParaElMes` (una
 // tarjeta ya pagada cuenta con su pago siguiente) ya pasados por `pagosVisibles`:
 // mientras cargan los avisos o si fallaron, solo el mensaje, nunca una cifra a
@@ -88,12 +88,15 @@ export function PorPagarMes({
       <ul className="por-pagar-lista">
         {r.pagos.map((p) => (
           <li key={p.tarjeta.id}>
-            {p.tarjeta.nombre} · {diaMes(p.fechaLimite)}
-            {p.dias < 0 && ' · vencido'}
+            {p.tarjeta.nombre} · corte {diaMes(p.fechaCorte)} ·{' '}
+            {p.dias < 0 ? 'venció el ' + diaMes(p.fechaLimite) : 'límite ' + diaMes(p.fechaLimite)}
             {p.sinDatos && ' · sin monto'}
           </li>
         ))}
       </ul>
+      <p className="hint">
+        Las tarjetas con corte en {nombreMes(r.mes, hoy)}, aunque su fecha límite caiga el mes siguiente.
+      </p>
       {r.incompleto && <p className="hint">{SIN_MONTO}</p>}
       {r.despues.length > 0 && (
         <>
@@ -110,7 +113,7 @@ export function PorPagarMes({
                     {mxn(p.monto ?? 0n)}
                   </b>
                 )}{' '}
-                el {diaMes(p.fechaLimite)}
+                · corte {diaMes(p.fechaCorte)}
               </li>
             ))}
           </ul>

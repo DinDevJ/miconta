@@ -742,6 +742,7 @@ function pagoDeTarjeta(tarjeta, tarjetas, cuentas, movs, desde, hoy, periodoDado
     capturado,
     sinAviso,
     sinDatos: capturado === null && (banco === null || !bancoConComprasTarjeta(banco)),
+    fechaCorte: periodo.hasta,
     fechaLimite: periodo.fechaLimite,
     dias: Math.round((utc(periodo.fechaLimite) - utc(hoy)) / MS_DIA)
   };

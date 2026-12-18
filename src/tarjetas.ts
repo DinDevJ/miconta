@@ -511,6 +511,7 @@ export function proximosPagos(
 ): {
   tarjeta: Cuenta
   monto: bigint
+  fechaCorte: string
   fechaLimite: string
   dias: number
   avisos: number
@@ -560,6 +561,7 @@ function pagoDeTarjeta(
     capturado,
     sinAviso,
     sinDatos: capturado === null && (banco === null || !bancoConComprasTarjeta(banco)),
+    fechaCorte: periodo.hasta,
     fechaLimite: periodo.fechaLimite,
     dias: Math.round((utc(periodo.fechaLimite) - utc(hoy)) / MS_DIA),
   }
@@ -618,9 +620,10 @@ export function pagosParaElMes(pagos: PagoProximo[], cuentas: Cuenta[], movs: Mo
     .sort((a, b) => a.fechaLimite.localeCompare(b.fechaLimite))
 }
 
-// Lo que se paga de tarjetas en el mes más próximo con pagos (el de la fecha
-// límite más temprana; un pago vencido de `pagosParaElMes` cae en su propio
-// mes, que es el más temprano). Cuentan los pagos con monto > 0 (uno ya hecho
+// Lo que se paga de tarjetas en el mes más próximo con pagos, por el mes de su
+// CORTE (el dueño paga en el mes del corte aunque la fecha límite caiga el mes
+// siguiente; un pago vencido de `pagosParaElMes` cae en el mes de su corte, que
+// es el más temprano). Cuentan los pagos con monto > 0 (uno ya hecho
 // da 0) y los `sinDatos`, que van en su mes sin sumar nada y lo dejan
 // `incompleto` (sin monto: falta anotarlo). Uno sin avisos cargados (monto
 // null, ver `pagosVisibles`) no cuenta. `aproximado`: algún pago con monto del
@@ -630,6 +633,7 @@ export function pagosParaElMes(pagos: PagoProximo[], cuentas: Cuenta[], movs: Mo
 export function porPagarPorMes<
   P extends {
     monto: bigint | null
+    fechaCorte: string
     fechaLimite: string
     dias: number
     estado: 'capturado' | 'estimado'
@@ -649,10 +653,10 @@ export function porPagarPorMes<
 } | null {
   const cuentan = pagos
     .filter((p) => p.monto !== null && (p.sinDatos || p.monto > 0n))
-    .sort((a, b) => a.fechaLimite.localeCompare(b.fechaLimite))
+    .sort((a, b) => a.fechaCorte.localeCompare(b.fechaCorte) || a.fechaLimite.localeCompare(b.fechaLimite))
   if (cuentan.length === 0) return null
-  const mes = cuentan[0].fechaLimite.slice(0, 7)
-  const delMes = cuentan.filter((p) => p.fechaLimite.slice(0, 7) === mes)
+  const mes = cuentan[0].fechaCorte.slice(0, 7)
+  const delMes = cuentan.filter((p) => p.fechaCorte.slice(0, 7) === mes)
   const conMonto = delMes.filter((p) => !p.sinDatos)
   return {
     mes,
@@ -661,7 +665,7 @@ export function porPagarPorMes<
     vencido: delMes.some((p) => p.dias < 0),
     incompleto: delMes.some((p) => p.sinDatos === true),
     pagos: delMes,
-    despues: cuentan.filter((p) => p.fechaLimite.slice(0, 7) > mes),
+    despues: cuentan.filter((p) => p.fechaCorte.slice(0, 7) > mes),
   }
 }
 

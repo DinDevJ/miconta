@@ -8,9 +8,11 @@ const mm = (s) => {
   const [e, d = ''] = s.split('.')
   return BigInt(e) * M + BigInt((d + '000000').slice(0, 6))
 }
-const pago = (id, fechaLimite, monto, estado = 'estimado', dias = 10, sinDatos = false) => ({
+// Sin `fechaCorte`, el corte cae el mismo día que el límite (mismo mes).
+const pago = (id, fechaLimite, monto, estado = 'estimado', dias = 10, sinDatos = false, fechaCorte = fechaLimite) => ({
   tarjeta: { id, nombre: 'Tarjeta ' + id, institucion: 'Banco X', tipo: 'tarjeta', saldos: [] },
   fechaLimite,
+  fechaCorte,
   monto: monto === null ? null : mm(monto),
   dias,
   estado,
@@ -38,6 +40,25 @@ test('porPagarPorMes: todo capturado en el mes no es aproximado', () => {
   )
   assert.equal(r.aproximado, false)
   assert.equal(r.total, mm('150.5'))
+})
+
+test('porPagarPorMes: el mes es el del corte, aunque la fecha límite caiga el mes siguiente', () => {
+  // a: corte 2 ene, límite 12 ene; b: corte 14 ene, límite 3 feb; c: corte 3 feb, límite 23 feb.
+  const a = pago('a', '2027-01-12', '100.00', 'capturado', 25, false, '2027-01-02')
+  const b = pago('b', '2027-02-03', '40.00', 'estimado', 47, false, '2027-01-14')
+  const c = pago('c', '2027-02-23', '10.00', 'estimado', 67, false, '2027-02-03')
+  const r = porPagarPorMes([c, b, a], '2026-12-18')
+  assert.equal(r.mes, '2027-01')
+  assert.equal(r.total, mm('140.00'))
+  assert.deepEqual(r.pagos.map((p) => p.tarjeta.id), ['a', 'b'])
+  assert.deepEqual(r.despues.map((p) => p.tarjeta.id), ['c'])
+  // Un límite más temprano no adelanta el mes: manda el corte.
+  const d = pago('d', '2027-01-05', '7.00', 'estimado', 18, false, '2026-12-20')
+  const e = pago('e', '2027-01-04', '9.00', 'estimado', 17, false, '2027-01-08')
+  const r2 = porPagarPorMes([e, d], '2026-12-18')
+  assert.equal(r2.mes, '2026-12')
+  assert.deepEqual(r2.pagos.map((p) => p.tarjeta.id), ['d'])
+  assert.deepEqual(r2.despues.map((p) => p.tarjeta.id), ['e'])
 })
 
 test('porPagarPorMes: un pago en 0 no cuenta; todos en 0 da null', () => {
@@ -125,22 +146,24 @@ const movs = [
 
 test('proximosPagos se queda en el periodo ya pagado, con 0, hasta su fecha límite', () => {
   const r = proximosPagos([nu, bb], movs, HOY)
-  assert.deepEqual(r.map((p) => [p.tarjeta.id, p.fechaLimite, p.monto, p.sinDatos]), [
-    ['nu', '2026-12-20', 0n, false],
-    ['bb', '2026-12-22', 0n, false],
+  assert.deepEqual(r.map((p) => [p.tarjeta.id, p.fechaCorte, p.fechaLimite, p.monto, p.sinDatos]), [
+    ['nu', '2026-12-05', '2026-12-20', 0n, false],
+    ['bb', '2026-11-28', '2026-12-22', 0n, false],
   ])
 })
 
 test('pagosParaElMes cambia un pago en 0 por el siguiente de esa tarjeta', () => {
   const r = pagosParaElMes(proximosPagos([nu, bb], movs, HOY), [nu, bb], movs, HOY)
-  assert.deepEqual(r.map((p) => [p.tarjeta.id, p.fechaLimite, p.monto, p.estado, p.dias]), [
-    ['nu', '2027-01-20', mm('500'), 'estimado', 33],
-    ['bb', '2027-01-22', mm('300'), 'estimado', 35],
+  assert.deepEqual(r.map((p) => [p.tarjeta.id, p.fechaCorte, p.fechaLimite, p.monto, p.estado, p.dias]), [
+    ['nu', '2027-01-05', '2027-01-20', mm('500'), 'estimado', 33],
+    ['bb', '2026-12-28', '2027-01-22', mm('300'), 'estimado', 35],
   ])
+  // El mes es el del corte: BBVA corta el 28 de diciembre y se paga en diciembre.
   const mes = porPagarPorMes(r, HOY)
-  assert.equal(mes.mes, '2027-01')
-  assert.equal(mes.total, mm('800'))
+  assert.equal(mes.mes, '2026-12')
+  assert.equal(mes.total, mm('300'))
   assert.equal(mes.aproximado, true)
+  assert.deepEqual(mes.despues.map((p) => p.tarjeta.id), ['nu'])
 })
 
 test('pagosParaElMes: con otra tarjeta que vence antes, el pago siguiente de la pagada sigue contando', () => {
@@ -150,13 +173,14 @@ test('pagosParaElMes: con otra tarjeta que vence antes, el pago siguiente de la 
   })
   const todas = [nu, bb, otra]
   const r = porPagarPorMes(pagosParaElMes(proximosPagos(todas, movs, HOY), todas, movs, HOY), HOY)
-  assert.equal(r.mes, '2027-01')
-  assert.deepEqual(r.pagos.map((p) => [p.tarjeta.id, p.fechaLimite]), [
-    ['bx', '2027-01-03'],
-    ['nu', '2027-01-20'],
-    ['bb', '2027-01-22'],
+  // Cortes: bx 14 dic, bb 28 dic (diciembre); nu 5 ene (enero).
+  assert.equal(r.mes, '2026-12')
+  assert.deepEqual(r.pagos.map((p) => [p.tarjeta.id, p.fechaCorte, p.fechaLimite]), [
+    ['bx', '2026-12-14', '2027-01-03'],
+    ['bb', '2026-12-28', '2027-01-22'],
   ])
-  assert.equal(r.total, mm('1050'))
+  assert.equal(r.total, mm('550'))
+  assert.deepEqual(r.despues.map((p) => p.tarjeta.id), ['nu'])
   assert.equal(r.incompleto, false)
 })
 
@@ -182,7 +206,8 @@ test('pagoVencido: un periodo vencido sin pagar sigue en su mes y se marca venci
   const alDia = pagosAlDia(prox, [bbVence], [compraNov], HOY)
   assert.deepEqual(alDia.map((p) => [p.fechaLimite, p.monto, p.dias]), [['2026-12-15', mm('300'), -3]])
   const r = porPagarPorMes(pagosParaElMes(prox, [bbVence], [compraNov], HOY), HOY)
-  assert.equal(r.mes, '2026-12')
+  // Va en el mes de su corte (28 de noviembre), el más temprano.
+  assert.equal(r.mes, '2026-11')
   assert.equal(r.vencido, true)
   assert.equal(r.total, mm('300'))
 })
@@ -225,7 +250,7 @@ test('proximosPagos: sin avisos de compras ni nada anotado para el corte, el pag
   const [q] = pagosParaElMes([p], [mp], [], HOY)
   assert.deepEqual([q.fechaLimite, q.sinDatos], ['2027-01-15', true])
   const r = porPagarPorMes([q], HOY)
-  assert.equal(r.mes, '2027-01')
+  assert.equal(r.mes, '2026-12') // corte 28 de diciembre
   assert.equal(r.incompleto, true)
   // Con lo anotado para su corte ya hay datos.
   const anotada = { ...mp, pagosCapturados: [{ corte: '2026-12', fecha: '2026-12-17', monto: '80' }] }
