@@ -1522,16 +1522,16 @@ th {
   line-height: 1.35;
   white-space: nowrap;
 }
-/* Con logotipo (Nu, BBVA, Mercado Pago, Bienestar): pastilla blanca con borde
-   suave en los dos temas, alto fijo y el ancho que dé el logotipo, con tope
-   para que el de Bienestar (ancho, con texto) no se estire. */
+/* Con logotipo (Nu, BBVA, Mercado Pago): pastilla blanca con borde suave en
+   los dos temas (en oscuro, gris claro para que se note contra el blanco), alto
+   fijo y el ancho que dé el logotipo, con tope para que no se estire. */
 .banco-insignia.banco-logo {
   position: relative;
   box-sizing: border-box;
   height: 22px;
   padding: 2px 8px;
   border: 1px solid #d5d9e2;
-  border: 1px solid light-dark(#d5d9e2, #ffffff);
+  border: 1px solid light-dark(#d5d9e2, #c9cdd6);
   background: #ffffff;
 }
 .banco-logo img {
@@ -1540,6 +1540,15 @@ th {
   width: auto;
   max-width: 72px;
   object-fit: contain;
+}
+/* El texto corto junto a un logotipo que es solo un ícono («MP»): siempre sobre
+   el blanco de la pastilla, en los dos temas. */
+.banco-logo-texto {
+  margin-left: 4px;
+  color: #1b2340;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  line-height: 1;
 }
 /* El nombre completo del banco, solo para lectores de pantalla («MP» → Mercado Pago). */
 .banco-nombre {

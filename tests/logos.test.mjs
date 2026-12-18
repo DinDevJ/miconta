@@ -1,23 +1,32 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { LOGOS_BANCO, logoBanco } from '../src/logos.ts'
+import { LOGOS_BANCO, logoBanco, logoSinNombre } from '../src/logos.ts'
 import { BANCOS } from '../src/tarjetas.ts'
 
-// Logotipos reales de Nu, BBVA, Mercado Pago y Banco del Bienestar en
-// public/bancos (fuentes en src/InsigniaBanco.tsx); los demás bancos siguen
-// con su insignia de texto.
+// Logotipos reales de Nu, BBVA y Mercado Pago en public/bancos (fuentes en
+// src/InsigniaBanco.tsx); los demás bancos, Banco del Bienestar incluido,
+// siguen con su insignia de texto.
 
 const publico = (ruta) => new URL('../public' + ruta, import.meta.url)
 
-test('logoBanco: solo Nu, BBVA, Mercado Pago y Bienestar tienen logotipo', () => {
+test('logoBanco: solo Nu, BBVA y Mercado Pago tienen logotipo', () => {
   assert.equal(logoBanco('nu'), '/bancos/nu.svg')
   assert.equal(logoBanco('bbva'), '/bancos/bbva.svg')
   assert.equal(logoBanco('mp'), '/bancos/mercadopago.svg')
-  assert.equal(logoBanco('bienestar'), '/bancos/bienestar.png')
   for (const clave of Object.keys(BANCOS))
-    if (!['nu', 'bbva', 'mp', 'bienestar'].includes(clave)) assert.equal(logoBanco(clave), null, clave)
+    if (!['nu', 'bbva', 'mp'].includes(clave)) assert.equal(logoBanco(clave), null, clave)
   assert.equal(logoBanco(null), null)
+})
+
+test('logoSinNombre: el ícono de Mercado Pago lleva además su texto visible; Nu y BBVA ya traen el nombre', () => {
+  assert.equal(logoSinNombre('mp'), true)
+  assert.equal(BANCOS.mp.insignia, 'MP')
+  assert.equal(logoSinNombre('nu'), false)
+  assert.equal(logoSinNombre('bbva'), false)
+  // Sin logotipo no aplica: esos bancos ya llevan su insignia de texto.
+  assert.equal(logoSinNombre('bienestar'), false)
+  assert.equal(logoSinNombre(null), false)
 })
 
 test('los logotipos existen en public/ y se sirven desde el propio sitio', () => {

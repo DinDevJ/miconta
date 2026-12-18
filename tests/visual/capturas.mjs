@@ -708,6 +708,13 @@ async function revisarDeuda(page, archivo, tam, problemas) {
           dentro: !!b && a.left >= b.left && a.right <= b.right && a.top >= b.top && a.bottom <= b.bottom,
           alto: b ? b.height : 0,
           nombre: p?.textContent ?? '',
+          // Texto corto visible junto al ícono («MP»): no el de lectores de pantalla.
+          visible: (() => {
+            const t = p?.querySelector('.banco-logo-texto')
+            if (!t) return null
+            const r = t.getBoundingClientRect()
+            return { texto: t.textContent.trim(), ancho: r.width, letra: parseFloat(getComputedStyle(t).fontSize) }
+          })(),
         }
       }),
     )
@@ -718,7 +725,26 @@ async function revisarDeuda(page, archivo, tam, problemas) {
       if (!l.dentro) problemas.push(`el logotipo ${l.src} se sale de su pastilla`)
       if (l.alto > 28) problemas.push(`la pastilla de ${l.src} mide ${Math.round(l.alto)} px de alto`)
       if (!l.nombre.trim()) problemas.push(`el logotipo ${l.src} no lleva el nombre del banco para lectores de pantalla`)
+      if (l.src === '/bancos/mercadopago.svg' && !(l.visible?.texto === 'MP' && l.visible.ancho > 0 && l.visible.letra >= 12))
+        problemas.push('la pastilla de Mercado Pago no lleva el texto «MP» visible (≥ 12 px) junto al ícono: ' + JSON.stringify(l.visible))
+      if (l.src !== '/bancos/mercadopago.svg' && l.visible) problemas.push(`el logotipo ${l.src} ya trae el nombre y no debe repetir texto`)
     }
+    // Banco del Bienestar no tiene logotipo: su insignia es de texto visible.
+    const bienestar = await page.evaluate(() =>
+      [...document.querySelectorAll('.banco-insignia[data-banco="bienestar"]')].map((el) => {
+        // Sin el nombre para lectores de pantalla (`banco-nombre`), que no se ve.
+        const copia = el.cloneNode(true)
+        copia.querySelectorAll('.banco-nombre').forEach((n) => n.remove())
+        return {
+          logo: el.classList.contains('banco-logo') || !!el.querySelector('img'),
+          texto: copia.textContent.trim(),
+          visible: el.getBoundingClientRect().width > 0,
+        }
+      }),
+    )
+    if (!bienestar.length) problemas.push('no aparece la insignia de Banco del Bienestar (Débito Demo) en Finanzas')
+    for (const b of bienestar)
+      if (b.logo || (b.visible && b.texto !== 'Bienestar')) problemas.push('la insignia de Banco del Bienestar no es de texto «Bienestar»: ' + JSON.stringify(b))
     await seccion.scrollIntoViewIfNeeded()
     await page.waitForTimeout(200)
     await seccion.screenshot({ path: archivo })
