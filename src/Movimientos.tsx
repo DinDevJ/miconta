@@ -79,14 +79,19 @@ function MovimientoDialog({
 
   async function guardar(e: FormEvent) {
     e.preventDefault()
-    const nuevaRegla: Regla | null = regla
+    // Un aviso de cajita solo ofrece Ignorar (y la nota): sin tipo, categoría ni regla.
+    const nuevaRegla: Regla | null = regla && !esCajita
       ? { texto: clave, tipo, ...(categoria ? { categoria } : {}) }
       : null
     const problema = nuevaRegla ? reglaError(nuevaRegla) : null
     if (problema) return setError(problema)
     // Only what the user changed (or had already corrected) is saved, so an
     // untouched field keeps following the rules; "Sin categoría" is saved too.
-    const c: Correccion = correccionDe(m, previa, { tipo, categoria, nota })
+    const c: Correccion = correccionDe(m, previa, {
+      tipo: esCajita ? 'ignorado' : tipo,
+      categoria,
+      nota,
+    })
     setBusy(true)
     setError('')
     try {
@@ -145,53 +150,55 @@ function MovimientoDialog({
             <dt>Hora</dt>
             <dd>{aviso.payload.recibido || fullDate(aviso.fecha)}</dd>
           </dl>
-          <div className="two">
-            <label>
-              Tipo
-              <select value={tipo} onChange={(e) => setTipo(e.target.value as TipoMov)}>
-                {TIPOS.filter(([v]) =>
-                  esCajita ? v === 'ignorado' : TIPOS_ELEGIBLES.includes(v),
-                ).map(([v, texto]) => (
-                  <option key={v} value={v}>
-                    {texto}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Categoría
-              <select value={categoria} onChange={(e) => setCategoria(e.target.value)}>
-                <option value="">Sin categoría</option>
-                {CATEGORIAS.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
+          {!esCajita && (
+            <div className="two">
+              <label>
+                Tipo
+                <select value={tipo} onChange={(e) => setTipo(e.target.value as TipoMov)}>
+                  {TIPOS.filter(([v]) => TIPOS_ELEGIBLES.includes(v)).map(([v, texto]) => (
+                    <option key={v} value={v}>
+                      {texto}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Categoría
+                <select value={categoria} onChange={(e) => setCategoria(e.target.value)}>
+                  <option value="">Sin categoría</option>
+                  {CATEGORIAS.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
           <label>
             Nota (opcional)
             <input maxLength={200} value={nota} onChange={(e) => setNota(e.target.value)} />
           </label>
-          <label className="check fin-check">
-            <input
-              type="checkbox"
-              checked={regla}
-              disabled={!comercio}
-              onChange={(e) => setRegla(e.target.checked)}
-            />
-            <span>
-              {comercio
-                ? `Aplicar a todos los que digan «${comercio}»`
-                : 'Aplicar a todos los que digan «comercio»'}
-              <small className="help">
+          {!esCajita && (
+            <label className="check fin-check">
+              <input
+                type="checkbox"
+                checked={regla}
+                disabled={!comercio}
+                onChange={(e) => setRegla(e.target.checked)}
+              />
+              <span>
                 {comercio
-                  ? 'Crea una regla con este tipo y esta categoría para los avisos futuros.'
-                  : 'Este aviso no trae comercio, así que no se puede crear una regla.'}
-              </small>
-            </span>
-          </label>
+                  ? `Aplicar a todos los que digan «${comercio}»`
+                  : 'Aplicar a todos los que digan «comercio»'}
+                <small className="help">
+                  {comercio
+                    ? 'Crea una regla con este tipo y esta categoría para los avisos futuros.'
+                    : 'Este aviso no trae comercio, así que no se puede crear una regla.'}
+                </small>
+              </span>
+            </label>
+          )}
           {error && (
             <p role="alert" className="error">
               {error}
@@ -209,7 +216,7 @@ function MovimientoDialog({
             <button type="button" className="secondary" onClick={close}>
               Cancelar
             </button>
-            <button className="primary">Guardar</button>
+            <button className="primary">{esCajita ? 'Ignorar' : 'Guardar'}</button>
           </div>
         </fieldset>
       </form>
