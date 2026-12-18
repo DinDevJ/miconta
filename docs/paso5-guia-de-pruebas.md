@@ -166,6 +166,22 @@ Configuración › **«Datos fiscales»**: captura tu **RFC** si falta, **«Rég
 
 ---
 
+## Etapa 2b: Deuda, rendimientos y cajitas
+
+Después de publicar, **recarga miconta** (cierra y abre la pestaña) para tomar la versión nueva.
+
+1. **Rendimiento**: en una cuenta o cajita de Nu, **Editar** › **«Rendimiento anual»** = `13` (también vale `13%` o ` 13.5 `; `13,5` debe dar un error). Guarda y revisa que el saldo diga «estimado» con su rendimiento.
+2. **Deuda**: en **Actualizar saldos** captura lo que debes en cada tarjeta. Arriba debe verse **«Debo en total»** con **Tengo / Debo / Neto**.
+3. **Compras a meses**: en una tarjeta, **«Compras a meses»** › agrega una (concepto, monto, meses, fecha y primer mes) y, si sale, liga el aviso de la compra.
+   - [ ] La deuda no cambia al agregarla (ya la incluye) y dice «de eso, $X a meses por facturar».
+   - [ ] **«Pagar ~$X»** baja o sube según lo que falta por facturar, sin contar dos veces.
+4. **Cajitas**: haz un depósito y un retiro chicos en una cajita de Nu.
+   - [ ] Cada aviso aparece en **Pendientes** (no en Gastos ni Ingresos).
+   - [ ] Teclea el monto y la cajita y guarda: el saldo estimado se mueve. **«Ya está en mi saldo»** lo quita sin moverlo; **«No era de mis cajitas»** lo ignora.
+   - [ ] Un aviso anterior a tu último saldo capturado no aparece como pendiente.
+5. **Chips**: todo saldo calculado dice **estimado**, **desactualizado** o **capturado**; un retiro mayor que el saldo deja $0 y «desactualizado».
+6. **Consejero**: `/resumen` y las alertas mencionan «Debo en total» y los movimientos de cajita sin registrar.
+
 ## Etapa 3: consejero por Telegram
 
 Detalle y comandos en [paso5-puesta-en-marcha.md](paso5-puesta-en-marcha.md), pasos 2 a 4.

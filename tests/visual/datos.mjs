@@ -37,13 +37,30 @@ export function preferencias(hoy = new Date()) {
     lineas: ['Proyecto Demo', 'Infraestructura'],
     finanzas: {
       cuentas: [
-        { id: 'cuenta-demo', nombre: 'Cuenta Demo', institucion: 'Banco Demo', tipo: 'cuenta', saldos: saldos(['18500.00', '21300.50', '24750.00']) },
-        { id: 'cajita-demo', nombre: 'Fondo de emergencia', institucion: 'Banco Demo', tipo: 'apartado', madre: 'cuenta-demo', saldos: saldos(['5000.00', '5500.00', '6000.00']) },
+        { id: 'cuenta-demo', nombre: 'Cuenta Demo', institucion: 'Nu', tipo: 'cuenta', saldos: saldos(['18500.00', '21300.50', '24750.00']) },
+        { id: 'cajita-demo', nombre: 'Fondo de emergencia', institucion: 'Nu', tipo: 'apartado', madre: 'cuenta-demo', rendimiento: 13, saldos: saldos(['5000.00', '5500.00', '6000.00']) },
+        { id: 'cajita-viaje-demo', nombre: 'Viaje Demo', institucion: 'Nu', tipo: 'apartado', madre: 'cuenta-demo', rendimiento: 6.25, saldos: saldos(['800.00', '900.00', '1000.00']) },
         { id: 'impuestos-demo', nombre: 'Para el SAT', institucion: 'Banco Demo', tipo: 'apartado', impuestos: true, saldos: saldos(['2000.00', '2500.00', '3000.00']) },
         // Cuenta donde cae el dinero del negocio y un apartado más para el reparto 15/25/60.
         { id: 'operacion-demo', nombre: 'Operación Demo', institucion: 'Banco Demo', tipo: 'cuenta', operacion: true, saldos: saldos(['9000.00', '9500.00', '10200.00']) },
         { id: 'ahorro-demo', nombre: 'Ahorro Demo', institucion: 'Banco Demo', tipo: 'apartado', madre: 'operacion-demo', saldos: saldos(['1000.00', '1500.00', '2000.00']) },
         { id: 'tarjeta-bbva-demo', nombre: 'BBVA Demo', institucion: 'BBVA', tipo: 'tarjeta', terminacion: '0000', corte: 13, limite: 3, saldos: [] },
+        // Deuda capturada (incluye lo que falta de las compras a meses) con una MSI
+        // ligada a un aviso de compra y otra sin ligar.
+        {
+          id: 'credito-demo',
+          nombre: 'Crédito Demo',
+          institucion: 'BBVA',
+          tipo: 'tarjeta',
+          terminacion: '2222',
+          corte: 13,
+          limite: 4,
+          saldos: [{ mes: m3, fecha: `${m3}-01`, monto: '9600.00' }],
+          msi: [
+            { id: 'msi-demo-1', concepto: 'Pantalla Demo', monto: '6000.00', meses: 6, fecha: `${m2}-10`, primerMes: m3, movimientoId: 'aviso-demo-002' },
+            { id: 'msi-demo-2', concepto: 'Mueble Demo', monto: '2400.00', meses: 3, fecha: `${m2}-20`, primerMes: m3 },
+          ],
+        },
         { id: 'tarjeta-nu-demo', nombre: 'Nu Demo', institucion: 'Nu', tipo: 'tarjeta', terminacion: '1111', corte: 20, limite: 10, saldos: [] },
       ],
       reparto: [
@@ -246,5 +263,16 @@ export function avisos(hoy = new Date()) {
   nuevo(actual, Math.min(3, diaHoy), raros[0])
   nuevo(actual, Math.min(3, diaHoy), raros[1])
   nuevo(actual, Math.min(5, diaHoy), raros[2])
+  // Avisos de cajita de Nu: uno posterior al saldo capturado (pendiente de
+  // contestar) y uno ya respondido. El saldo capturado del mes cae el día 1.
+  const cajita = (mes, dia, titulo, respuesta) => {
+    nuevo(mes, dia, [NU, titulo, ''])
+    if (respuesta) {
+      const f = filas[filas.length - 1]
+      f.payload = JSON.stringify({ ...JSON.parse(f.payload), cajita: respuesta })
+    }
+  }
+  cajita(actual, Math.max(2, diaHoy), 'Agregaste dinero a tu cajita', null)
+  cajita(anterior, 8, 'Retiraste dinero de tu cajita', { monto: '300.00', cuentaId: 'cajita-demo' })
   return filas
 }

@@ -288,7 +288,8 @@ async function revisarFinanzasAvisos(page, problemas) {
 async function revisarCorreccion(page, estado, problemas) {
   const antes = estado.patchesMovimientos
   try {
-    await page.locator('.mov-row').first().click({ timeout: 5000 })
+    // El aviso de cajita no tiene categoría: se corrige el primer gasto.
+    await page.locator('.mov-row').filter({ has: page.locator('.chip', { hasText: /^Gasto$/ }) }).first().click({ timeout: 5000 })
     const dialogo = page.getByRole('dialog', { name: 'Movimiento' })
     await dialogo.waitFor({ timeout: 5000 })
     await dialogo.locator('label', { hasText: /^Categoría/ }).locator('select').selectOption({ label: 'Salud' }, { timeout: 4000 })

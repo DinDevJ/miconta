@@ -66,6 +66,11 @@ Estas herramientas responden si el negocio va bien, no cuánto pagas al SAT. Nin
   - La evolución del total cubre hasta 12 meses. Un mes sin saldo usa el último de cada cuenta, y una cuenta empieza a contar desde su primer saldo.
   - Borrar una cuenta borra su historial; sus apartados se quedan, sin cuenta madre. Todo se guarda en las preferencias de tu cuenta de Appwrite (`prefs.finanzas`).
   - Cada cambio se aplica sobre lo último guardado, así que una pestaña abierta desde antes no borra los saldos o cuentas que capturaste en otro dispositivo.
+- **Deuda, rendimientos y cajitas** (Finanzas): arriba de Finanzas, **Debo en total** suma la deuda de tus tarjetas y muestra **Tengo / Debo / Neto**.
+  - La deuda de una tarjeta es la que capturas en **Actualizar saldos**; ya incluye lo que falta de tus **compras a meses**. Estas solo informan ("de eso, $X a meses por facturar") y ajustan **Pagar ~$X**. Se agregan con **Compras a meses** (concepto, monto, meses, fecha y primer mes), y puedes ligarlas al aviso de la compra.
+  - En una cuenta o apartado puedes capturar el **rendimiento** anual (`13`, `13%` o `13.5`; con coma da error). El saldo se estima día a día y lleva un chip: **estimado**, **desactualizado** o **capturado**.
+  - Los avisos de cajita de Nu ("Agregaste/Retiraste dinero de tu cajita") traen el monto oculto: aparecen como **Pendientes**, donde tecleas el monto y la cajita, o eliges **Ya está en mi saldo** o **No era de mis cajitas**. Nunca cuentan como gasto ni ingreso.
+  - Solo cuentan los avisos posteriores a la fecha de tu último saldo capturado.
 
 ## Movimientos, sobres y consejero
 
