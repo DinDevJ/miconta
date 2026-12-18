@@ -66,8 +66,11 @@ export function nivelesPorCuartil(montos: bigint[]): (monto: bigint) => Nivel {
 // Las claves `id|fechaLimite` de los periodos sin nada que pagar: los de
 // `proximosPagos` con monto 0 (ya pagados o sin compras). Su fecha límite no se
 // marca, igual que «Por pagar en <mes>» pasa al pago siguiente de esa tarjeta.
-export const periodosSinPago = (pagos: { tarjeta: { id: string }; monto: bigint; fechaLimite: string }[]) =>
-  new Set(pagos.filter((p) => p.monto === 0n).map((p) => p.tarjeta.id + '|' + p.fechaLimite))
+// Un pago `sinDatos` (banco sin avisos de compras y nada anotado) no está
+// pagado: su fecha sí se marca.
+export const periodosSinPago = (
+  pagos: { tarjeta: { id: string }; monto: bigint; fechaLimite: string; sinDatos?: boolean }[],
+) => new Set(pagos.filter((p) => p.monto === 0n && !p.sinDatos).map((p) => p.tarjeta.id + '|' + p.fechaLimite))
 
 // Las fechas límite de cada tarjeta con día de corte y de pago entre `desde` y
 // `hasta` (fecha → nombres), menos las de `sinPago` (ver `periodosSinPago`);

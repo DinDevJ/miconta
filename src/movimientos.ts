@@ -249,6 +249,13 @@ export function bancoConComprasTarjeta(b: Banco): boolean {
   return LECTORES.some((l) => l.banco === b && l.medio === 'tarjeta' && l.clase === 'compra')
 }
 
+// True si algún lector de ese banco reconoce pagos a su tarjeta de crédito (del
+// lado tarjeta, como «Recibimos tu pago» de Nu, o del lado cuenta, como el cargo
+// a la cuenta BBVA). Sin él, miconta no puede saber si una tarjeta se pagó.
+export function bancoConPagosTarjeta(b: Banco): boolean {
+  return LECTORES.some((l) => l.banco === b && l.clase === 'pagoTarjeta')
+}
+
 // Avisos de cajita de Nu, sobre el título normalizado. Traen el monto vacío:
 // lo contesta el dueño y se guarda en `payload.cajita`.
 const CAJITA = /^(agregaste|retiraste) dinero (a|de) tu cajita/

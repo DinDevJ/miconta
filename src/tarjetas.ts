@@ -5,7 +5,14 @@
 // finanzas.ts (que usa `bancoDe`) no la deja sin inicializar.
 import { avisoDespuesDelSaldo, type Cuenta, type Msi, type PagoCapturado } from './finanzas.ts'
 import { units } from './model.ts'
-import { bancoDe as bancoDeAviso, normalizarTexto, type Banco, type Movimiento } from './movimientos.ts'
+import {
+  bancoConComprasTarjeta,
+  bancoConPagosTarjeta,
+  bancoDe as bancoDeAviso,
+  normalizarTexto,
+  type Banco,
+  type Movimiento,
+} from './movimientos.ts'
 
 export type Periodo = { desde: string; hasta: string; fechaLimite: string }
 
@@ -282,12 +289,17 @@ export function bancoDeFuente(fuente: string): ClaveBanco | null {
 // - Anotado en o antes del corte: es "lo que llevas"; se suman solo los avisos
 //   posteriores a la captura (`avisoDespuesDelSaldo`, por instante si se anotó
 //   con hora), las mensualidades y se restan los pagos. `sinAviso` es null.
+//
+// Con `periodoDado` calcula ese periodo en lugar del por pagar en `hoy` (para
+// un periodo ya vencido, `pagoVencido`); los pagos se restan igual, después de
+// su corte y hasta `hoy`.
 export function aPagarEstimado(
   t: Cuenta,
   movs: Movimiento[],
   hoy: string,
   unicaDelBanco: boolean,
   cuentas: Cuenta[] = [t],
+  periodoDado?: Periodo,
 ): {
   monto: bigint
   periodo: Periodo
@@ -298,7 +310,7 @@ export function aPagarEstimado(
   capturado: PagoCapturado | null
   sinAviso: bigint | null
 } {
-  const periodo = periodoPorPagar(t, hoy)
+  const periodo = periodoDado ?? periodoPorPagar(t, hoy)
   const banco = bancoTarjeta(t)
   const msi = t.msi ?? []
   const ligados = new Set(msi.flatMap((c) => (c.movimientoId ? [c.movimientoId] : [])))
@@ -488,7 +500,10 @@ export function ayudaAnotarPago(periodo: Periodo, hoy: string): string {
 // El próximo pago de cada tarjeta con corte y límite, por fecha límite.
 // `estado` es 'capturado' solo si el monto es exactamente lo anotado del estado
 // de cuenta (anotado después del corte y sin pagos que restar); si no,
-// 'estimado'. `capturado` y `sinAviso` vienen de `aPagarEstimado`.
+// 'estimado'. `capturado` y `sinAviso` vienen de `aPagarEstimado`. `sinDatos`:
+// el banco no avisa de compras con tarjeta (o miconta no lo lee) y no hay nada
+// anotado para el corte del periodo; su monto 0 no quiere decir «ya pagado» ni
+// «sin compras», sino que falta anotarlo.
 export function proximosPagos(
   cuentas: Cuenta[],
   movs: Movimiento[],
@@ -502,6 +517,7 @@ export function proximosPagos(
   estado: 'capturado' | 'estimado'
   capturado: PagoCapturado | null
   sinAviso: bigint | null
+  sinDatos: boolean
 }[] {
   const tarjetas = conCorte(cuentas)
   return tarjetas
@@ -514,8 +530,8 @@ type PagoProximo = ReturnType<typeof proximosPagos>[number]
 const conCorte = (cuentas: Cuenta[]) =>
   cuentas.filter((c) => c.tipo === 'tarjeta' && c.corte !== undefined && c.limite !== undefined)
 
-// El pago del periodo por pagar en `desde` (en `proximosPagos`, hoy), con `dias`
-// contados desde `hoy`.
+// El pago del periodo por pagar en `desde` (en `proximosPagos`, hoy), o del
+// periodo `periodoDado`, con `dias` contados desde `hoy`.
 function pagoDeTarjeta(
   tarjeta: Cuenta,
   tarjetas: Cuenta[],
@@ -523,10 +539,18 @@ function pagoDeTarjeta(
   movs: Movimiento[],
   desde: string,
   hoy: string,
+  periodoDado?: Periodo,
 ): PagoProximo {
   const banco = bancoTarjeta(tarjeta)
   const unica = banco !== null && tarjetas.filter((o) => bancoTarjeta(o) === banco).length === 1
-  const { monto, periodo, avisos, pagado, capturado, sinAviso } = aPagarEstimado(tarjeta, movs, desde, unica, cuentas)
+  const { monto, periodo, avisos, pagado, capturado, sinAviso } = aPagarEstimado(
+    tarjeta,
+    movs,
+    desde,
+    unica,
+    cuentas,
+    periodoDado,
+  )
   const exacto = capturado !== null && capturado.fecha > periodo.hasta && pagado === 0n
   return {
     tarjeta,
@@ -535,56 +559,109 @@ function pagoDeTarjeta(
     estado: exacto ? 'capturado' : 'estimado',
     capturado,
     sinAviso,
+    sinDatos: capturado === null && (banco === null || !bancoConComprasTarjeta(banco)),
     fechaLimite: periodo.fechaLimite,
     dias: Math.round((utc(periodo.fechaLimite) - utc(hoy)) / MS_DIA),
   }
 }
 
-// Para «Por pagar en <mes>»: `proximosPagos` se queda en el periodo ya pagado
-// (o sin compras), con 0, hasta que pasa su fecha límite; así el pago siguiente
-// de esa tarjeta, que puede vencer en el mismo mes que los demás, no contaría.
-// Cada pago en 0 se cambia por el del periodo siguiente de esa tarjeta: el que
-// `aPagarEstimado` da el día después de la fecha límite, con `dias` desde hoy.
-// Sus pagos (después de su corte, aún por venir) son 0 y su estado, estimado.
-// Los pagos con monto quedan igual. No cambia `proximosPagos`, que las filas
-// de cada tarjeta, los sobres y el servidor siguen usando.
+// El periodo de `t` que vence justo antes del periodo por pagar en `hoy`
+// (`periodoPorPagar` ya lo dejó atrás porque su fecha límite pasó), si aún no
+// se paga: lo que `aPagarEstimado` da para ese periodo, restando los pagos que
+// la tarjeta recibió después de su corte y hasta hoy, es > 0. `dias` < 0. Solo
+// para tarjetas cuyo banco avisa de sus pagos (`bancoConPagosTarjeta`): sin
+// ese aviso, cada tarjeta pagada a tiempo saldría vencida. null si no hay
+// periodo anterior (antes del primer corte), si quedó en 0 (pago visto) o si
+// no hay datos para estimarlo (`sinDatos`). Si el aviso de un pago no llega,
+// sigue vencido hasta que pase la fecha límite siguiente.
+export function pagoVencido(t: Cuenta, cuentas: Cuenta[], movs: Movimiento[], hoy: string): PagoProximo | null {
+  const banco = bancoTarjeta(t)
+  if (banco === null || !bancoConPagosTarjeta(banco)) return null
+  const { corte } = datosCorte(t)
+  const { y, m } = parte(periodoPorPagar(t, hoy).hasta)
+  const ant = mesMas(y, m, -1)
+  const hasta = diaDelMes(ant.y, ant.m, corte)
+  const primero = fechaPrimerCorte(t)
+  if (primero !== null && hasta < primero) return null
+  const periodo = periodoQueTermina(t, hasta)
+  if (periodo.fechaLimite >= hoy) return null
+  const p = pagoDeTarjeta(t, conCorte(cuentas), cuentas, movs, hoy, hoy, periodo)
+  return p.monto > 0n && !p.sinDatos ? p : null
+}
+
+// Los pagos de `proximosPagos` con cada tarjeta vencida sin pagar en lugar de
+// su pago siguiente (`pagoVencido`), por fecha límite. Para las filas de cada
+// tarjeta y «Por pagar en <mes>»; `proximosPagos` (sobres, servidor) no cambia.
+export function pagosAlDia(pagos: PagoProximo[], cuentas: Cuenta[], movs: Movimiento[], hoy: string): PagoProximo[] {
+  return pagos
+    .map((p) => pagoVencido(p.tarjeta, cuentas, movs, hoy) ?? p)
+    .sort((a, b) => a.fechaLimite.localeCompare(b.fechaLimite))
+}
+
+// Para «Por pagar en <mes>»: primero `pagosAlDia` (una tarjeta vencida sin
+// pagar sigue en su mes, con `dias` < 0). Después, `proximosPagos` se queda en
+// el periodo ya pagado (o sin compras), con 0, hasta que pasa su fecha límite;
+// así el pago siguiente de esa tarjeta, que puede vencer en el mismo mes que
+// los demás, no contaría. Cada pago en 0 se cambia por el del periodo
+// siguiente de esa tarjeta: el que `aPagarEstimado` da el día después de la
+// fecha límite, con `dias` desde hoy. Sus pagos (después de su corte, aún por
+// venir) son 0 y su estado, estimado. Un pago `sinDatos` no está en 0 por
+// pagado: se queda. Los pagos con monto quedan igual. No cambia
+// `proximosPagos`, que los sobres y el servidor siguen usando.
 export function pagosParaElMes(pagos: PagoProximo[], cuentas: Cuenta[], movs: Movimiento[], hoy: string): PagoProximo[] {
   const tarjetas = conCorte(cuentas)
-  return pagos
+  return pagosAlDia(pagos, cuentas, movs, hoy)
     .map((p) => {
-      const t = p.monto === 0n ? tarjetas.find((c) => c.id === p.tarjeta.id) : undefined
+      const t = p.monto === 0n && !p.sinDatos ? tarjetas.find((c) => c.id === p.tarjeta.id) : undefined
       return t ? pagoDeTarjeta(t, tarjetas, cuentas, movs, sumaDias(p.fechaLimite, 1), hoy) : p
     })
     .sort((a, b) => a.fechaLimite.localeCompare(b.fechaLimite))
 }
 
 // Lo que se paga de tarjetas en el mes más próximo con pagos (el de la fecha
-// límite más temprana; un pago vencido cae en su propio mes, que es el más
-// temprano). Solo cuentan los pagos con monto > 0: uno ya hecho da 0 y uno sin
-// avisos cargados (monto null, ver `pagosVisibles`) no cuenta. `proximosPagos`
-// da solo el siguiente pago de cada tarjeta, así que `despues` no es el total
-// de otro mes: se muestra por tarjeta. null si no queda ningún pago > 0.
-// Con `proximosPagos` no hay vencidos (`periodoPorPagar` nunca da una fecha
-// límite anterior a hoy): `vencido` existe para pagos de otras fuentes.
+// límite más temprana; un pago vencido de `pagosParaElMes` cae en su propio
+// mes, que es el más temprano). Cuentan los pagos con monto > 0 (uno ya hecho
+// da 0) y los `sinDatos`, que van en su mes sin sumar nada y lo dejan
+// `incompleto` (sin monto: falta anotarlo). Uno sin avisos cargados (monto
+// null, ver `pagosVisibles`) no cuenta. `aproximado`: algún pago con monto del
+// mes no es capturado. `proximosPagos` da solo el siguiente pago de cada
+// tarjeta, así que `despues` no es el total de otro mes: se muestra por
+// tarjeta. null si no queda ningún pago > 0 ni sin datos.
 export function porPagarPorMes<
-  P extends { monto: bigint | null; fechaLimite: string; dias: number; estado: 'capturado' | 'estimado' },
+  P extends {
+    monto: bigint | null
+    fechaLimite: string
+    dias: number
+    estado: 'capturado' | 'estimado'
+    sinDatos?: boolean
+  },
 >(
   pagos: P[],
   _hoy: string,
-): { mes: string; total: bigint; aproximado: boolean; vencido: boolean; pagos: P[]; despues: P[] } | null {
-  const conMonto = pagos
-    .filter((p) => p.monto !== null && p.monto > 0n)
+): {
+  mes: string
+  total: bigint
+  aproximado: boolean
+  vencido: boolean
+  incompleto: boolean
+  pagos: P[]
+  despues: P[]
+} | null {
+  const cuentan = pagos
+    .filter((p) => p.monto !== null && (p.sinDatos || p.monto > 0n))
     .sort((a, b) => a.fechaLimite.localeCompare(b.fechaLimite))
-  if (conMonto.length === 0) return null
-  const mes = conMonto[0].fechaLimite.slice(0, 7)
-  const delMes = conMonto.filter((p) => p.fechaLimite.slice(0, 7) === mes)
+  if (cuentan.length === 0) return null
+  const mes = cuentan[0].fechaLimite.slice(0, 7)
+  const delMes = cuentan.filter((p) => p.fechaLimite.slice(0, 7) === mes)
+  const conMonto = delMes.filter((p) => !p.sinDatos)
   return {
     mes,
-    total: delMes.reduce((s, p) => s + (p.monto ?? 0n), 0n),
-    aproximado: delMes.some((p) => p.estado !== 'capturado'),
+    total: conMonto.reduce((s, p) => s + (p.monto ?? 0n), 0n),
+    aproximado: conMonto.some((p) => p.estado !== 'capturado'),
     vencido: delMes.some((p) => p.dias < 0),
+    incompleto: delMes.some((p) => p.sinDatos === true),
     pagos: delMes,
-    despues: conMonto.filter((p) => p.fechaLimite.slice(0, 7) > mes),
+    despues: cuentan.filter((p) => p.fechaLimite.slice(0, 7) > mes),
   }
 }
 

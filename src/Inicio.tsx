@@ -54,7 +54,7 @@ import { useFlujo } from './useFlujo'
 import { useProximoPago } from './useProximoPago'
 import { useMovimientosRecientes } from './useMovimientos'
 import { TarjetasLista } from './Finanzas'
-import { pagosParaElMes, proximosPagos } from './tarjetas'
+import { pagosAlDia, pagosParaElMes, proximosPagos } from './tarjetas'
 import { pagosVisibles } from './sobres'
 import { PorPagarMes } from './DeboCard'
 
@@ -179,7 +179,8 @@ function TarjetasPagos({ settings }: { settings: Settings }) {
   // Without every notice loaded there is no amount (never "~$0.00"): the
   // loading or error message comes from `PorPagarMes`.
   const cuentas = settings.finanzas.cuentas
-  const proximos = proximosPagos(cuentas, movimientos, hoy)
+  // Una tarjeta vencida sin pagar sigue con su pago vencido (`pagosAlDia`).
+  const proximos = pagosAlDia(proximosPagos(cuentas, movimientos, hoy), cuentas, movimientos, hoy)
   const pagos = pagosVisibles(proximos, state)
   // «Por pagar en <mes>» cuenta el pago siguiente de una tarjeta ya pagada.
   const delMes = pagosVisibles(pagosParaElMes(proximos, cuentas, movimientos, hoy), state)

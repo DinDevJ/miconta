@@ -62,24 +62,36 @@ export function PorPagarMes({
   const r = porPagarPorMes(pagos, hoy)
   if (r === null) return <p className="fin-line">No tienes pagos de tarjeta pendientes.</p>
   const estadoMes = r.aproximado ? 'estimado' : 'capturado'
+  // Solo tarjetas sin monto en el mes: no hay cifra que dar, nunca «$0.00».
+  const conCifra = r.pagos.some((p) => !p.sinDatos)
   return (
     <div className="por-pagar">
       <p className="por-pagar-titulo">Por pagar en {nombreMes(r.mes, hoy)}</p>
       <div className="por-pagar-cifra">
-        <span className="fin-amount num">
-          {r.aproximado ? '~' : ''}
-          {mxn(r.total)}
-        </span>
-        <span className={'chip ' + CHIP_ESTADO[estadoMes]}>{estadoMes}</span>
+        {conCifra ? (
+          <>
+            <span className="fin-amount num">
+              {r.aproximado ? '~' : ''}
+              {mxn(r.total)}
+            </span>
+            <span className={'chip ' + CHIP_ESTADO[estadoMes]}>{estadoMes}</span>
+          </>
+        ) : (
+          <span className="fin-line">Sin monto todavía</span>
+        )}
+        {r.incompleto && conCifra && <span className="chip warn">Incompleto</span>}
         {r.vencido && <span className="chip bad">Vencido</span>}
       </div>
       <ul className="por-pagar-lista">
         {r.pagos.map((p) => (
           <li key={p.tarjeta.id}>
             {p.tarjeta.nombre} · {diaMes(p.fechaLimite)}
+            {p.dias < 0 && ' · vencido'}
+            {p.sinDatos && ' · sin monto'}
           </li>
         ))}
       </ul>
+      {r.incompleto && <p className="hint">{SIN_MONTO}</p>}
       {r.despues.length > 0 && (
         <>
           <p className="por-pagar-despues">Después:</p>
@@ -87,10 +99,14 @@ export function PorPagarMes({
             {r.despues.map((p) => (
               <li key={p.tarjeta.id}>
                 {p.tarjeta.nombre}{' '}
-                <b className="num">
-                  {p.estado === 'capturado' ? '' : '~'}
-                  {mxn(p.monto ?? 0n)}
-                </b>{' '}
+                {p.sinDatos ? (
+                  'sin monto'
+                ) : (
+                  <b className="num">
+                    {p.estado === 'capturado' ? '' : '~'}
+                    {mxn(p.monto ?? 0n)}
+                  </b>
+                )}{' '}
                 el {diaMes(p.fechaLimite)}
               </li>
             ))}
@@ -100,6 +116,19 @@ export function PorPagarMes({
     </div>
   )
 }
+
+// Una tarjeta cuyo banco no avisa de compras con tarjeta y sin nada anotado
+// para su corte (`sinDatos`): su pago no se sabe, no es $0.
+export const SIN_MONTO =
+  'Sin monto: tu banco no me avisa de las compras con esa tarjeta. Usa «Anotar lo de mi próximo pago» en Finanzas para completar la cifra.'
+
+// Tras «Pagar ~$X»: «antes del 18 de enero» o, ya vencido, «(venció el 18 de enero)».
+export const cuandoPagar = (p: { fechaLimite: string; dias: number }) =>
+  p.dias < 0 ? '(venció el ' + diaMes(p.fechaLimite) + ')' : 'antes del ' + diaMes(p.fechaLimite)
+
+// Sin monto: «Pagar antes del 18 de enero» o «Venció el 18 de enero».
+export const fechaPago = (p: { fechaLimite: string; dias: number }) =>
+  (p.dias < 0 ? 'Venció el ' : 'Pagar antes del ') + diaMes(p.fechaLimite)
 
 // El chip de un saldo calculado: siempre con texto, nunca solo color.
 export const CHIP_ESTADO = { capturado: 'plain', estimado: 'brand', desactualizado: 'warn' } as const
@@ -149,7 +178,7 @@ function Fila({
         {d.sinAvisos && <small className="help">Sin avisos de compras de esta tarjeta</small>}
         {d.sinAjustesAnteriores && <small className="help">{SIN_AJUSTES}</small>}
         {d.posibleDebito && <small className="help">{POSIBLE_DEBITO}</small>}
-        {pago && <span className="fin-line">Pagar antes del {diaMes(pago.fechaLimite)}</span>}
+        {pago && <span className="fin-line">{fechaPago(pago)}</span>}
         {sinLigar && <small className="help">Liga el aviso de {sinLigar.concepto} para no contarla completa</small>}
         <span className="debo-acciones">
           <button className="secondary" onClick={() => abrirMsi(d.tarjeta.id)}>
@@ -178,8 +207,8 @@ export function DeboCard({
   // «+$X vs el mes pasado» (`textoNetoVsMesPasado`), solo con saldos
   // capturados; null si no hay cuentas que comparar.
   vsMesPasado: ReturnType<typeof textoNetoVsMesPasado>
-  // Los próximos pagos de las tarjetas con los mismos avisos (`sobres.tarjetas`):
-  // la fecha de pago de cada fila.
+  // Los próximos pagos de las tarjetas con los mismos avisos (`sobres.tarjetas`
+  // pasados por `pagosAlDia`): la fecha de pago de cada fila, o la vencida.
   pagos: ReturnType<typeof proximosPagos>
   // Los mismos pasados por `pagosParaElMes`, para «Por pagar en <mes>».
   porPagar: ReturnType<typeof proximosPagos>

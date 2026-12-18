@@ -586,8 +586,8 @@ function bancoTarjeta(t) {
   const clave = bancoDe2(t.institucion);
   return (clave && BANCOS[clave].aviso) ?? null;
 }
-function aPagarEstimado(t, movs, hoy, unicaDelBanco, cuentas = [t]) {
-  const periodo = periodoPorPagar(t, hoy);
+function aPagarEstimado(t, movs, hoy, unicaDelBanco, cuentas = [t], periodoDado) {
+  const periodo = periodoDado ?? periodoPorPagar(t, hoy);
   const banco = bancoTarjeta(t);
   const msi = t.msi ?? [];
   const ligados = new Set(msi.flatMap((c) => c.movimientoId ? [c.movimientoId] : []));
@@ -726,10 +726,17 @@ function proximosPagos(cuentas, movs, hoy) {
   return tarjetas.map((tarjeta) => pagoDeTarjeta(tarjeta, tarjetas, cuentas, movs, hoy, hoy)).sort((a, b) => a.fechaLimite.localeCompare(b.fechaLimite));
 }
 var conCorte = (cuentas) => cuentas.filter((c) => c.tipo === "tarjeta" && c.corte !== void 0 && c.limite !== void 0);
-function pagoDeTarjeta(tarjeta, tarjetas, cuentas, movs, desde, hoy) {
+function pagoDeTarjeta(tarjeta, tarjetas, cuentas, movs, desde, hoy, periodoDado) {
   const banco = bancoTarjeta(tarjeta);
   const unica = banco !== null && tarjetas.filter((o) => bancoTarjeta(o) === banco).length === 1;
-  const { monto, periodo, avisos, pagado, capturado, sinAviso } = aPagarEstimado(tarjeta, movs, desde, unica, cuentas);
+  const { monto, periodo, avisos, pagado, capturado, sinAviso } = aPagarEstimado(
+    tarjeta,
+    movs,
+    desde,
+    unica,
+    cuentas,
+    periodoDado
+  );
   const exacto = capturado !== null && capturado.fecha > periodo.hasta && pagado === 0n;
   return {
     tarjeta,
@@ -738,6 +745,7 @@ function pagoDeTarjeta(tarjeta, tarjetas, cuentas, movs, desde, hoy) {
     estado: exacto ? "capturado" : "estimado",
     capturado,
     sinAviso,
+    sinDatos: capturado === null && (banco === null || !bancoConComprasTarjeta(banco)),
     fechaLimite: periodo.fechaLimite,
     dias: Math.round((utc(periodo.fechaLimite) - utc(hoy)) / MS_DIA)
   };

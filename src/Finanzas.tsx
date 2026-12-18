@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 import { loadSettings, saveFinanzas } from './api'
 import { refreshCierre } from './Cierre'
-import { CHIP_ESTADO, DeboCard, SIN_AJUSTES } from './DeboCard'
+import { CHIP_ESTADO, cuandoPagar, DeboCard, fechaPago, SIN_AJUSTES, SIN_MONTO } from './DeboCard'
 import { PendientesCajita } from './PendientesCajita'
 import { cajitasNu, enSuTope, pendientesCajita } from './cajitas'
 import { encabezado } from './deuda'
@@ -65,7 +65,7 @@ import { estimados, type Estimado } from './rendimiento'
 import { comparacionMotivo, esProvisional, moneyOr } from './saldo'
 import type { Settings } from './settings'
 import { cargaSobres, chipVencimiento, mensajeAvisos, pagosVisibles, sobresDelMes } from './sobres'
-import { ayudaTarjetas, notaPrimerCorte, pagosParaElMes, proximosPagos } from './tarjetas'
+import { ayudaTarjetas, notaPrimerCorte, pagosAlDia, pagosParaElMes, proximosPagos } from './tarjetas'
 import { useMovimientosRango } from './useMovimientos'
 import { useProximoPago } from './useProximoPago'
 
@@ -599,8 +599,11 @@ export function TarjetasLista({ pagos, anotar }: { pagos: Pago[]; anotar?: (tarj
                 {p.tarjeta.nombre}
                 {p.tarjeta.terminacion && <small> ·· {p.tarjeta.terminacion}</small>}
               </b>
-              {p.monto === null ? (
-                <span className="fin-line">Pagar antes del {diaMes(p.fechaLimite)}</span>
+              {p.monto === null || p.sinDatos ? (
+                <>
+                  <span className="fin-line">{fechaPago(p)}</span>
+                  {p.monto !== null && <small className="help">{SIN_MONTO}</small>}
+                </>
               ) : p.capturado ? (
                 <>
                   <span className="fin-line pago-monto">
@@ -610,7 +613,7 @@ export function TarjetasLista({ pagos, anotar }: { pagos: Pago[]; anotar?: (tarj
                         {p.estado === 'capturado' ? '' : '~'}
                         {mxn(p.monto)}
                       </b>{' '}
-                      antes del {diaMes(p.fechaLimite)}
+                      {cuandoPagar(p)}
                     </span>
                     <span className={'chip ' + CHIP_ESTADO[p.estado]}>{p.estado}</span>
                   </span>
@@ -621,10 +624,13 @@ export function TarjetasLista({ pagos, anotar }: { pagos: Pago[]; anotar?: (tarj
               ) : (
                 <>
                   <span className="fin-line">
-                    Pagar <b className="num">~{mxn(p.monto)}</b> antes del {diaMes(p.fechaLimite)}
+                    Pagar <b className="num">~{mxn(p.monto)}</b> {cuandoPagar(p)}
                   </span>
                   <small className="help">Estimado según {avisosTexto(p.avisos ?? 0)}</small>
                 </>
+              )}
+              {p.monto !== null && p.dias < 0 && (
+                <small className="help">Si ya la pagaste, no me llegó el aviso del pago.</small>
               )}
               {p.monto !== null && p.sinAviso !== null && (
                 <small className="help">
@@ -1074,6 +1080,9 @@ export function Finanzas({
     hoy,
     impuestos: pago.summary.total,
   })
+  // Las filas de cada tarjeta y «Por pagar en <mes>»: una tarjeta vencida sin
+  // pagar sigue con su pago vencido (`pagosAlDia`).
+  const tarjetasAlDia = pagosAlDia(sobres.tarjetas, finanzas.cuentas, mov.movimientos, hoy)
   const cargaDeSobres = cargaSobres(mov, pago)
   const cargaDeGastos = cargaSobres(mov, { state: 'listo', error: '' })
   const gastos = resumenMovimientos(mov.movimientos, mes).porCategoria.map((c) => ({
@@ -1302,8 +1311,8 @@ export function Finanzas({
           />
           <DeboCard
             datos={enc}
-            pagos={sobres.tarjetas}
-            porPagar={pagosParaElMes(sobres.tarjetas, finanzas.cuentas, mov.movimientos, hoy)}
+            pagos={tarjetasAlDia}
+            porPagar={pagosParaElMes(tarjetasAlDia, finanzas.cuentas, mov.movimientos, hoy)}
             carga={{ state: mov.state, error: mov.error }}
             abrirMsi={setMsiDe}
             vsMesPasado={textoNetoVsMesPasado(netoVsMesPasado(finanzas, mes))}
@@ -1329,7 +1338,7 @@ export function Finanzas({
           </section>
           <ImpuestosCard settings={settings} impuestos={r.impuestos} desactualizado={impuestosDesactualizado} />
           <TarjetasCard
-            pagos={sobres.tarjetas}
+            pagos={tarjetasAlDia}
             ayuda={ayudaTarjetas(finanzas.cuentas)}
             state={mov.state}
             error={mov.error}

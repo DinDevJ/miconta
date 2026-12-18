@@ -268,8 +268,9 @@ test('calendario: sin avisos, todo lo anterior a hoy es sin datos', () => {
 })
 
 test('marcasTarjetas: un periodo sin nada que pagar no se marca; el siguiente sí', () => {
-  // Corte 3 y límite 18, sin compras: el periodo que vence hoy da 0.
-  const cuentas = [tarjeta('a', { nombre: 'Crédito Demo', corte: 3, limite: 18 })]
+  // Corte 3 y límite 18, de un banco con avisos de compras y sin compras: el
+  // periodo que vence hoy da 0.
+  const cuentas = [tarjeta('a', { nombre: 'Crédito Demo', institucion: 'Nu', corte: 3, limite: 18 })]
   const pagos = proximosPagos(cuentas, [], '2026-12-18')
   assert.equal(pagos[0].fechaLimite, '2026-12-18')
   assert.equal(pagos[0].monto, 0n)
@@ -282,6 +283,16 @@ test('marcasTarjetas: un periodo sin nada que pagar no se marca; el siguiente s�
   assert.deepEqual(lineasDia(dia(cal, '2026-12-18')), ['Sin gastos'])
   assert.deepEqual(dia(cal, '2026-12-18').pagos, [])
   assert.deepEqual(dia(cal, '2027-01-18').pagos, ['Crédito Demo'])
+})
+
+test('periodosSinPago: una tarjeta sin datos (banco sin avisos de compras, nada anotado) no cuenta como pagada', () => {
+  const cuentas = [tarjeta('a', { nombre: 'Crédito Demo', institucion: 'Mercado Pago', corte: 3, limite: 18 })]
+  const pagos = proximosPagos(cuentas, [], '2026-12-18')
+  assert.equal(pagos[0].monto, 0n)
+  assert.equal(pagos[0].sinDatos, true)
+  const sinPago = periodosSinPago(pagos)
+  assert.deepEqual([...sinPago], [])
+  assert.deepEqual(marcasTarjetas(cuentas, '2026-12-18', '2027-01-24', sinPago).marcas.get('2026-12-18'), ['Crédito Demo'])
 })
 
 test('marcasTarjetas: un periodo cubierto por lo anotado del estado de cuenta ya pagado no se marca', () => {
