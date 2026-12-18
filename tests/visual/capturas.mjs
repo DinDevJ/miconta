@@ -457,6 +457,20 @@ async function revisarMsiMensualidad(page, archivo, problemas) {
   }
 }
 
+// Arriba de Finanzas y en Inicio › Tarjetas por pagar: «Por pagar en <mes>» con
+// la cifra del mes (no la deuda total con compras a meses, que en Finanzas va
+// en una línea aparte).
+async function revisarPorPagar(page, vista, problemas) {
+  const id = vista === 'finanzas' ? 'fin-debo' : 'inicio-tarjetas'
+  const seccion = page.locator(`section[aria-labelledby="${id}"]`).first()
+  const ok = await seccion.locator('.por-pagar').first().waitFor({ timeout: 8000 }).then(() => true, () => false)
+  const texto = (await seccion.innerText().catch(() => '')).replace(/\s+/g, ' ')
+  if (!ok || !/Por pagar en [a-záéíóú]+( de \d{4})? ~?\$[\d,]+\.\d\d/.test(texto))
+    problemas.push(`${vista} no muestra «Por pagar en <mes>» con su cifra: ` + texto.slice(0, 300))
+  if (vista === 'finanzas' && !/Deuda total con compras a meses: \$[\d,]+\.\d\d/.test(texto))
+    problemas.push('Finanzas no muestra la deuda total con compras a meses aparte: ' + texto.slice(0, 300))
+}
+
 // Finanzas debe mostrar Movimientos, Tarjetas, Sobres y la gráfica por categoría,
 // con los avisos falsos ya leídos (nada en «Cargando» ni en error).
 async function revisarFinanzasAvisos(page, problemas) {
@@ -923,6 +937,8 @@ async function revisarFallas(vistasFalla) {
           const tarjetas = await page.locator('section[aria-labelledby="fin-tarjetas"]').innerText()
           if (/~\$|Estimado según/.test(tarjetas)) problemas.push('Tarjetas muestra un monto sin avisos: ' + tarjetas.replace(/\s+/g, ' '))
           if (!/Pagar antes del/.test(tarjetas)) problemas.push('Tarjetas no muestra la fecha de pago sin avisos')
+          const debo = await page.locator('section[aria-labelledby="fin-debo"]').innerText().catch(() => '')
+          if (/Por pagar en|\$/.test(debo)) problemas.push('«Tarjetas: por pagar y deuda» muestra una cifra sin avisos: ' + debo.replace(/\s+/g, ' '))
         } else if (vista === 'inicio') {
           const seccion = page.locator('section[aria-labelledby="inicio-tarjetas"]')
           if (!(await esperar(seccion))) problemas.push('Inicio › Tarjetas por pagar no muestra el error de los avisos')
@@ -934,6 +950,7 @@ async function revisarFallas(vistasFalla) {
           })
           if (anchos && anchos[0] < anchos[1] * 0.9) problemas.push(`Inicio › Tarjetas por pagar mide ${Math.round(anchos[0])}px de ${Math.round(anchos[1])}px`)
           if (/~\$|Estimado según/.test(texto)) problemas.push('Inicio › Tarjetas por pagar muestra un monto sin avisos: ' + texto.replace(/\s+/g, ' '))
+          if (/Por pagar en/.test(texto)) problemas.push('Inicio › Tarjetas por pagar muestra «Por pagar en» sin avisos')
         } else if (vista === 'configuracion') {
           const panel = page.locator('section.panel').filter({ has: page.getByRole('heading', { name: 'Avisos del celular', exact: true }) })
           if (!(await esperar(panel))) problemas.push('«Avisos del celular» no muestra el error con su texto')
@@ -1145,6 +1162,7 @@ try {
           }
         }
         if (vista.startsWith('pendiente')) await revisarPendiente(page, vista, problemas)
+        if (vista === 'finanzas' || vista === 'inicio') await revisarPorPagar(page, vista, problemas)
         const archivo = join(salida, `${vista}-${tema}-${tam}.png`)
         // Finanzas y Configuración van siempre en página completa (las secciones
         // de token están al final de Configuración).

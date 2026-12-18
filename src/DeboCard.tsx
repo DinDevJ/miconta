@@ -2,14 +2,98 @@ import { Scale } from 'lucide-react'
 import type { encabezado, DeudaTarjeta } from './deuda'
 import { aCentavos } from './flujo'
 import { money, today } from './model'
-import { chipVencimiento, mensajeAvisos } from './sobres'
+import { chipVencimiento, mensajeAvisos, pagosVisibles } from './sobres'
 import { InsigniaBanco } from './InsigniaBanco'
-import { bancoDe, proximosPagos } from './tarjetas'
+import { bancoDe, porPagarPorMes, type proximosPagos } from './tarjetas'
 
 // Los estimados traen millonésimas: se muestran al centavo.
 const mxn = (v: bigint) => money(aCentavos(v), 'MXN')
 const diaMes = (f: string) =>
   new Date(f + 'T12:00:00Z').toLocaleDateString('es-MX', { day: 'numeric', month: 'long', timeZone: 'UTC' })
+
+// «enero» o, de otro año que hoy, «enero de 2027».
+function nombreMes(mes: string, hoy: string): string {
+  const nombre = new Date(mes + '-15T12:00:00Z').toLocaleDateString('es-MX', { month: 'long', timeZone: 'UTC' })
+  return mes.slice(0, 4) === hoy.slice(0, 4) ? nombre : nombre + ' de ' + mes.slice(0, 4)
+}
+
+type PagoVisible = Omit<ReturnType<typeof proximosPagos>[number], 'monto' | 'avisos'> & {
+  monto: bigint | null
+  avisos: number | null
+}
+
+// Lo que se paga de tarjetas en el mes más próximo con pagos (no la deuda
+// total, que incluye las compras a meses que faltan) y, abajo, los pagos
+// siguientes de cada tarjeta. Recibe los pagos ya pasados por `pagosVisibles`:
+// mientras cargan los avisos o si fallaron, solo el mensaje, nunca una cifra a
+// medias. Compartido por Finanzas e Inicio.
+export function PorPagarMes({
+  pagos,
+  hoy,
+  carga,
+  reintentar,
+}: {
+  pagos: PagoVisible[]
+  hoy: string
+  carga: { state: 'cargando' | 'listo' | 'error'; error: string }
+  reintentar?: () => void
+}) {
+  const estado = mensajeAvisos(carga.state, carga.error)
+  if (estado !== null)
+    return (
+      <p className={carga.state === 'error' ? 'error' : 'quiet'} role={carga.state === 'error' ? 'alert' : 'status'}>
+        {estado}
+        {carga.state === 'error' && reintentar && (
+          <>
+            {' '}
+            <button className="secondary" onClick={reintentar}>
+              Reintentar
+            </button>
+          </>
+        )}
+      </p>
+    )
+  const r = porPagarPorMes(pagos, hoy)
+  if (r === null) return <p className="fin-line">No tienes pagos de tarjeta pendientes.</p>
+  const estadoMes = r.aproximado ? 'estimado' : 'capturado'
+  return (
+    <div className="por-pagar">
+      <p className="por-pagar-titulo">Por pagar en {nombreMes(r.mes, hoy)}</p>
+      <div className="por-pagar-cifra">
+        <span className="fin-amount num">
+          {r.aproximado ? '~' : ''}
+          {mxn(r.total)}
+        </span>
+        <span className={'chip ' + CHIP_ESTADO[estadoMes]}>{estadoMes}</span>
+        {r.vencido && <span className="chip bad">Vencido</span>}
+      </div>
+      <ul className="por-pagar-lista">
+        {r.pagos.map((p) => (
+          <li key={p.tarjeta.id}>
+            {p.tarjeta.nombre} · {diaMes(p.fechaLimite)}
+          </li>
+        ))}
+      </ul>
+      {r.despues.length > 0 && (
+        <>
+          <p className="por-pagar-despues">Después:</p>
+          <ul className="por-pagar-lista">
+            {r.despues.map((p) => (
+              <li key={p.tarjeta.id}>
+                {p.tarjeta.nombre}{' '}
+                <b className="num">
+                  {p.estado === 'capturado' ? '' : '~'}
+                  {mxn(p.monto ?? 0n)}
+                </b>{' '}
+                el {diaMes(p.fechaLimite)}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  )
+}
 
 // El chip de un saldo calculado: siempre con texto, nunca solo color.
 export const CHIP_ESTADO = { capturado: 'plain', estimado: 'brand', desactualizado: 'warn' } as const
@@ -72,32 +156,29 @@ function Fila({
   )
 }
 
-// "Debo en total" arriba de Finanzas: la deuda de cada tarjeta (capturada o
-// estimada con los avisos) y Tengo / Debo / Neto. Sin los avisos cargados no
-// muestra cifras: cambiarían al llegar.
+// Arriba de Finanzas: lo que se paga de tarjetas en el mes más próximo
+// (`PorPagarMes`), la deuda total con compras a meses en una línea, la deuda de
+// cada tarjeta (capturada o estimada con los avisos) y Tengo / Debo / Neto. Sin
+// los avisos cargados no muestra cifras: cambiarían al llegar.
 export function DeboCard({
   datos,
+  pagos: proximos,
   carga,
   abrirMsi,
 }: {
   datos: ReturnType<typeof encabezado>
+  // Los próximos pagos de las tarjetas con los mismos avisos (`sobres.tarjetas`).
+  pagos: ReturnType<typeof proximosPagos>
   abrirMsi: (tarjetaId: string) => void
   carga: { state: 'cargando' | 'listo' | 'error'; error: string }
 }) {
   const { state } = carga
-  // La fecha de pago no depende de los avisos: solo de corte y límite.
-  const pagos = new Map(
-    proximosPagos(
-      datos.tarjetas.map((d) => d.tarjeta),
-      [],
-      today(),
-    ).map((p) => [p.tarjeta.id, p]),
-  )
+  const pagos = new Map(proximos.map((p) => [p.tarjeta.id, p]))
   return (
     <section className="card fin-card fin-wide debo" aria-labelledby="fin-debo">
       <h2 id="fin-debo">
         <Scale size={18} />
-        Debo en total
+        Tarjetas: por pagar y deuda
       </h2>
       {state !== 'listo' ? (
         <p className={state === 'error' ? 'error' : 'quiet'} role={state === 'error' ? 'alert' : 'status'}>
@@ -105,7 +186,10 @@ export function DeboCard({
         </p>
       ) : (
         <>
-          <div className="fin-amount num">{mxn(datos.debo)}</div>
+          <PorPagarMes pagos={pagosVisibles(proximos, state)} hoy={today()} carga={carga} />
+          <p className="fin-line debo-total">
+            Deuda total con compras a meses: <b className="num">{mxn(datos.debo)}</b>
+          </p>
           {datos.tarjetas.length > 0 && (
             <ul className="tarjetas">
               {datos.tarjetas.map((d) => (

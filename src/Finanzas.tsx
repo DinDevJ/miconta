@@ -1195,6 +1195,7 @@ export function Finanzas({
           />
           <DeboCard
             datos={enc}
+            pagos={sobres.tarjetas}
             carga={{ state: mov.state, error: mov.error }}
             abrirMsi={setMsiDe}
           />

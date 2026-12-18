@@ -3297,6 +3297,46 @@ dialog .modal-head h2 {
 .debo-neto b.debo-negativo {
   color: var(--bad);
 }
+/* «Por pagar en enero» (PorPagarMes): la cifra del mes más próximo con pagos
+   de tarjeta, sus pagos y, abajo, los siguientes de cada tarjeta. */
+.por-pagar {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.por-pagar-titulo,
+.por-pagar-despues {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 0.88rem;
+}
+.por-pagar-titulo {
+  font-weight: 650;
+}
+.por-pagar-despues {
+  margin-top: 6px;
+}
+.por-pagar-cifra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.por-pagar-lista {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+  color: var(--ink-2);
+  font-size: 0.88rem;
+}
+.por-pagar-lista b {
+  color: var(--ink);
+  font-weight: 650;
+}
 /* Sin span ocupaba una sola de las 12 columnas de .inicio-grid (aplastada). */
 .tarjetas-inicio {
   grid-column: span 12;

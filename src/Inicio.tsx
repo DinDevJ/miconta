@@ -55,7 +55,8 @@ import { useProximoPago } from './useProximoPago'
 import { useMovimientosRecientes } from './useMovimientos'
 import { TarjetasLista } from './Finanzas'
 import { proximosPagos } from './tarjetas'
-import { mensajeAvisos, pagosVisibles } from './sobres'
+import { pagosVisibles } from './sobres'
+import { PorPagarMes } from './DeboCard'
 
 const VentasCompras = lazy(() =>
   import('./Graficas').then((m) => ({ default: m.VentasCompras })),
@@ -175,26 +176,14 @@ function TarjetasInicio({ settings }: { settings: Settings }) {
 function TarjetasPagos({ settings }: { settings: Settings }) {
   const hoy = today()
   const { state, error, movimientos, recargar } = useMovimientosRecientes(hoy.slice(0, 7), settings)
-  const pagos = proximosPagos(settings.finanzas.cuentas, movimientos, hoy)
-  // Without every notice loaded there is no amount (never "~$0.00").
-  const estado = mensajeAvisos(state, error)
+  // Without every notice loaded there is no amount (never "~$0.00"): the
+  // loading or error message comes from `PorPagarMes`.
+  const pagos = pagosVisibles(proximosPagos(settings.finanzas.cuentas, movimientos, hoy), state)
   return (
     <section className="card fin-card tarjetas-inicio" aria-labelledby="inicio-tarjetas">
       <h2 id="inicio-tarjetas">Tarjetas por pagar</h2>
-      <TarjetasLista pagos={pagosVisibles(pagos, state)} />
-      {state === 'cargando' && (
-        <p className="hint" role="status">
-          {estado}
-        </p>
-      )}
-      {state === 'error' && (
-        <p className="error" role="alert">
-          {estado}{' '}
-          <button className="secondary" onClick={recargar}>
-            Reintentar
-          </button>
-        </p>
-      )}
+      <PorPagarMes pagos={pagos} hoy={hoy} carga={{ state, error }} reintentar={recargar} />
+      <TarjetasLista pagos={pagos} />
     </section>
   )
 }

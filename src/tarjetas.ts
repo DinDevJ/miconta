@@ -503,6 +503,34 @@ export function proximosPagos(
     .sort((a, b) => a.fechaLimite.localeCompare(b.fechaLimite))
 }
 
+// Lo que se paga de tarjetas en el mes más próximo con pagos (el de la fecha
+// límite más temprana; un pago vencido cae en su propio mes, que es el más
+// temprano). Solo cuentan los pagos con monto > 0: uno ya hecho da 0 y uno sin
+// avisos cargados (monto null, ver `pagosVisibles`) no cuenta. `proximosPagos`
+// da solo el siguiente pago de cada tarjeta, así que `despues` no es el total
+// de otro mes: se muestra por tarjeta. null si no queda ningún pago > 0.
+export function porPagarPorMes<
+  P extends { monto: bigint | null; fechaLimite: string; dias: number; estado: 'capturado' | 'estimado' },
+>(
+  pagos: P[],
+  _hoy: string,
+): { mes: string; total: bigint; aproximado: boolean; vencido: boolean; pagos: P[]; despues: P[] } | null {
+  const conMonto = pagos
+    .filter((p) => p.monto !== null && p.monto > 0n)
+    .sort((a, b) => a.fechaLimite.localeCompare(b.fechaLimite))
+  if (conMonto.length === 0) return null
+  const mes = conMonto[0].fechaLimite.slice(0, 7)
+  const delMes = conMonto.filter((p) => p.fechaLimite.slice(0, 7) === mes)
+  return {
+    mes,
+    total: delMes.reduce((s, p) => s + (p.monto ?? 0n), 0n),
+    aproximado: delMes.some((p) => p.estado !== 'capturado'),
+    vencido: delMes.some((p) => p.dias < 0),
+    pagos: delMes,
+    despues: conMonto.filter((p) => p.fechaLimite.slice(0, 7) > mes),
+  }
+}
+
 // La ayuda de la tarjeta "Tarjetas": agregar una si no hay ninguna, o
 // completar el día de corte y de pago de las que no lo tienen (sin ellos no
 // hay estimado). null si todas están completas.
