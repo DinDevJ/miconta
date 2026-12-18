@@ -42,6 +42,7 @@ import {
 import { aCentavos } from './flujo'
 import { fullDate, lastMonths, mesMenos, pesos } from './inicio'
 import { Modal } from './ImportDialog'
+import { MsiDialog } from './MsiDialog'
 import { Movimientos } from './Movimientos'
 import { resumenMovimientos } from './movimientos'
 import { message, money, monthLabel, today, units } from './model'
@@ -828,6 +829,7 @@ export function Finanzas({
   const [editing, setEditing] = useState<Cuenta | 'nueva' | null>(null),
     [saldos, setSaldos] = useState(false),
     [repartiendo, setRepartiendo] = useState(false),
+    [msiDe, setMsiDe] = useState<string | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   const r = resumen(finanzas, mes)
@@ -845,6 +847,7 @@ export function Finanzas({
   const ultimaCajita = mov.movimientos
     .filter((m) => m.clase === 'cajita' && m.cajita)
     .sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : 0))[0]?.cajita
+  const msiTarjeta = finanzas.cuentas.find((c) => c.id === msiDe && c.tipo === 'tarjeta') ?? null
   const deudas = new Map(enc.tarjetas.map((d) => [d.tarjeta.id, d]))
   const impuestosDesactualizado =
     listo && finanzas.cuentas.some((c) => c.impuestos && est.get(c.id)?.estado === 'desactualizado')
@@ -879,6 +882,10 @@ export function Finanzas({
     } catch (e) {
       setError('Esta cuenta se borró en otra sesión. No pude actualizar la lista: ' + message(e))
     }
+  }
+  async function borradaMsi(aviso: string) {
+    setMsiDe(null)
+    await borrada(aviso)
   }
   async function borrar(c: Cuenta, apartados: number) {
     if (
@@ -1013,7 +1020,7 @@ export function Finanzas({
             ultimaCajita={ultimaCajita}
             cambio={mov.recargar}
           />
-          <DeboCard datos={enc} carga={{ state: mov.state, error: mov.error }} />
+          <DeboCard datos={enc} carga={{ state: mov.state, error: mov.error }} abrirMsi={setMsiDe} />
           <section className="card fin-card" aria-labelledby="fin-total">
             <h2 id="fin-total">
               <Wallet size={18} />
@@ -1093,6 +1100,16 @@ export function Finanzas({
           store={store}
           close={() => setEditing(null)}
           borrada={borrada}
+        />
+      )}
+      {msiTarjeta && (
+        <MsiDialog
+          tarjeta={msiTarjeta}
+          finanzas={finanzas}
+          movimientos={mov.movimientos}
+          store={store}
+          close={() => setMsiDe(null)}
+          borrada={borradaMsi}
         />
       )}
       {repartiendo && (

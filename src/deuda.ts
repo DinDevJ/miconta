@@ -3,11 +3,12 @@
 //
 // La deuda capturada de una tarjeta ya incluye lo que falta de sus compras a
 // meses: "Debo" nunca suma las MSI, solo las informa (`aMeses`).
-import { fechaBase, ultimoSaldo, type Cuenta, type Finanzas, type Msi } from './finanzas.ts'
+import { fechaBase, normalizarMonto, saldoError, ultimoSaldo, type Cuenta, type Finanzas, type Msi } from './finanzas.ts'
 import { units } from './model.ts'
+import { readDate } from './settings.ts'
 import { bancoConComprasTarjeta, type Movimiento } from './movimientos.ts'
 import { estimados, sinAjustesAnteriores } from './rendimiento.ts'
-import { bancoTarjeta, corteQueContiene, mensualidades, pagoConOrigen, periodoTarjeta } from './tarjetas.ts'
+import { aPagarEstimado, bancoTarjeta, corteQueContiene, mensualidades, pagoConOrigen, periodoTarjeta } from './tarjetas.ts'
 
 // `mensualidades` vive en tarjetas.ts (la usa `aPagarEstimado`) para no crear
 // un ciclo de imports entre los dos módulos.
@@ -46,12 +47,16 @@ export type DeudaTarjeta = {
   sinAjustesAnteriores: boolean
 }
 
+// El último corte cerrado de la tarjeta (AAAA-MM); sin corte o límite, el mes de hoy.
+export function ultimoCorte(t: Cuenta, hoy: string): string {
+  return t.corte !== undefined && t.limite !== undefined ? periodoTarjeta(t, hoy).hasta.slice(0, 7) : hoy.slice(0, 7)
+}
+
 // Lo que falta por facturar de las compras a meses de la tarjeta, al último
-// corte cerrado (sin corte o límite, al mes de hoy).
+// corte cerrado.
 function porFacturar(t: Cuenta, hoy: string): bigint {
-  const ultimoCorte =
-    t.corte !== undefined && t.limite !== undefined ? periodoTarjeta(t, hoy).hasta.slice(0, 7) : hoy.slice(0, 7)
-  return (t.msi ?? []).reduce((s, m) => s + estadoMsi(m, ultimoCorte).porFacturar, 0n)
+  const corte = ultimoCorte(t, hoy)
+  return (t.msi ?? []).reduce((s, m) => s + estadoMsi(m, corte).porFacturar, 0n)
 }
 
 // Deuda estimada hoy: la última deuda capturada + las compras con tarjeta de
@@ -159,4 +164,41 @@ export function encabezado(
       tarjetas.filter((d) => d.sinAjustesAnteriores).length +
       [...est.values()].filter((e) => e.sinAjustesAnteriores).length,
   }
+}
+
+const dias = (a: string, b: string) => Math.abs(Date.parse(a + 'T12:00:00Z') - Date.parse(b + 'T12:00:00Z')) / 86_400_000
+
+// Los avisos que pueden ser la compra a meses de `fecha` y `monto` (tecleados
+// en el formulario): gastos con tarjeta del mismo banco y terminación (sin
+// terminación, solo si es la única tarjeta del banco), a ±3 días de la fecha y
+// con monto a ±1%. `ligados` son los avisos de otras compras a meses.
+export function avisosParaMsi(
+  t: Cuenta,
+  cuentas: Cuenta[],
+  movs: Movimiento[],
+  fecha: string,
+  monto: string,
+  ligados: ReadonlySet<string>,
+): Movimiento[] {
+  const banco = bancoTarjeta(t)
+  if (banco === null || !readDate(fecha) || saldoError(normalizarMonto(monto)) !== null) return []
+  const total = units(normalizarMonto(monto))
+  if (total <= 0n) return []
+  const unica = cuentas.filter((c) => c.tipo === 'tarjeta' && bancoTarjeta(c) === banco).length === 1
+  return movs.filter((m) => {
+    if (m.tipo !== 'gasto' || m.medio !== 'tarjeta' || m.banco !== banco || m.monto === null) return false
+    if (ligados.has(m.id) || dias(m.fecha, fecha) > 3) return false
+    if (m.terminacion ? m.terminacion !== t.terminacion : !unica) return false
+    const dif = m.monto > total ? m.monto - total : total - m.monto
+    return dif * 100n <= total
+  })
+}
+
+// Las compras a meses sin aviso ligado hechas en el periodo por pagar de la
+// tarjeta: su aviso ya se cuenta completo en "Pagar ~$X". Sin corte y límite no
+// hay periodo.
+export function msiSinLigar(t: Cuenta, hoy: string): Msi[] {
+  if (t.corte === undefined || t.limite === undefined) return []
+  const { desde, hasta } = aPagarEstimado(t, [], hoy, true).periodo
+  return (t.msi ?? []).filter((m) => !m.movimientoId && m.fecha >= desde && m.fecha <= hasta)
 }

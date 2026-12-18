@@ -209,3 +209,34 @@ test('deuda con captura anterior a los avisos cargados: estimado sin ajustes ant
   assert.equal(e.sinAjustesAnteriores, 2)
   assert.equal(encabezado(f, [], HOY).sinAjustesAnteriores, 0)
 })
+
+test('avisosParaMsi: gastos de la tarjeta en ±3 días y ±1% del monto', async () => {
+  const { avisosParaMsi } = await import('../src/deuda.ts')
+  const t = tarjeta('t', 'BBVA', { terminacion: '1234', corte: 5, limite: 25 })
+  const movs = [
+    mov({ id: 'ok', fecha: '2026-12-02', monto: units('1005'), terminacion: '1234' }),
+    mov({ id: 'lejos', fecha: '2026-12-06', monto: units('1000'), terminacion: '1234' }),
+    mov({ id: 'monto', fecha: '2026-12-01', monto: units('1020'), terminacion: '1234' }),
+    mov({ id: 'otra', fecha: '2026-12-01', monto: units('1000'), terminacion: '9999' }),
+    mov({ id: 'banco', fecha: '2026-12-01', monto: units('1000'), banco: 'Nu', terminacion: '1234' }),
+    mov({ id: 'cuenta', fecha: '2026-12-01', monto: units('1000'), medio: 'cuenta', terminacion: '1234' }),
+    mov({ id: 'sinTerm', fecha: '2026-12-03', monto: units('1000') }),
+  ]
+  const ids = (otros) => avisosParaMsi(t, [t], movs, '2026-12-01', '1000', otros).map((m) => m.id)
+  assert.deepEqual(ids(new Set()), ['ok', 'sinTerm'])
+  assert.deepEqual(ids(new Set(['ok'])), ['sinTerm'], 'un aviso ya ligado a otra compra no se ofrece')
+  assert.deepEqual(avisosParaMsi(t, [t], movs, '2026-12-01', 'abc', new Set()), [])
+  assert.deepEqual(avisosParaMsi(t, [t], movs, 'mal', '1000', new Set()), [])
+})
+
+test('msiSinLigar: compra del periodo por pagar sin aviso ligado', async () => {
+  const { msiSinLigar } = await import('../src/deuda.ts')
+  // Corte 5, límite 25, hoy 18-dic: el periodo por pagar es 6-oct a 5-nov (límite 25-dic).
+  const base = { corte: 5, limite: 25 }
+  const dentro = { ...msi, id: 'a', fecha: '2026-10-20', primerMes: '2026-11' }
+  const ligada = { ...dentro, id: 'b', movimientoId: 'm1' }
+  const fuera = { ...msi, id: 'c', fecha: '2026-09-01', primerMes: '2026-10' }
+  const t = tarjeta('t', 'BBVA', { ...base, msi: [dentro, ligada, fuera] })
+  assert.deepEqual(msiSinLigar(t, HOY).map((m) => m.id), ['a'])
+  assert.deepEqual(msiSinLigar(tarjeta('u', 'BBVA', { msi: [dentro] }), HOY), [], 'sin corte o límite no hay periodo')
+})

@@ -1,5 +1,5 @@
 import { Scale } from 'lucide-react'
-import type { encabezado, DeudaTarjeta } from './deuda'
+import { msiSinLigar, type encabezado, type DeudaTarjeta } from './deuda'
 import { aCentavos } from './flujo'
 import { money, today } from './model'
 import { chipVencimiento, mensajeAvisos } from './sobres'
@@ -16,8 +16,17 @@ export const CHIP_ESTADO = { capturado: 'plain', estimado: 'brand', desactualiza
 // La nota de un saldo anterior a los avisos cargados (unos 13 meses).
 export const SIN_AJUSTES = 'Estimado sin ajustes anteriores: el saldo es anterior a los avisos cargados'
 
-function Fila({ d, pago }: { d: DeudaTarjeta; pago?: { fechaLimite: string; dias: number } }) {
+function Fila({
+  d,
+  pago,
+  abrirMsi,
+}: {
+  d: DeudaTarjeta
+  pago?: { fechaLimite: string; dias: number }
+  abrirMsi: (tarjetaId: string) => void
+}) {
   const chip = pago ? chipVencimiento(pago.dias) : null
+  const sinLigar = msiSinLigar(d.tarjeta, today())[0]
   return (
     <li>
       <div>
@@ -42,6 +51,10 @@ function Fila({ d, pago }: { d: DeudaTarjeta; pago?: { fechaLimite: string; dias
         {d.sinAvisos && <small className="help">Sin avisos de compras de esta tarjeta</small>}
         {d.sinAjustesAnteriores && <small className="help">{SIN_AJUSTES}</small>}
         {pago && <span className="fin-line">Pagar antes del {diaMes(pago.fechaLimite)}</span>}
+        {sinLigar && <small className="help">Liga el aviso de {sinLigar.concepto} para no contarla completa</small>}
+        <button className="secondary debo-msi" onClick={() => abrirMsi(d.tarjeta.id)}>
+          Compras a meses ({d.tarjeta.msi?.length ?? 0})
+        </button>
       </div>
       {chip && pago && <span className={'chip ' + (pago.dias < 0 ? 'bad' : 'warn')}>{chip}</span>}
     </li>
@@ -54,8 +67,10 @@ function Fila({ d, pago }: { d: DeudaTarjeta; pago?: { fechaLimite: string; dias
 export function DeboCard({
   datos,
   carga,
+  abrirMsi,
 }: {
   datos: ReturnType<typeof encabezado>
+  abrirMsi: (tarjetaId: string) => void
   carga: { state: 'cargando' | 'listo' | 'error'; error: string }
 }) {
   const { state } = carga
@@ -83,7 +98,7 @@ export function DeboCard({
           {datos.tarjetas.length > 0 && (
             <ul className="tarjetas">
               {datos.tarjetas.map((d) => (
-                <Fila key={d.tarjeta.id} d={d} pago={pagos.get(d.tarjeta.id)} />
+                <Fila key={d.tarjeta.id} d={d} pago={pagos.get(d.tarjeta.id)} abrirMsi={abrirMsi} />
               ))}
             </ul>
           )}
