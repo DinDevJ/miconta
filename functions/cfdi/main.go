@@ -240,6 +240,7 @@ func parse(body []byte) (Invoice, error) {
 }
 
 func Main(ctx openruntimes.Context) openruntimes.Response {
+	pushLog = func(m string) { ctx.Error(m) }
 	if isMovementPath(ctx.Req.Path) {
 		status, body := handleMovement(apiClient(ctx), strings.ToUpper(ctx.Req.Method), ctx.Req.Headers, ctx.Req.BodyBinary())
 		return ctx.Res.Json(body, ctx.Res.WithStatusCode(status))

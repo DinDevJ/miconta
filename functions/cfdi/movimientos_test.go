@@ -2,9 +2,14 @@ package handler
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 var phoneToken = map[string]string{"authorization": "Bearer mc_u1_tel_1", "content-type": "application/json"}
@@ -267,5 +272,182 @@ func TestMovimientoSinClave(t *testing.T) {
 	c.key = ""
 	if status, _ := postMov(t, c, phoneToken, movBody(t, nil)); status != 500 {
 		t.Fatalf("status %d", status)
+	}
+}
+
+// pushFalsa es el servidor de Vercel que recibe el aviso de la función.
+type pushFalsa struct {
+	mu       sync.Mutex
+	llamadas int
+	cuerpo   string
+	auth     string
+	tipo     string
+	espera   time.Duration
+	estado   int
+}
+
+func (p *pushFalsa) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	raw, _ := io.ReadAll(r.Body)
+	p.mu.Lock()
+	p.llamadas++
+	p.cuerpo = string(raw)
+	p.auth = r.Header.Get("Authorization")
+	p.tipo = r.Header.Get("Content-Type")
+	espera, estado := p.espera, p.estado
+	p.mu.Unlock()
+	if espera > 0 {
+		select {
+		case <-time.After(espera):
+		case <-r.Context().Done():
+		}
+	}
+	if estado == 0 {
+		estado = 202
+	}
+	w.WriteHeader(estado)
+}
+
+func (p *pushFalsa) total() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.llamadas
+}
+
+// conPush levanta la push falsa y configura las variables de la función.
+func conPush(t *testing.T, p *pushFalsa) *httptest.Server {
+	srv := httptest.NewServer(p)
+	t.Cleanup(srv.Close)
+	t.Setenv("MICONTA_PUSH_URL", srv.URL)
+	t.Setenv("MICONTA_PUSH_SECRET", "s3")
+	return srv
+}
+
+// capturaLog sustituye pushLog y lo restaura al terminar la prueba.
+func capturaLog(t *testing.T) *[]string {
+	var mensajes []string
+	var mu sync.Mutex
+	antes := pushLog
+	pushLog = func(m string) {
+		mu.Lock()
+		mensajes = append(mensajes, m)
+		mu.Unlock()
+	}
+	t.Cleanup(func() { pushLog = antes })
+	return &mensajes
+}
+
+func TestPushSoloAlCrear(t *testing.T) {
+	p := &pushFalsa{}
+	conPush(t, p)
+	_, c, done := newFake(t)
+	defer done()
+	var acks []map[string]any
+	for i := 0; i < 3; i++ {
+		status, out := postMov(t, c, phoneToken, movBody(t, nil))
+		if status != 200 {
+			t.Fatalf("intento %d: %d, %v", i, status, out)
+		}
+		acks = append(acks, out)
+	}
+	for i, ack := range acks {
+		if len(ack) != 2 || ack["status"] != "accepted" || ack["event_id"] != "e1" {
+			t.Fatalf("ACK %d distinto: %v", i, ack)
+		}
+	}
+	if p.total() != 1 {
+		t.Fatalf("llamadas a la push: %d", p.total())
+	}
+	want := `{"id":"` + movementID("u1", "e1") + `"}`
+	if strings.TrimSpace(p.cuerpo) != want {
+		t.Fatalf("cuerpo %q, se esperaba %q", p.cuerpo, want)
+	}
+	if p.auth != "Bearer s3" || p.tipo != "application/json" {
+		t.Fatalf("Authorization %q, Content-Type %q", p.auth, p.tipo)
+	}
+}
+
+func TestPushNoEnPruebaNiError(t *testing.T) {
+	p := &pushFalsa{}
+	conPush(t, p)
+	f, c, done := newFake(t)
+	defer done()
+	status, out := postMov(t, c, phoneToken, movBody(t, map[string]any{"message_type": "test"}))
+	if status != 200 || out["status"] != "accepted" || p.total() != 0 {
+		t.Fatalf("test: %d, %v, llamadas %d", status, out, p.total())
+	}
+	f.movStatus = 500
+	status, out = postMov(t, c, phoneToken, movBody(t, nil))
+	if status != 502 || out["error"] == nil || p.total() != 0 {
+		t.Fatalf("Appwrite caído: %d, %v, llamadas %d", status, out, p.total())
+	}
+}
+
+func TestPushSinVariables(t *testing.T) {
+	lenta := &pushFalsa{espera: 500 * time.Millisecond}
+	srv := httptest.NewServer(lenta)
+	defer srv.Close()
+	for _, vars := range []map[string]string{
+		{"MICONTA_PUSH_URL": "", "MICONTA_PUSH_SECRET": ""},
+		{"MICONTA_PUSH_URL": srv.URL, "MICONTA_PUSH_SECRET": ""},
+		{"MICONTA_PUSH_URL": "", "MICONTA_PUSH_SECRET": "s3"},
+	} {
+		for k, v := range vars {
+			t.Setenv(k, v)
+		}
+		_, c, done := newFake(t)
+		inicio := time.Now()
+		status, out := postMov(t, c, phoneToken, movBody(t, nil))
+		tardo := time.Since(inicio)
+		done()
+		if status != 200 || out["status"] != "accepted" || out["event_id"] != "e1" {
+			t.Fatalf("%v: %d, %v", vars, status, out)
+		}
+		if tardo >= 100*time.Millisecond {
+			t.Fatalf("%v: tardó %v", vars, tardo)
+		}
+	}
+	if lenta.total() != 0 {
+		t.Fatalf("llamadas a la push: %d", lenta.total())
+	}
+}
+
+func TestPushLentaOFallidaNoCambiaElAck(t *testing.T) {
+	antes := pushTimeout
+	pushTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { pushTimeout = antes })
+	for _, tc := range []struct {
+		p    *pushFalsa
+		want string
+	}{
+		{&pushFalsa{espera: 500 * time.Millisecond}, "push: sin respuesta"},
+		{&pushFalsa{estado: 500}, "push: estado 500"},
+	} {
+		p := tc.p
+		mensajes := capturaLog(t)
+		srv := conPush(t, p)
+		_, c, done := newFake(t)
+		inicio := time.Now()
+		status, out := postMov(t, c, phoneToken, movBody(t, nil))
+		tardo := time.Since(inicio)
+		done()
+		if status != 200 || len(out) != 2 || out["status"] != "accepted" || out["event_id"] != "e1" {
+			t.Fatalf("ACK: %d, %v", status, out)
+		}
+		if tardo >= 400*time.Millisecond {
+			t.Fatalf("no respetó el timeout: %v", tardo)
+		}
+		if p.total() != 1 {
+			t.Fatalf("llamadas a la push: %d", p.total())
+		}
+		if len(*mensajes) != 1 {
+			t.Fatalf("log: %v", *mensajes)
+		}
+		m := (*mensajes)[0]
+		if strings.Contains(m, "s3") || strings.Contains(m, srv.URL) || strings.Contains(m, "127.0.0.1") {
+			t.Fatalf("el log filtra datos: %q", m)
+		}
+		if m != tc.want {
+			t.Fatalf("mensaje %q, se esperaba %q", m, tc.want)
+		}
 	}
 }
