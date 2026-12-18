@@ -1,7 +1,8 @@
 // Tarjetas de crédito: periodo de corte, fecha límite y lo que se estima pagar
 // con los gastos de los avisos. Puro y probado; fechas AAAA-MM-DD, montos en
 // millonésimas `bigint`.
-import type { Cuenta } from './finanzas.ts'
+import type { Cuenta, Msi } from './finanzas.ts'
+import { units } from './model.ts'
 import { normalizarTexto, type Banco, type Movimiento } from './movimientos.ts'
 
 export type Periodo = { desde: string; hasta: string; fechaLimite: string }
@@ -44,6 +45,33 @@ function periodoQueTermina(t: Cuenta, hasta: string): Periodo {
     hasta,
     fechaLimite: diaDelMes(sig.y, sig.m, limite),
   }
+}
+
+// El día de corte que cierra el periodo que contiene `fecha`: el corte de su
+// mes, o el del mes siguiente si ya pasó (el día del corte es del periodo que
+// cierra).
+export function corteQueContiene(corte: number, fecha: string): string {
+  const { y, m } = parte(fecha)
+  const este = diaDelMes(y, m, corte)
+  if (este >= fecha) return este
+  const sig = mesMas(y, m, 1)
+  return diaDelMes(sig.y, sig.m, corte)
+}
+
+// Las mensualidades de una compra a meses, desde `primerMes`: el total entre
+// los meses, redondeado a centavos hacia abajo; la última se lleva el residuo.
+export function mensualidades(m: Msi): { mes: string; monto: bigint }[] {
+  const total = units(m.monto)
+  const cada = (total / BigInt(m.meses) / 10_000n) * 10_000n
+  const y = +m.primerMes.slice(0, 4)
+  const mes = +m.primerMes.slice(5, 7)
+  return Array.from({ length: m.meses }, (_, k) => {
+    const { y: yk, m: mk } = mesMas(y, mes, k)
+    return {
+      mes: `${yk}-${pad(mk)}`,
+      monto: k === m.meses - 1 ? total - cada * BigInt(m.meses - 1) : cada,
+    }
+  })
 }
 
 // Último periodo cerrado: termina en el corte más reciente ≤ hoy (si hoy es
@@ -95,17 +123,23 @@ export function bancoTarjeta(t: Cuenta): Banco | null {
 // Suma las compras con tarjeta (`medio` 'tarjeta') del periodo por pagar que son
 // de esta tarjeta: mismo banco y misma terminación. Una compra sin terminación
 // solo cuenta si la tarjeta es la única de su banco. Transferencias y pagos
-// desde la cuenta, traspasos, impuestos y por revisar no cuentan. Luego resta
-// los pagos a la tarjeta (`clase` 'pagoTarjeta', traspaso no emparejado) de ese
-// banco hechos después del corte y hasta hoy; nunca queda debajo de 0.
+// desde la cuenta, traspasos, impuestos y por revisar no cuentan. Las compras a
+// meses (`t.msi`) no cuentan completas: su aviso ligado se excluye y se suma la
+// mensualidad que cae en el corte del periodo (`meses`); si una compra a meses
+// sin aviso ligado es de este periodo, su aviso ya está sumado completo y su
+// mensualidad no se suma. Luego resta los pagos a la tarjeta (`clase`
+// 'pagoTarjeta', traspaso no emparejado) de ese banco hechos después del corte
+// y hasta hoy; nunca queda debajo de 0.
 export function aPagarEstimado(
   t: Cuenta,
   movs: Movimiento[],
   hoy: string,
   unicaDelBanco: boolean,
-): { monto: bigint; periodo: Periodo; avisos: number; pagado: bigint } {
+): { monto: bigint; periodo: Periodo; avisos: number; pagado: bigint; meses: bigint } {
   const periodo = periodoPorPagar(t, hoy)
   const banco = bancoTarjeta(t)
+  const msi = t.msi ?? []
+  const ligados = new Set(msi.flatMap((c) => (c.movimientoId ? [c.movimientoId] : [])))
   let monto = 0n
   let avisos = 0
   let pagado = 0n
@@ -114,6 +148,7 @@ export function aPagarEstimado(
     if (m.tipo === 'gasto' && m.medio === 'tarjeta') {
       if (m.fecha < periodo.desde || m.fecha > periodo.hasta) continue
       if (m.terminacion ? m.terminacion !== t.terminacion : !unicaDelBanco) continue
+      if (ligados.has(m.id)) continue
       monto += m.monto
       avisos++
     } else if (m.tipo === 'traspaso' && m.clase === 'pagoTarjeta' && m.origen !== 'pareja') {
@@ -124,8 +159,14 @@ export function aPagarEstimado(
       pagado += m.monto
     }
   }
-  const resto = monto - pagado
-  return { monto: resto > 0n ? resto : 0n, periodo, avisos, pagado }
+  const mesCorte = periodo.hasta.slice(0, 7)
+  let meses = 0n
+  for (const c of msi) {
+    if (!c.movimientoId && c.fecha >= periodo.desde && c.fecha <= periodo.hasta) continue
+    for (const k of mensualidades(c)) if (k.mes === mesCorte) meses += k.monto
+  }
+  const resto = monto + meses - pagado
+  return { monto: resto > 0n ? resto : 0n, periodo, avisos, pagado, meses }
 }
 
 // Un pago a tarjeta visto del lado de la cuenta (cargo a la cuenta, sin pareja)

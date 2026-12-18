@@ -275,3 +275,56 @@ test('pagoConOrigen: cargo de BBVA a la cuenta con una sola cuenta BBVA → cuen
   assert.equal(pagoConOrigen({ ...pago, clase: 'transferencia' }, cuentas), null)
   assert.equal(pagoConOrigen({ ...pago, tipo: 'gasto' }, cuentas), null)
 })
+
+test('aPagarEstimado con una MSI ligada y una sin ligar en el mismo periodo', () => {
+  // ligada: excluye su aviso de $12,000 y suma $1,000; sin ligar: suma su aviso de $6,000 y no su mensualidad
+  const base = { concepto: 'Compra', primerMes: '2026-12' }
+  const t = tarjeta('a', {
+    corte: 13,
+    limite: 3,
+    terminacion: '1234',
+    msi: [
+      { ...base, id: 'l', concepto: 'Laptop', monto: '12000.00', meses: 12, fecha: '2026-11-20', movimientoId: 'lap' },
+      { ...base, id: 's', concepto: 'Pantalla', monto: '6000.00', meses: 6, fecha: '2026-11-25' },
+    ],
+  })
+  const movs = [
+    mov({ id: 'lap', fecha: '2026-11-20', terminacion: '1234', monto: 12000n * M }),
+    mov({ id: 'tv', fecha: '2026-11-25', terminacion: '1234', monto: 6000n * M }),
+    mov({ id: 'cafe', fecha: '2026-12-01', terminacion: '1234', monto: 500n * M }),
+  ]
+  const r = aPagarEstimado(t, movs, '2026-12-16', false)
+  assert.equal(r.periodo.hasta, '2026-12-13')
+  assert.equal(r.meses, 1000n * M)
+  assert.equal(r.monto, (500n + 6000n + 1000n) * M)
+  assert.equal(r.avisos, 2)
+  // Sin compras a meses no hay mensualidades.
+  assert.equal(aPagarEstimado({ ...t, msi: undefined }, movs, '2026-12-16', false).meses, 0n)
+})
+
+test('aPagarEstimado suma la mensualidad de una MSI sin ligar de un periodo anterior', () => {
+  const t = tarjeta('a', {
+    corte: 13,
+    limite: 3,
+    terminacion: '1234',
+    msi: [
+      // Comprada en octubre (periodo anterior), sin aviso ligado: noviembre, diciembre y enero.
+      { id: 'v', concepto: 'Viaje', monto: '3000.00', meses: 3, fecha: '2026-10-20', primerMes: '2026-11' },
+      // Ya terminó: no suma.
+      { id: 'w', concepto: 'Lavadora', monto: '2400.00', meses: 2, fecha: '2026-08-20', primerMes: '2026-09' },
+      // Empieza después: no suma.
+      { id: 'f', concepto: 'Futura', monto: '900.00', meses: 3, fecha: '2026-12-15', primerMes: '2027-01' },
+    ],
+  })
+  const movs = [
+    mov({ id: 'viaje', fecha: '2026-10-20', terminacion: '1234', monto: 3000n * M }), // fuera del periodo
+    mov({ fecha: '2026-12-02', terminacion: '1234', monto: 200n * M }),
+  ]
+  const r = aPagarEstimado(t, movs, '2026-12-16', false)
+  assert.equal(r.meses, 1000n * M)
+  assert.equal(r.monto, 1200n * M)
+  assert.equal(r.avisos, 1)
+  // Un pago después del corte también descuenta la mensualidad (mínimo 0).
+  const pago = mov({ fecha: '2026-12-14', tipo: 'traspaso', medio: 'tarjeta', clase: 'pagoTarjeta', terminacion: '1234', monto: 5000n * M })
+  assert.equal(aPagarEstimado(t, [...movs, pago], '2026-12-16', false).monto, 0n)
+})

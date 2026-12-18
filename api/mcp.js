@@ -444,6 +444,19 @@ function periodoQueTermina(t, hasta) {
     fechaLimite: diaDelMes(sig.y, sig.m, limite)
   };
 }
+function mensualidades(m) {
+  const total = units(m.monto);
+  const cada = total / BigInt(m.meses) / 10000n * 10000n;
+  const y = +m.primerMes.slice(0, 4);
+  const mes = +m.primerMes.slice(5, 7);
+  return Array.from({ length: m.meses }, (_, k) => {
+    const { y: yk, m: mk } = mesMas(y, mes, k);
+    return {
+      mes: `${yk}-${pad(mk)}`,
+      monto: k === m.meses - 1 ? total - cada * BigInt(m.meses - 1) : cada
+    };
+  });
+}
 function periodoTarjeta(t, hoy) {
   const { corte } = datosCorte(t);
   const { y, m } = parte(hoy);
@@ -482,6 +495,8 @@ function bancoTarjeta(t) {
 function aPagarEstimado(t, movs, hoy, unicaDelBanco) {
   const periodo = periodoPorPagar(t, hoy);
   const banco = bancoTarjeta(t);
+  const msi = t.msi ?? [];
+  const ligados = new Set(msi.flatMap((c) => c.movimientoId ? [c.movimientoId] : []));
   let monto = 0n;
   let avisos = 0;
   let pagado = 0n;
@@ -490,6 +505,7 @@ function aPagarEstimado(t, movs, hoy, unicaDelBanco) {
     if (m.tipo === "gasto" && m.medio === "tarjeta") {
       if (m.fecha < periodo.desde || m.fecha > periodo.hasta) continue;
       if (m.terminacion ? m.terminacion !== t.terminacion : !unicaDelBanco) continue;
+      if (ligados.has(m.id)) continue;
       monto += m.monto;
       avisos++;
     } else if (m.tipo === "traspaso" && m.clase === "pagoTarjeta" && m.origen !== "pareja") {
@@ -498,8 +514,14 @@ function aPagarEstimado(t, movs, hoy, unicaDelBanco) {
       pagado += m.monto;
     }
   }
-  const resto = monto - pagado;
-  return { monto: resto > 0n ? resto : 0n, periodo, avisos, pagado };
+  const mesCorte = periodo.hasta.slice(0, 7);
+  let meses = 0n;
+  for (const c of msi) {
+    if (!c.movimientoId && c.fecha >= periodo.desde && c.fecha <= periodo.hasta) continue;
+    for (const k of mensualidades(c)) if (k.mes === mesCorte) meses += k.monto;
+  }
+  const resto = monto + meses - pagado;
+  return { monto: resto > 0n ? resto : 0n, periodo, avisos, pagado, meses };
 }
 function proximosPagos(cuentas, movs, hoy) {
   const tarjetas = cuentas.filter((c) => c.tipo === "tarjeta" && c.corte !== void 0 && c.limite !== void 0);

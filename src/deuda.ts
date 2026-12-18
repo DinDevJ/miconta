@@ -1,0 +1,141 @@
+// Deuda de tarjetas y compras a meses sin intereses (MSI). Puro y probado;
+// fechas AAAA-MM-DD, meses AAAA-MM, montos en millonésimas `bigint`.
+//
+// La deuda capturada de una tarjeta ya incluye lo que falta de sus compras a
+// meses: "Debo" nunca suma las MSI, solo las informa (`aMeses`).
+import { fechaBase, ultimoSaldo, type Cuenta, type Finanzas, type Msi } from './finanzas.ts'
+import { units } from './model.ts'
+import { bancoConComprasTarjeta, type Movimiento } from './movimientos.ts'
+import { estimados } from './rendimiento.ts'
+import { bancoTarjeta, corteQueContiene, mensualidades, pagoConOrigen, periodoTarjeta } from './tarjetas.ts'
+
+// `mensualidades` vive en tarjetas.ts (la usa `aPagarEstimado`) para no crear
+// un ciclo de imports entre los dos módulos.
+export { mensualidades }
+
+// Cómo va una compra a meses al `ultimoCorte` (AAAA-MM): facturadas son las
+// mensualidades de un corte ≤ ese mes; por facturar, la suma de las demás.
+export function estadoMsi(
+  m: Msi,
+  ultimoCorte: string,
+): { mensualidad: bigint; facturadas: number; restantes: number; porFacturar: bigint; termina: string } {
+  const lista = mensualidades(m)
+  const pendientes = lista.filter((k) => k.mes > ultimoCorte)
+  return {
+    mensualidad: lista[0].monto,
+    facturadas: lista.length - pendientes.length,
+    restantes: pendientes.length,
+    porFacturar: pendientes.reduce((s, k) => s + k.monto, 0n),
+    termina: lista[lista.length - 1].mes,
+  }
+}
+
+// El primer mes que propone el formulario: el del corte que cierra el periodo
+// de la compra. Sin día de corte, el mes de la compra.
+export function primerMesPropuesto(t: Cuenta, fecha: string): string {
+  return (t.corte === undefined ? fecha : corteQueContiene(t.corte, fecha)).slice(0, 7)
+}
+
+export type DeudaTarjeta = {
+  tarjeta: Cuenta
+  monto: bigint | null
+  estado: 'capturado' | 'estimado' | 'desactualizado' | 'sinCaptura'
+  aMeses: bigint
+  sinAvisos: boolean
+}
+
+// Lo que falta por facturar de las compras a meses de la tarjeta, al último
+// corte cerrado (sin corte o límite, al mes de hoy).
+function porFacturar(t: Cuenta, hoy: string): bigint {
+  const ultimoCorte =
+    t.corte !== undefined && t.limite !== undefined ? periodoTarjeta(t, hoy).hasta.slice(0, 7) : hoy.slice(0, 7)
+  return (t.msi ?? []).reduce((s, m) => s + estadoMsi(m, ultimoCorte).porFacturar, 0n)
+}
+
+// Deuda estimada hoy: la última deuda capturada + las compras con tarjeta de
+// esta tarjeta (mismo criterio que `aPagarEstimado`) − los pagos desde una
+// cuenta conocida (`pagoConOrigen`), solo los avisos estrictamente posteriores
+// a la fecha base y hasta hoy; mínimo 0. Un pago visto solo del lado de la
+// tarjeta ("Recibimos tu pago") no se resta: deja la tarjeta desactualizada.
+// Si su banco no tiene lector de compras con tarjeta, queda lo capturado.
+export function deudaTarjeta(t: Cuenta, cuentas: Cuenta[], movs: Movimiento[], hoy: string): DeudaTarjeta {
+  const banco = bancoTarjeta(t)
+  const sinAvisos = banco === null || !bancoConComprasTarjeta(banco)
+  const aMeses = porFacturar(t, hoy)
+  const s = ultimoSaldo(t, hoy.slice(0, 7))
+  if (!s) return { tarjeta: t, monto: null, estado: 'sinCaptura', aMeses, sinAvisos }
+  let monto = units(s.monto)
+  if (sinAvisos) return { tarjeta: t, monto, estado: 'capturado', aMeses, sinAvisos }
+
+  const base = fechaBase(s)
+  const unica = cuentas.filter((c) => c.tipo === 'tarjeta' && bancoTarjeta(c) === banco).length === 1
+  const deEsta = (m: Movimiento) => (m.terminacion ? m.terminacion === t.terminacion : unica)
+  let aplicados = 0
+  let desactualizado = false
+  for (const m of movs) {
+    if (m.fecha <= base || m.fecha > hoy || m.banco !== banco) continue
+    if (m.tipo === 'gasto' && m.medio === 'tarjeta' && m.monto !== null && deEsta(m)) {
+      monto += m.monto
+      aplicados++
+    } else if (pagoConOrigen(m, cuentas)?.tarjeta.id === t.id) {
+      monto -= m.monto ?? 0n
+      aplicados++
+    } else if (m.tipo === 'traspaso' && m.clase === 'pagoTarjeta' && m.medio === 'tarjeta' && deEsta(m)) {
+      desactualizado = true
+    }
+  }
+  return {
+    tarjeta: t,
+    monto: monto > 0n ? monto : 0n,
+    estado: desactualizado ? 'desactualizado' : aplicados > 0 ? 'estimado' : 'capturado',
+    aMeses,
+    sinAvisos,
+  }
+}
+
+// El encabezado de Finanzas: Debo (deudas capturadas o estimadas; las tarjetas
+// sin captura quedan fuera y se cuentan), Tengo (saldo estimado de cuentas y
+// apartados, o el capturado) y Neto = Tengo − Debo. `incompleto` si algún
+// saldo quedó en 0 o desactualizado; `generan30d`, lo que rinden en 30 días.
+export function encabezado(
+  f: Finanzas,
+  movs: Movimiento[],
+  hoy: string,
+): {
+  debo: bigint
+  tengo: bigint
+  neto: bigint
+  tarjetas: DeudaTarjeta[]
+  sinCaptura: number
+  incompleto: boolean
+  generan30d: bigint
+} {
+  const tarjetas = f.cuentas.filter((c) => c.tipo === 'tarjeta').map((t) => deudaTarjeta(t, f.cuentas, movs, hoy))
+  const debo = tarjetas.reduce((s, d) => s + (d.monto ?? 0n), 0n)
+  const est = estimados(f, movs, hoy)
+  const mes = hoy.slice(0, 7)
+  let tengo = 0n
+  let incompleto = false
+  let generan30d = 0n
+  for (const c of f.cuentas) {
+    if (c.tipo === 'tarjeta') continue
+    const e = est.get(c.id)
+    if (e) {
+      tengo += e.monto
+      generan30d += e.rendimiento30d
+      if (e.enCero || e.estado === 'desactualizado') incompleto = true
+      continue
+    }
+    const s = ultimoSaldo(c, mes)
+    if (s) tengo += units(s.monto)
+  }
+  return {
+    debo,
+    tengo,
+    neto: tengo - debo,
+    tarjetas,
+    sinCaptura: tarjetas.filter((d) => d.estado === 'sinCaptura').length,
+    incompleto,
+    generan30d,
+  }
+}
