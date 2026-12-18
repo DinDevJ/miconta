@@ -184,6 +184,10 @@ Después de publicar, **recarga miconta** (cierra y abre la pestaña) para tomar
 5. **Chips**: todo saldo calculado dice **estimado**, **desactualizado** o **capturado**; un retiro mayor que el saldo deja $0 y «desactualizado».
 6. **Consejero**: `/resumen` y las alertas mencionan «Debo en total» y los movimientos de cajita sin registrar.
 
+## Etapa 2c: App y notificaciones
+
+Instalar miconta en el celular y recibir una notificación por cada aviso de cajita pendiente: sigue [paso6-app-y-notificaciones.md](paso6-app-y-notificaciones.md).
+
 ## Etapa 3: consejero por Telegram
 
 Detalle y comandos en [paso5-puesta-en-marcha.md](paso5-puesta-en-marcha.md), pasos 2 a 4.

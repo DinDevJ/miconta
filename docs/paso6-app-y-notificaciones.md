@@ -1,0 +1,65 @@
+# Paso 6, entrega 2: app instalable y notificaciones de cajita
+
+Guía para ti (el dueño). Nada de esto se publica ni se configura sin que tú lo apruebes.
+
+## 1. Qué hace
+
+miconta se instala en el celular como app. Cuando llega un aviso de una cajita de Nu que queda **pendiente** (sin registrar su monto y su cajita), el celular recibe **una notificación por aviso**, **sin montos**: «Movimiento en una cajita de Nu» / «¿Cuánto y en cuál? Toca para registrarlo.». Al tocarla se abre Finanzas en el formulario de ese pendiente.
+
+## 2. Llaves VAPID
+
+Las genera el dueño **en su computadora** (no en el chat, no en el servidor):
+
+```sh
+npx --yes web-push@4.0.0 generate-vapid-keys
+```
+
+Da una llave pública y una privada. **La llave privada nunca se pega en el chat**: va directo a Vercel (paso 3).
+
+## 3. Variables en Vercel
+
+En Vercel, Settings › Environment Variables (Production), agrega las 4 de push:
+
+| Variable | Valor |
+|---|---|
+| `VAPID_PUBLIC_KEY` | la llave pública del paso 2 |
+| `VAPID_PRIVATE_KEY` | la llave privada del paso 2 |
+| `VAPID_SUBJECT` | un `mailto:` tuyo, por ejemplo `mailto:<TU_CORREO>` |
+| `PUSH_HOOK_SECRET` | una cadena aleatoria (`openssl rand -hex 24`) |
+
+Y las 4 de Appwrite que seguían pendientes del paso 5 (`APPWRITE_ENDPOINT`, `APPWRITE_PROJECT_ID`, `APPWRITE_API_KEY`, `MICONTA_USER_ID`), en [paso5-puesta-en-marcha.md, sección 3](paso5-puesta-en-marcha.md#3-variables-de-entorno-en-vercel). Después **redespliega producción** para que las tomen.
+
+## 4. Variables en Appwrite
+
+En la consola de Appwrite: Functions › leer-cfdi › Settings › Variables. Agrega:
+
+| Variable | Valor |
+|---|---|
+| `MICONTA_PUSH_URL` | `https://miconta.danaus.dev/api/push/aviso` |
+| `MICONTA_PUSH_SECRET` | el mismo valor que `PUSH_HOOK_SECRET` |
+
+Luego **redespliega la función** (`infra/setup.mjs` no maneja variables, por eso se hace a mano).
+
+## 5. Instalar la app
+
+En el celular, abre `https://miconta.danaus.dev` en Chrome › ⋮ › «Instalar app» (o «Agregar a pantalla principal»).
+
+## 6. Activar
+
+Dentro de la app: Configuración › «Notificaciones en este dispositivo» › «Activar». Acepta el permiso del sistema.
+
+## 7. Probar
+
+1. Captura el saldo de tu cajita **un día antes** (un aviso del mismo día que el saldo no sale como pendiente).
+2. Mete dinero a una cajita de Nu.
+3. Llega la notificación, sin montos. Al tocarla se abre el pendiente en Finanzas. Si la sesión estaba cerrada, primero inicias sesión y luego se abre.
+
+## 8. Samsung
+
+Si las notificaciones llegan tarde: Ajustes › Batería › «Aplicaciones que nunca se suspenden» (agrega Chrome) y, en la batería de Chrome, «Sin restricciones».
+
+## 9. Si no llega
+
+- **Las variables**: revisa que estén las 4 de Vercel y las 2 de Appwrite, y que redesplegaste ambas cosas. Sin ellas la función no avisa (y el aviso de Message487 se guarda igual).
+- **Logging apagado**: la función tiene `"logging": false`, así que los errores de la push no se ven en la consola de Appwrite. Puedes encenderlo para diagnosticar y apagarlo después.
+- **Reintento (409)**: un aviso cuyo primer guardado perdió la respuesta llega como reintento y no notifica (una sola push por aviso, solo al crearse la fila).
