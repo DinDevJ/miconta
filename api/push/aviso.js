@@ -579,8 +579,10 @@ function readSaldos(value) {
     if (typeof r.monto !== "string" || saldoError(r.monto) !== null) continue;
     const fecha = readDate(r.fecha);
     if (!fecha) continue;
+    const s = { mes: r.mes, fecha, monto: r.monto };
+    if (typeof r.capturado === "string" && enMexico(r.capturado)) s.capturado = r.capturado;
     const previo = porMes.get(r.mes);
-    if (!previo || fecha > previo.fecha) porMes.set(r.mes, { mes: r.mes, fecha, monto: r.monto });
+    if (!previo || fecha > previo.fecha) porMes.set(r.mes, s);
   }
   return [...porMes.values()].sort((a, b) => a.mes.localeCompare(b.mes));
 }
@@ -659,6 +661,14 @@ function fechaBase(s) {
   const ultimo = `${s.mes}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`;
   return s.fecha < ultimo ? s.fecha : ultimo;
 }
+function avisoDespuesDelSaldo(aviso, s) {
+  const base = fechaBase(s);
+  if (s.capturado && typeof aviso.instante === "number" && base === s.fecha) {
+    const capturado = Date.parse(s.capturado);
+    if (Number.isFinite(capturado)) return aviso.instante > capturado;
+  }
+  return aviso.fecha > base;
+}
 function esCajitaNu(c, cuentas) {
   if (c.tipo !== "apartado") return false;
   if (bancoTarjeta(c) === "Nu") return true;
@@ -677,7 +687,7 @@ function madreDe(c, cuentas) {
 function cajitasNu(f) {
   return f.cuentas.filter((c) => esCajitaNu(c, f.cuentas));
 }
-function baseNu(f, hoy) {
+function saldosNu(f, hoy) {
   const mes = hoy.slice(0, 7);
   const cuentas = /* @__PURE__ */ new Set();
   for (const c of cajitasNu(f)) {
@@ -685,19 +695,19 @@ function baseNu(f, hoy) {
     const madre = madreDe(c, f.cuentas);
     if (madre) cuentas.add(madre);
   }
-  let base = "";
+  const saldos = [];
   for (const c of cuentas) {
     const s = ultimoSaldo(c, mes);
-    if (!s) return "";
-    const b = fechaBase(s);
-    if (!base || b < base) base = b;
+    if (!s) return null;
+    saldos.push(s);
   }
-  return base;
+  return saldos;
 }
 function pendientesCajita(movs, f, hoy) {
   if (cajitasNu(f).length === 0) return [];
-  const base = baseNu(f, hoy);
-  return movs.filter((m) => m.clase === "cajita" && m.tipo === "cajita" && !cajitaRespondida(m) && m.fecha > base).sort((a, b) => a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : a.id < b.id ? 1 : -1);
+  const saldos = saldosNu(f, hoy);
+  const posterior = (m) => saldos === null || saldos.some((s) => avisoDespuesDelSaldo(m, s));
+  return movs.filter((m) => m.clase === "cajita" && m.tipo === "cajita" && !cajitaRespondida(m) && posterior(m)).sort((a, b) => a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : a.id < b.id ? 1 : -1);
 }
 
 // server/appwrite.ts

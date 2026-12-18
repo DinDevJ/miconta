@@ -726,8 +726,10 @@ function readSaldos(value) {
     if (typeof r.monto !== "string" || saldoError(r.monto) !== null) continue;
     const fecha = readDate(r.fecha);
     if (!fecha) continue;
+    const s = { mes: r.mes, fecha, monto: r.monto };
+    if (typeof r.capturado === "string" && enMexico(r.capturado)) s.capturado = r.capturado;
     const previo = porMes.get(r.mes);
-    if (!previo || fecha > previo.fecha) porMes.set(r.mes, { mes: r.mes, fecha, monto: r.monto });
+    if (!previo || fecha > previo.fecha) porMes.set(r.mes, s);
   }
   return [...porMes.values()].sort((a, b) => a.mes.localeCompare(b.mes));
 }
@@ -805,6 +807,14 @@ function fechaBase(s) {
   const m = +s.mes.slice(5, 7);
   const ultimo = `${s.mes}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`;
   return s.fecha < ultimo ? s.fecha : ultimo;
+}
+function avisoDespuesDelSaldo(aviso, s) {
+  const base = fechaBase(s);
+  if (s.capturado && typeof aviso.instante === "number" && base === s.fecha) {
+    const capturado = Date.parse(s.capturado);
+    if (Number.isFinite(capturado)) return aviso.instante > capturado;
+  }
+  return aviso.fecha > base;
 }
 function esCajitaNu(c, cuentas) {
   if (c.tipo !== "apartado") return false;
@@ -1036,7 +1046,7 @@ async function guardarPrefs(env, cambio, fetchImpl = fetch) {
 function cajitasNu(f) {
   return f.cuentas.filter((c) => esCajitaNu(c, f.cuentas));
 }
-function baseNu(f, hoy) {
+function saldosNu(f, hoy) {
   const mes = hoy.slice(0, 7);
   const cuentas = /* @__PURE__ */ new Set();
   for (const c of cajitasNu(f)) {
@@ -1044,19 +1054,19 @@ function baseNu(f, hoy) {
     const madre = madreDe(c, f.cuentas);
     if (madre) cuentas.add(madre);
   }
-  let base = "";
+  const saldos = [];
   for (const c of cuentas) {
     const s = ultimoSaldo(c, mes);
-    if (!s) return "";
-    const b = fechaBase(s);
-    if (!base || b < base) base = b;
+    if (!s) return null;
+    saldos.push(s);
   }
-  return base;
+  return saldos;
 }
 function pendientesCajita(movs, f, hoy) {
   if (cajitasNu(f).length === 0) return [];
-  const base = baseNu(f, hoy);
-  return movs.filter((m) => m.clase === "cajita" && m.tipo === "cajita" && !cajitaRespondida(m) && m.fecha > base).sort((a, b) => a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : a.id < b.id ? 1 : -1);
+  const saldos = saldosNu(f, hoy);
+  const posterior = (m) => saldos === null || saldos.some((s) => avisoDespuesDelSaldo(m, s));
+  return movs.filter((m) => m.clase === "cajita" && m.tipo === "cajita" && !cajitaRespondida(m) && posterior(m)).sort((a, b) => a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : a.id < b.id ? 1 : -1);
 }
 
 // src/rendimiento.ts
@@ -1074,10 +1084,10 @@ function estimados(f, movs, hoy, avisosDesde) {
   const mes = hoy.slice(0, 7);
   const inicioMes = `${mes}-01`;
   const eventos = /* @__PURE__ */ new Map();
-  const agrega = (c, fecha, delta) => {
+  const agrega = (c, aviso, fecha, delta) => {
     if (!c) return;
     const lista = eventos.get(c.id) ?? [];
-    lista.push({ fecha, delta });
+    lista.push({ fecha, instante: aviso?.instante, delta });
     eventos.set(c.id, lista);
   };
   for (const m of movs) {
@@ -1086,12 +1096,12 @@ function estimados(f, movs, hoy, avisosDesde) {
       const cajita = f.cuentas.find((c) => c.id === m.cajita && c.tipo === "apartado");
       if (!cajita) continue;
       const signo = m.direccion === "salida" ? -1n : 1n;
-      agrega(cajita, m.fecha, signo * m.monto);
-      agrega(madreDe(cajita, f.cuentas), m.fecha, -signo * m.monto);
+      agrega(cajita, m, m.fecha, signo * m.monto);
+      agrega(madreDe(cajita, f.cuentas), m, m.fecha, -signo * m.monto);
     }
   }
   for (const p of pagosDeTarjeta(movs, f.cuentas).values())
-    if (p.cuenta && p.fecha <= hoy) agrega(p.cuenta, p.fecha, -p.monto);
+    if (p.cuenta && p.fecha <= hoy) agrega(p.cuenta, p.ladoCuenta ?? p.ladoTarjeta, p.fecha, -p.monto);
   const pendientes = pendientesCajita(movs, f, hoy);
   const deNu = /* @__PURE__ */ new Set();
   for (const c of f.cuentas) {
@@ -1125,8 +1135,11 @@ function estimados(f, movs, hoy, avisosDesde) {
     };
     let cursor = base;
     const porDia = /* @__PURE__ */ new Map();
-    for (const e of eventos.get(c.id) ?? [])
-      if (e.fecha > base) porDia.set(e.fecha, (porDia.get(e.fecha) ?? 0n) + e.delta);
+    for (const e of eventos.get(c.id) ?? []) {
+      if (!avisoDespuesDelSaldo(e, s)) continue;
+      const dia = e.fecha < base ? base : e.fecha;
+      porDia.set(dia, (porDia.get(dia) ?? 0n) + e.delta);
+    }
     for (const [fecha, delta] of [...porDia].sort((a, b) => a[0].localeCompare(b[0]))) {
       crece(cursor, fecha);
       cursor = fecha;
@@ -1138,7 +1151,7 @@ function estimados(f, movs, hoy, avisosDesde) {
       }
     }
     crece(cursor, hoy);
-    const pendiente = deNu.has(c.id) && pendientes.some((m) => m.fecha > base);
+    const pendiente = deNu.has(c.id) && pendientes.some((m) => avisoDespuesDelSaldo(m, s));
     const anteriores = sinAjustesAnteriores(base, avisosDesde);
     out.set(c.id, {
       monto,
@@ -1190,16 +1203,16 @@ function deudaTarjeta(t, cuentas, movs, hoy, avisosDesde) {
   let desactualizado = false;
   let posibleDebito = false;
   for (const m of movs) {
-    if (m.fecha <= base || m.fecha > hoy || m.banco !== banco) continue;
+    if (!avisoDespuesDelSaldo(m, s) || m.fecha > hoy || m.banco !== banco) continue;
     if (m.tipo === "gasto" && m.medio === "tarjeta" && m.monto !== null && deEsta(m)) {
       monto += m.monto;
       aplicados++;
       if (banco === "Nu" && !m.terminacion) posibleDebito = true;
     }
   }
-  const enRango = (fecha) => fecha > base && fecha <= hoy;
   for (const p of pagosDeTarjeta(movs, cuentas).values()) {
-    if (!enRango(p.fechaTarjeta)) continue;
+    const recibido = { fecha: p.fechaTarjeta, instante: (p.ladoTarjeta ?? p.ladoCuenta)?.instante };
+    if (!avisoDespuesDelSaldo(recibido, s) || p.fechaTarjeta > hoy) continue;
     if (p.tarjeta?.id === t.id) {
       monto -= p.monto;
       aplicados++;

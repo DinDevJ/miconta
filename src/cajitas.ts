@@ -1,5 +1,14 @@
 import { money } from './model.ts'
-import { esCajitaNu, fechaBase, madreDe, ultimoSaldo, type Cuenta, type Finanzas } from './finanzas.ts'
+import {
+  avisoDespuesDelSaldo,
+  esCajitaNu,
+  fechaBase,
+  madreDe,
+  ultimoSaldo,
+  type Cuenta,
+  type Finanzas,
+  type Saldo,
+} from './finanzas.ts'
 import { cajitaRespondida, type Movimiento } from './movimientos.ts'
 
 // Pendientes de cajita: los avisos de cajita de Nu que el dueño aún no contesta
@@ -9,10 +18,9 @@ export function cajitasNu(f: Finanzas): Cuenta[] {
   return f.cuentas.filter((c) => esCajitaNu(c, f.cuentas))
 }
 
-// La fecha base más vieja entre las cajitas de Nu y sus madres, con el último
-// saldo hasta el mes de `hoy`. '' si alguna no tiene saldo: todo aviso es
-// posterior. Un aviso del mismo día de la base ya está en el saldo capturado.
-export function baseNu(f: Finanzas, hoy: string): string {
+// Los últimos saldos (hasta el mes de `hoy`) de las cajitas de Nu y sus
+// madres; null si alguna no tiene saldo: todo aviso es posterior.
+function saldosNu(f: Finanzas, hoy: string): Saldo[] | null {
   const mes = hoy.slice(0, 7)
   const cuentas = new Set<Cuenta>()
   for (const c of cajitasNu(f)) {
@@ -20,23 +28,38 @@ export function baseNu(f: Finanzas, hoy: string): string {
     const madre = madreDe(c, f.cuentas)
     if (madre) cuentas.add(madre)
   }
-  let base = ''
+  const saldos: Saldo[] = []
   for (const c of cuentas) {
     const s = ultimoSaldo(c, mes)
-    if (!s) return ''
+    if (!s) return null
+    saldos.push(s)
+  }
+  return saldos
+}
+
+// La fecha base más vieja entre las cajitas de Nu y sus madres, con el último
+// saldo hasta el mes de `hoy`. '' si alguna no tiene saldo: todo aviso es
+// posterior.
+export function baseNu(f: Finanzas, hoy: string): string {
+  const saldos = saldosNu(f, hoy)
+  if (!saldos) return ''
+  let base = ''
+  for (const s of saldos) {
     const b = fechaBase(s)
     if (!base || b < base) base = b
   }
   return base
 }
 
-// Avisos de cajita (no ignorados) sin respuesta y posteriores a `baseNu`, del
-// más reciente al más viejo. Sin cajitas de Nu no hay pendientes.
+// Avisos de cajita (no ignorados) sin respuesta y posteriores
+// (`avisoDespuesDelSaldo`) a alguno de los saldos de las cajitas de Nu y sus
+// madres, del más reciente al más viejo. Sin cajitas de Nu no hay pendientes.
 export function pendientesCajita(movs: Movimiento[], f: Finanzas, hoy: string): Movimiento[] {
   if (cajitasNu(f).length === 0) return []
-  const base = baseNu(f, hoy)
+  const saldos = saldosNu(f, hoy)
+  const posterior = (m: Movimiento) => saldos === null || saldos.some((s) => avisoDespuesDelSaldo(m, s))
   return movs
-    .filter((m) => m.clase === 'cajita' && m.tipo === 'cajita' && !cajitaRespondida(m) && m.fecha > base)
+    .filter((m) => m.clase === 'cajita' && m.tipo === 'cajita' && !cajitaRespondida(m) && posterior(m))
     .sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : a.id < b.id ? 1 : -1))
 }
 
@@ -44,11 +67,11 @@ export function pendientesCajita(movs: Movimiento[], f: Finanzas, hoy: string): 
 // monto aunque el aviso ya no sea pendiente.
 
 // True si el último saldo capturado de `cajita` (hasta el mes de `hoy`) ya
-// incluye el aviso: su fecha es igual o anterior a la fecha base de ese saldo.
+// incluye el aviso: no es posterior a ese saldo (`avisoDespuesDelSaldo`).
 // Sin saldo, nada lo incluye.
 export function cajitaYaIncluida(m: Movimiento, cajita: Cuenta, hoy: string): boolean {
   const s = ultimoSaldo(cajita, hoy.slice(0, 7))
-  return !!s && m.fecha <= fechaBase(s)
+  return !!s && !avisoDespuesDelSaldo(m, s)
 }
 
 // Lo que el dueño ya contestó, para decirlo en el detalle; null si falta.

@@ -3,7 +3,7 @@
 //
 // La deuda capturada de una tarjeta ya incluye lo que falta de sus compras a
 // meses: "Debo" nunca suma las MSI, solo las informa (`aMeses`).
-import { fechaBase, normalizarMonto, saldoError, ultimoSaldo, type Cuenta, type Finanzas, type Msi } from './finanzas.ts'
+import { avisoDespuesDelSaldo, fechaBase, normalizarMonto, saldoError, ultimoSaldo, type Cuenta, type Finanzas, type Msi } from './finanzas.ts'
 import { units } from './model.ts'
 import { readDate } from './settings.ts'
 import { bancoConComprasTarjeta, type Movimiento } from './movimientos.ts'
@@ -68,8 +68,8 @@ function porFacturar(t: Cuenta, hoy: string): bigint {
 // Deuda estimada hoy: la última deuda capturada + las compras con tarjeta de
 // esta tarjeta (mismo criterio que `aPagarEstimado`) − los pagos resueltos a
 // esta tarjeta (`pagosDeTarjeta`, en la fecha en que la tarjeta los recibió),
-// tengan o no cuenta de origen; solo los avisos estrictamente posteriores a la
-// fecha base y hasta hoy; mínimo 0. Un pago visto del lado de la
+// tengan o no cuenta de origen; solo los avisos posteriores al saldo
+// (`avisoDespuesDelSaldo`) y hasta hoy; mínimo 0. Un pago visto del lado de la
 // tarjeta ("Recibimos tu pago") que no se puede ligar a una sola tarjeta (varias
 // tarjetas del banco y el aviso sin terminación) no se resta: deja
 // desactualizada cada tarjeta de ese banco. Si su banco no tiene lector de compras con
@@ -101,16 +101,18 @@ export function deudaTarjeta(
   let desactualizado = false
   let posibleDebito = false
   for (const m of movs) {
-    if (m.fecha <= base || m.fecha > hoy || m.banco !== banco) continue
+    if (!avisoDespuesDelSaldo(m, s) || m.fecha > hoy || m.banco !== banco) continue
     if (m.tipo === 'gasto' && m.medio === 'tarjeta' && m.monto !== null && deEsta(m)) {
       monto += m.monto
       aplicados++
       if (banco === 'Nu' && !m.terminacion) posibleDebito = true
     }
   }
-  const enRango = (fecha: string) => fecha > base && fecha <= hoy
   for (const p of pagosDeTarjeta(movs, cuentas).values()) {
-    if (!enRango(p.fechaTarjeta)) continue
+    // Cuando la tarjeta lo recibió: el aviso del lado tarjeta, o el del lado
+    // cuenta si solo llegó ese (`fechaTarjeta` es la de ese mismo aviso).
+    const recibido = { fecha: p.fechaTarjeta, instante: (p.ladoTarjeta ?? p.ladoCuenta)?.instante }
+    if (!avisoDespuesDelSaldo(recibido, s) || p.fechaTarjeta > hoy) continue
     if (p.tarjeta?.id === t.id) {
       monto -= p.monto
       aplicados++

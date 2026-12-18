@@ -5,7 +5,15 @@
 // AAAA-MM-DD, montos en millonésimas `bigint`. Es un estimado: usa la tasa
 // actual para todo el tramo.
 import { pendientesCajita } from './cajitas.ts'
-import { esCajitaNu, fechaBase, madreDe, ultimoSaldo, type Cuenta, type Finanzas } from './finanzas.ts'
+import {
+  avisoDespuesDelSaldo,
+  esCajitaNu,
+  fechaBase,
+  madreDe,
+  ultimoSaldo,
+  type Cuenta,
+  type Finanzas,
+} from './finanzas.ts'
 import { units } from './model.ts'
 import type { Movimiento } from './movimientos.ts'
 import { pagosDeTarjeta } from './tarjetas.ts'
@@ -35,7 +43,8 @@ export function factor(r: number, dias: number): number {
 // `monto` × factor, en millonésimas (el factor se redondea a 9 decimales).
 const conFactor = (monto: bigint, f: number) => (monto * BigInt(Math.round(f * 1e9))) / 1_000_000_000n
 
-type Evento = { fecha: string; delta: bigint }
+// `instante`: el del aviso (ms epoch), para compararlo con la hora de captura.
+type Evento = { fecha: string; instante?: number; delta: bigint }
 
 // `avisosDesde` (AAAA-MM) es el primer mes de avisos cargados. Si la base es
 // anterior al último día del mes previo, pudo haber avisos posteriores a ella
@@ -45,8 +54,9 @@ export function sinAjustesAnteriores(base: string, avisosDesde?: string): boolea
 }
 
 // Una entrada por cuenta o apartado con saldo capturado hasta el mes de `hoy`
-// (las tarjetas no). Solo cuentan los movimientos con fecha estrictamente
-// posterior a la base de cada cuenta y hasta `hoy`. Un saldo que al cierre de
+// (las tarjetas no). Solo cuentan los movimientos posteriores al saldo de cada
+// cuenta (`avisoDespuesDelSaldo`: por instante si el saldo guarda su hora de
+// captura, si no por fecha estrictamente posterior a la base) y hasta `hoy`. Un saldo que al cierre de
 // un día quedaría debajo de 0 se deja en 0 y pasa a "desactualizado". Con `avisosDesde`, una
 // base anterior a los avisos cargados es al menos "estimado" (ver
 // `sinAjustesAnteriores`).
@@ -59,10 +69,10 @@ export function estimados(
   const mes = hoy.slice(0, 7)
   const inicioMes = `${mes}-01`
   const eventos = new Map<string, Evento[]>()
-  const agrega = (c: Cuenta | null | undefined, fecha: string, delta: bigint) => {
+  const agrega = (c: Cuenta | null | undefined, aviso: Movimiento | null, fecha: string, delta: bigint) => {
     if (!c) return
     const lista = eventos.get(c.id) ?? []
-    lista.push({ fecha, delta })
+    lista.push({ fecha, instante: aviso?.instante, delta })
     eventos.set(c.id, lista)
   }
   for (const m of movs) {
@@ -71,15 +81,15 @@ export function estimados(
       const cajita = f.cuentas.find((c) => c.id === m.cajita && c.tipo === 'apartado')
       if (!cajita) continue
       const signo = m.direccion === 'salida' ? -1n : 1n
-      agrega(cajita, m.fecha, signo * m.monto)
-      agrega(madreDe(cajita, f.cuentas), m.fecha, -signo * m.monto)
+      agrega(cajita, m, m.fecha, signo * m.monto)
+      agrega(madreDe(cajita, f.cuentas), m, m.fecha, -signo * m.monto)
     }
   }
   // Cada pago a tarjeta resta una vez de la cuenta que pagó, en la fecha en que
   // salió el dinero (la del lado cuenta, o la del aviso de la tarjeta si solo
   // llegó ese). Sin cuenta deducible no toca ninguna.
   for (const p of pagosDeTarjeta(movs, f.cuentas).values())
-    if (p.cuenta && p.fecha <= hoy) agrega(p.cuenta, p.fecha, -p.monto)
+    if (p.cuenta && p.fecha <= hoy) agrega(p.cuenta, p.ladoCuenta ?? p.ladoTarjeta, p.fecha, -p.monto)
 
   // Las cajitas de Nu y sus madres, para los pendientes sin contestar.
   const pendientes = pendientesCajita(movs, f, hoy)
@@ -117,11 +127,15 @@ export function estimados(
       if (desde >= inicioMes) rendimientoMes += monto - antes
     }
     let cursor = base
-    // El aviso solo trae la fecha: el orden dentro de un día no se conoce. Se
-    // aplica el neto de cada día y el piso en 0 se revisa una vez por día.
+    // El orden dentro de un día no siempre se conoce. Se aplica el neto de
+    // cada día y el piso en 0 se revisa una vez por día. Un aviso del mismo
+    // día de la base, posterior a la hora de captura, entra ese mismo día.
     const porDia = new Map<string, bigint>()
-    for (const e of eventos.get(c.id) ?? [])
-      if (e.fecha > base) porDia.set(e.fecha, (porDia.get(e.fecha) ?? 0n) + e.delta)
+    for (const e of eventos.get(c.id) ?? []) {
+      if (!avisoDespuesDelSaldo(e, s)) continue
+      const dia = e.fecha < base ? base : e.fecha
+      porDia.set(dia, (porDia.get(dia) ?? 0n) + e.delta)
+    }
     for (const [fecha, delta] of [...porDia].sort((a, b) => a[0].localeCompare(b[0]))) {
       crece(cursor, fecha)
       cursor = fecha
@@ -133,7 +147,7 @@ export function estimados(
       }
     }
     crece(cursor, hoy)
-    const pendiente = deNu.has(c.id) && pendientes.some((m) => m.fecha > base)
+    const pendiente = deNu.has(c.id) && pendientes.some((m) => avisoDespuesDelSaldo(m, s))
     const anteriores = sinAjustesAnteriores(base, avisosDesde)
     out.set(c.id, {
       monto,

@@ -426,7 +426,7 @@ function SaldosDialog({
     setBusy(true)
     setError('')
     try {
-      await store((f) => conSaldos(f, mes, hoy, montos, hoy))
+      await store((f) => conSaldos(f, mes, hoy, montos, hoy, new Date().toISOString()))
       close()
     } catch (err) {
       setError(message(err))

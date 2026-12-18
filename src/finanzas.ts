@@ -1,10 +1,13 @@
 import { money, units } from './model.ts'
+import { enMexico } from './movimientos.ts'
 import { readDate } from './settings.ts'
 import { bancoTarjeta } from './tarjetas.ts'
 
 // Accounts and savings pockets ("apartados") with balances typed by hand from
 // the bank app, stored in prefs.finanzas. Pesos only; one balance per month.
-export type Saldo = { mes: string; fecha: string; monto: string }
+// `capturado`: el instante (ISO UTC) en que se capturó, solo si se capturó el
+// mismo día de su `fecha` en México (ver `avisoDespuesDelSaldo`).
+export type Saldo = { mes: string; fecha: string; monto: string; capturado?: string }
 export type TipoCuenta = 'cuenta' | 'apartado' | 'tarjeta'
 // Una compra a meses sin intereses de una tarjeta: `monto` es el total de la
 // compra; `primerMes` es el mes del corte que cobra la primera mensualidad;
@@ -174,9 +177,12 @@ function readSaldos(value: unknown): Saldo[] {
     if (typeof r.monto !== 'string' || saldoError(r.monto) !== null) continue
     const fecha = readDate(r.fecha)
     if (!fecha) continue
+    const s: Saldo = { mes: r.mes, fecha, monto: r.monto }
+    // La hora de captura solo si es un instante ISO con zona; si no, se descarta.
+    if (typeof r.capturado === 'string' && enMexico(r.capturado)) s.capturado = r.capturado
     // One balance per month: the latest capture date wins (ties keep the first).
     const previo = porMes.get(r.mes)
-    if (!previo || fecha > previo.fecha) porMes.set(r.mes, { mes: r.mes, fecha, monto: r.monto })
+    if (!previo || fecha > previo.fecha) porMes.set(r.mes, s)
   }
   return [...porMes.values()].sort((a, b) => a.mes.localeCompare(b.mes))
 }
@@ -254,16 +260,19 @@ export function readFinanzas(value: unknown): Finanzas {
 
 // Replaces the balance of `mes` for each account with a typed amount
 // (normalized with `normalizarMonto`); blank amounts leave the account
-// unchanged. Future months are rejected.
+// unchanged. Future months are rejected. Con `ahora` (ISO) y `fecha` igual a
+// la fecha de `ahora` en México, el saldo guarda `capturado: ahora`.
 export function conSaldos(
   f: Finanzas,
   mes: string,
   fecha: string,
   montos: Record<string, string>,
   hoy: string,
+  ahora?: string,
 ): Finanzas {
   if (!mesValido.test(mes) || !readDate(fecha)) throw new Error('La fecha del saldo no es válida.')
   if (mes > hoy.slice(0, 7)) throw new Error('No puedes capturar saldos de meses futuros.')
+  const conHora = ahora !== undefined && enMexico(ahora)?.fecha === fecha
   return {
     ...f,
     cuentas: f.cuentas.map((c) => {
@@ -271,7 +280,8 @@ export function conSaldos(
       if (!monto) return c
       const error = saldoCuentaError(c.nombre, monto)
       if (error) throw new Error(error)
-      const saldos = [...c.saldos.filter((s) => s.mes !== mes), { mes, fecha, monto }]
+      const nuevo: Saldo = conHora ? { mes, fecha, monto, capturado: ahora } : { mes, fecha, monto }
+      const saldos = [...c.saldos.filter((s) => s.mes !== mes), nuevo]
       return { ...c, saldos: saldos.sort((a, b) => a.mes.localeCompare(b.mes)) }
     }),
   }
@@ -503,6 +513,21 @@ export function fechaBase(s: Saldo): string {
   const m = +s.mes.slice(5, 7)
   const ultimo = `${s.mes}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`
   return s.fecha < ultimo ? s.fecha : ultimo
+}
+
+// True si un aviso es posterior a un saldo capturado, o sea que el saldo aún
+// no lo refleja. Si el saldo guarda la hora de captura, el aviso trae su
+// instante y la base no se recortó al fin de su mes, se comparan instantes;
+// si no, la fecha del aviso debe ser estrictamente posterior a la fecha base
+// (un aviso del mismo día ya está en el saldo). Es la única regla: la usan
+// cajitas, rendimiento y deuda.
+export function avisoDespuesDelSaldo(aviso: { fecha: string; instante?: number | null }, s: Saldo): boolean {
+  const base = fechaBase(s)
+  if (s.capturado && typeof aviso.instante === 'number' && base === s.fecha) {
+    const capturado = Date.parse(s.capturado)
+    if (Number.isFinite(capturado)) return aviso.instante > capturado
+  }
+  return aviso.fecha > base
 }
 
 // Cajita de Nu: un apartado de Nu, por su institución o por su cuenta madre.
