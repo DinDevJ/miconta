@@ -9,6 +9,8 @@
 // Con inicio, finanzas o configuración también captura `fallas-<vista>-<tamaño>.png`
 // con la lectura de avisos fallando: ninguna cifra de tarjetas y el error a la vista.
 // Con SIN_EXTRANJERO=1 los datos no traen gastos del extranjero.
+// Finanzas también guarda `finanzas-calendario-<tema>-<tamaño>-{hover,fijado}.png`:
+// el tooltip sobre el día de más gasto y un día fijado con su lista.
 // `pendiente` abre el enlace de la notificación (`/?pendiente=<id>`) sin sesión,
 // inicia sesión y comprueba que el formulario de ese aviso de cajita tiene el foco;
 // `pendiente-registrado` abre el de un aviso ya respondido.
@@ -454,6 +456,63 @@ async function revisarMsiMensualidad(page, archivo, problemas) {
     console.log(`ok ${archivo}`)
   } catch (e) {
     problemas.push('no se pudo revisar la mensualidad de Mueble Demo: ' + String(e.message).split('\n')[0])
+  }
+}
+
+// «Tus gastos por día»: hover sobre el día de más gasto (tooltip con el día
+// escrito y lo gastado), un día de pago con ◇, la rejilla desplazada a las
+// semanas recientes en angosto, flechas y Enter que fijan un día con su lista.
+// `archivo` sin extensión: -hover.png y -fijado.png.
+async function revisarCalendario(page, archivo, tam, problemas) {
+  try {
+    const seccion = page.locator('section[aria-labelledby="fin-calendario"]')
+    const rejilla = seccion.getByRole('grid')
+    await rejilla.waitFor({ timeout: 8000 })
+    const filas = await rejilla.locator('tbody tr').count()
+    const columnas = await rejilla.locator('tbody tr').first().locator('td').count()
+    if (filas !== 7 || columnas !== 58) problemas.push(`el calendario no tiene 7 × 58 días: ${filas} × ${columnas}`)
+    for (let n = 0; n <= 4; n++)
+      if (!(await rejilla.locator(`td.heat-${n}`).count())) problemas.push(`el calendario no tiene días de nivel ${n}`)
+    const hoyCel = rejilla.locator('td.cal-hoy')
+    if ((await hoyCel.count()) !== 1) problemas.push('el calendario no marca hoy una sola vez')
+    const pago = rejilla.locator('td.cal-pago').first()
+    if (!(await pago.count())) problemas.push('el calendario no marca ningún día de pago')
+    else if (!/Toca pagar: |Pago al SAT/.test((await pago.getAttribute('aria-label')) ?? ''))
+      problemas.push('el día de pago no lo dice en su aria-label')
+    if (!(await seccion.innerText()).includes('Cuenta los gastos que llegan por avisos del celular desde el '))
+      problemas.push('falta la nota fija del calendario')
+    const caja = seccion.locator('.cal-scroll')
+    const { izq, ancho, visible } = await caja.evaluate((el) => ({ izq: el.scrollLeft, ancho: el.scrollWidth, visible: el.clientWidth }))
+    if (tam === 'movil' && (ancho <= visible || izq + visible < ancho - 2))
+      problemas.push(`en angosto el calendario no empieza en las semanas recientes (scrollLeft ${izq}, ${visible} de ${ancho})`)
+    const alto = rejilla.locator('td.heat-4').last()
+    await seccion.scrollIntoViewIfNeeded()
+    await alto.scrollIntoViewIfNeeded()
+    await alto.hover()
+    const tip = page.locator('.cal-tip')
+    await tip.waitFor({ timeout: 3000 })
+    const texto = (await tip.innerText()).replace(/\s+/g, ' ')
+    if (!/^(lunes|martes|miércoles|jueves|viernes|sábado|domingo) \d{1,2} de [a-z]+ de \d{4} Gastaste \$[\d,]+(\.\d\d)? · \d+ gastos?$/.test(texto))
+      problemas.push('el tooltip del calendario no dice el día y lo gastado: ' + texto)
+    await page.waitForTimeout(200)
+    await seccion.screenshot({ path: archivo + '-hover.png' })
+    console.log(`ok ${archivo}-hover.png`)
+    await page.mouse.move(0, 0)
+    // Teclado: Enter sobre hoy, flecha a la izquierda (semana anterior) y Enter fija ese día.
+    await hoyCel.focus()
+    const antes = await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))
+    await page.keyboard.press('ArrowLeft')
+    const despues = await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))
+    if (!antes || antes === despues) problemas.push('la flecha izquierda no movió el foco del calendario')
+    await alto.click()
+    const detalle = seccion.locator('.cal-detalle')
+    if (!(await detalle.locator('.cal-gastos li').count())) problemas.push('al tocar un día con gasto no salió su lista de gastos')
+    await page.mouse.move(0, 0)
+    await page.waitForTimeout(200)
+    await seccion.screenshot({ path: archivo + '-fijado.png' })
+    console.log(`ok ${archivo}-fijado.png`)
+  } catch (e) {
+    problemas.push('no se pudo revisar el calendario de gastos: ' + String(e.message).split('\n')[0])
   }
 }
 
@@ -1175,6 +1234,7 @@ try {
         }
         if (vista === 'configuracion') await revisarConfiguracion(page, problemas, join(salida, `configuracion-${tema}-${tam}`))
         if (vista !== 'finanzas') await revisarDesborde(page, problemas)
+        if (vista === 'finanzas') await revisarCalendario(page, join(salida, `finanzas-calendario-${tema}-${tam}`), tam, problemas)
         if (vista === 'finanzas') await revisarTarjetaNueva(page, join(salida, `finanzas-tarjeta-${tema}-${tam}.png`), problemas)
         if (vista === 'finanzas') await revisarAnotarPago(page, estado, join(salida, `finanzas-pago-${tema}-${tam}.png`), problemas)
         if (vista === 'finanzas') await revisarMsiMensualidad(page, join(salida, `finanzas-msi-${tema}-${tam}.png`), problemas)

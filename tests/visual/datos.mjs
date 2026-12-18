@@ -303,5 +303,19 @@ export function avisos(hoy = new Date()) {
   }
   cajita(actual, Math.max(2, diaHoy), 'Agregaste dinero a tu cajita', null)
   cajita(anterior, 8, 'Retiraste dinero de tu cajita', { monto: '300.00', cuentaId: 'cajita-demo' })
+  // Gastos de 3 a 12 meses atrás para el calendario de Finanzas: días y montos
+  // variados (todos los niveles). Son anteriores a cualquier saldo capturado y
+  // a los periodos de las tarjetas, así que no mueven ninguna otra cifra.
+  const historicos = mesesRecientes(13, hoy).slice(0, 10)
+  historicos.forEach((mes, k) => {
+    for (let j = 0; j < 9; j++) {
+      const dia = 1 + ((k * 5 + j * 3) % 28)
+      const monto = (35 + ((k * 37 + j * 53) % 9) * 95 + (j % 3) * 410).toLocaleString('en-US', { minimumFractionDigits: 2 })
+      const comercio = ['CAFE DEMO', 'SUPER DEMO', 'FARMACIA DEMO', 'CINE DEMO'][(k + j) % 4]
+      nuevo(mes, dia, j % 2
+        ? [NU, `Compra aprobada por $${monto}`, `Compraste en ${comercio} con tu tarjeta con terminación 1111 por $${monto}.`]
+        : [MP, 'Mercado Pago', `Pagaste $${monto} a ${comercio}`])
+    }
+  })
   return filas
 }

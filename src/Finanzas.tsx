@@ -44,6 +44,8 @@ import {
   type Reparto,
 } from './finanzas'
 import { aCentavos } from './flujo'
+import { CalendarioGastos } from './Calendario'
+import { calendario, mesInicialAvisos, type Calendario } from './calendario'
 import { fullDate, lastMonths, mesMenos, pesos } from './inicio'
 import { Modal } from './ImportDialog'
 import { InsigniaBanco } from './InsigniaBanco'
@@ -911,6 +913,31 @@ function GastosCard({
   )
 }
 
+// El calendario tipo GitHub con los avisos ya cargados; mientras cargan o si
+// fallan, el mismo aviso que «Gastos por categoría».
+function CalendarioCard({
+  cal,
+  cuentas,
+  carga,
+}: {
+  cal: Calendario
+  cuentas: Cuenta[]
+  carga: ReturnType<typeof cargaSobres>
+}) {
+  const { state } = carga
+  return (
+    <section className="card fin-wide" aria-labelledby="fin-calendario">
+      <h2 id="fin-calendario">Tus gastos por día</h2>
+      <p className="sub">Un año de gastos de los avisos del celular y los pagos que vienen</p>
+      {state !== 'listo' ? (
+        <EstadoAvisos state={state} mensaje={carga.mensaje} />
+      ) : (
+        <CalendarioGastos cal={cal} cuentas={cuentas} />
+      )}
+    </section>
+  )
+}
+
 export function Finanzas({
   settings,
   saved,
@@ -935,10 +962,11 @@ export function Finanzas({
     [error, setError] = useState('')
   const r = resumen(finanzas, mes)
   const hoy = today()
-  // Una sola fuente de avisos (13 meses) para tarjetas, sobres, gastos, deuda
-  // y saldos estimados: el emparejamiento es el mismo en todas partes.
+  // Una sola fuente de avisos (13 meses, o 14 si la primera semana del
+  // calendario empieza un mes antes) para tarjetas, sobres, gastos, calendario,
+  // deuda y saldos estimados: el emparejamiento es el mismo en todas partes.
   // Un saldo anterior a `desde` queda "estimado sin ajustes anteriores".
-  const desde = mesMenos(mes, 12)
+  const desde = [mesMenos(mes, 12), mesInicialAvisos(hoy)].sort()[0]
   const mov = useMovimientosRango(desde, mes, settings)
   // Contestar un pendiente de cajita cambia un aviso que la lista Movimientos
   // de abajo carga por su cuenta: esta señal la hace recargar.
@@ -994,6 +1022,17 @@ export function Finanzas({
     monto: pesos(c.monto),
   }))
   const serie = evolucion(finanzas, desdePrimerSaldo(finanzas, lastMonths(mes, 12)))
+  // Las marcas del SAT esperan a que se sepa si su acuse ya está pagado.
+  const cal = calendario({
+    hoy,
+    movs: mov.movimientos,
+    cargadoDesde: desde + '-01',
+    cuentas: finanzas.cuentas,
+    sat:
+      pago.state === 'listo'
+        ? { month: pago.month, receipt: pago.receipt, fechaAlta: settings.fechaAlta }
+        : null,
+  })
   // Each change is applied to the finanzas stored now (see `saveFinanzas`).
   async function store(cambio: Cambio) {
     saved(await saveFinanzas(cambio))
@@ -1235,6 +1274,7 @@ export function Finanzas({
             carga={cargaDeSobres}
           />
           <GastosCard data={gastos} mes={mes} carga={cargaDeGastos} />
+          <CalendarioCard cal={cal} cuentas={finanzas.cuentas} carga={cargaDeGastos} />
           <section className="card fin-wide" aria-labelledby="fin-evolucion">
             <h2 id="fin-evolucion">Evolución del total</h2>
             <p className="sub">Hasta 12 meses; en un mes sin saldo se usa el último de cada cuenta</p>

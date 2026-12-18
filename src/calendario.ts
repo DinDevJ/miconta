@@ -1,0 +1,215 @@
+// Calendario de gastos tipo GitHub (Finanzas, «Tus gastos por día»): un año de
+// días coloreados por lo gastado según los avisos del celular, más los
+// próximos pagos de tarjetas y del SAT. Puro y probado; fechas AAAA-MM-DD en
+// UTC, montos en millonésimas `bigint`.
+import type { Receipt } from './api.ts'
+import type { Cuenta } from './finanzas.ts'
+import { aCentavos, satPagado } from './flujo.ts'
+import { antesDeAlta, defaultDue, fechaLarga, fullDate } from './inicio.ts'
+import type { Movimiento } from './movimientos.ts'
+import { fechasLimiteEntre } from './tarjetas.ts'
+
+export const SEMANAS_PASADAS = 53
+export const SEMANAS_FUTURAS = 5
+
+const MS_DIA = 86_400_000
+const utc = (f: string) => Date.UTC(+f.slice(0, 4), +f.slice(5, 7) - 1, +f.slice(8, 10))
+const sumaDias = (f: string, n: number) => new Date(utc(f) + n * MS_DIA).toISOString().slice(0, 10)
+const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
+
+// Columnas = semanas de lunes a domingo: 53 hasta la de `hoy` (incluida) y 5
+// después.
+export function rejilla(hoy: string): string[][] {
+  const lunes = sumaDias(hoy, -((new Date(utc(hoy)).getUTCDay() + 6) % 7))
+  const inicio = sumaDias(lunes, -7 * (SEMANAS_PASADAS - 1))
+  return Array.from({ length: SEMANAS_PASADAS + SEMANAS_FUTURAS }, (_, s) =>
+    Array.from({ length: 7 }, (_, d) => sumaDias(inicio, s * 7 + d)),
+  )
+}
+
+// El mes (AAAA-MM) del primer día de la rejilla: desde ahí deben cargarse los
+// avisos para que ningún día de la rejilla quede «Sin datos».
+export const mesInicialAvisos = (hoy: string) => rejilla(hoy)[0][0].slice(0, 7)
+
+// Lo gastado por día entre `desde` y `hasta` (inclusive): solo movimientos
+// `gasto` con monto. Las facturas no entran (se contarían dos veces), ni
+// traspasos, pagos de tarjeta, cajitas, impuestos, ignorados o por revisar.
+export function gastosPorDia(
+  movs: Movimiento[],
+  desde: string,
+  hasta: string,
+): Map<string, { monto: bigint; gastos: Movimiento[] }> {
+  const out = new Map<string, { monto: bigint; gastos: Movimiento[] }>()
+  for (const m of movs) {
+    if (m.tipo !== 'gasto' || m.monto === null) continue
+    if (m.fecha < desde || m.fecha > hasta) continue
+    const d = out.get(m.fecha) ?? { monto: 0n, gastos: [] }
+    d.monto += m.monto
+    d.gastos.push(m)
+    out.set(m.fecha, d)
+  }
+  return out
+}
+
+export type Nivel = 0 | 1 | 2 | 3 | 4
+
+// El nivel de cada monto según los cuartiles de los días con gasto (rango más
+// cercano): 0 sin gasto; con menos de 4 días con gasto, todos son nivel 2.
+export function nivelesPorCuartil(montos: bigint[]): (monto: bigint) => Nivel {
+  const orden = montos.filter((m) => m > 0n).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  const n = orden.length
+  if (n < 4) return (m) => (m > 0n ? 2 : 0)
+  const q = [1, 2, 3].map((k) => orden[Math.ceil((k * n) / 4) - 1])
+  return (m) => (m <= 0n ? 0 : m <= q[0] ? 1 : m <= q[1] ? 2 : m <= q[2] ? 3 : 4)
+}
+
+// Las fechas límite de cada tarjeta con día de corte y de pago entre `desde` y
+// `hasta` (fecha → nombres); las demás tarjetas se cuentan en `sinDiaDePago`.
+export function marcasTarjetas(
+  cuentas: Cuenta[],
+  desde: string,
+  hasta: string,
+): { marcas: Map<string, string[]>; sinDiaDePago: number } {
+  const marcas = new Map<string, string[]>()
+  let sinDiaDePago = 0
+  for (const t of cuentas) {
+    if (t.tipo !== 'tarjeta') continue
+    if (t.corte === undefined || t.limite === undefined) {
+      sinDiaDePago++
+      continue
+    }
+    for (const f of fechasLimiteEntre(t, desde, hasta)) marcas.set(f, [...(marcas.get(f) ?? []), t.nombre])
+  }
+  return { marcas, sinDiaDePago }
+}
+
+export type PagoSat = {
+  // El mes por pagar de `useProximoPago` y su acuse, si hay.
+  month: string
+  receipt?: Receipt
+  fechaAlta: string
+}
+
+// Los pagos al SAT entre `desde` y `hasta`: el del mes de `useProximoPago`
+// (fecha del acuse o, sin ella, el 17 del mes siguiente, `aproximada`) y el del
+// mes que sigue, que puede caer en la ventana (dos días 17). Ese otro mes aún
+// no termina, así que no tiene acuse. Sin marca si el mes es anterior a la
+// fecha de alta o si su acuse ya está pagado (`satPagado`).
+export function marcasSat(sat: PagoSat, desde: string, hasta: string): { fecha: string; aproximada: boolean }[] {
+  const siguiente = defaultDue(sat.month).slice(0, 7)
+  const out: { fecha: string; aproximada: boolean }[] = []
+  const meses: [string, Receipt | undefined][] = [
+    [sat.month, sat.receipt],
+    [siguiente, undefined],
+  ]
+  for (const [month, receipt] of meses) {
+    if (antesDeAlta(month, sat.fechaAlta)) continue
+    if (receipt && satPagado(receipt)) continue
+    const fecha = receipt?.dueDate || defaultDue(month)
+    if (fecha >= desde && fecha <= hasta) out.push({ fecha, aproximada: !receipt?.dueDate })
+  }
+  return out
+}
+
+export type Dia = {
+  fecha: string
+  // `pasado` incluye hoy; `sinDatos`, un día antes de los avisos cargados.
+  estado: 'pasado' | 'futuro' | 'sinDatos'
+  hoy: boolean
+  monto: bigint
+  gastos: Movimiento[]
+  nivel: Nivel
+  // Tarjetas que toca pagar ese día.
+  pagos: string[]
+  sat: null | { aproximada: boolean }
+}
+
+export type Calendario = {
+  semanas: Dia[][]
+  // Etiqueta de mes sobre la columna de la primera semana (por su lunes) de cada mes.
+  meses: { mes: string; etiqueta: string; columna: number; semanas: number }[]
+  desde: string
+  hasta: string
+  sinDiaDePago: number
+  primerAviso: string | null
+}
+
+// Todo el calendario. `cargadoDesde` (AAAA-MM-DD) es el primer día de los
+// avisos cargados; las marcas de pago van de hoy al último día de la rejilla.
+export function calendario(o: {
+  hoy: string
+  movs: Movimiento[]
+  cargadoDesde: string
+  cuentas: Cuenta[]
+  sat: PagoSat | null
+}): Calendario {
+  const fechas = rejilla(o.hoy)
+  const desde = fechas[0][0]
+  const hasta = fechas[fechas.length - 1][6]
+  const gastos = gastosPorDia(o.movs, desde > o.cargadoDesde ? desde : o.cargadoDesde, o.hoy)
+  const nivel = nivelesPorCuartil([...gastos.values()].map((g) => g.monto))
+  const { marcas, sinDiaDePago } = marcasTarjetas(o.cuentas, o.hoy, hasta)
+  const sat = new Map((o.sat ? marcasSat(o.sat, o.hoy, hasta) : []).map((s) => [s.fecha, s]))
+  const semanas = fechas.map((semana) =>
+    semana.map((fecha): Dia => {
+      const g = gastos.get(fecha)
+      const s = sat.get(fecha)
+      return {
+        fecha,
+        estado: fecha > o.hoy ? 'futuro' : fecha < o.cargadoDesde ? 'sinDatos' : 'pasado',
+        hoy: fecha === o.hoy,
+        monto: g?.monto ?? 0n,
+        gastos: g?.gastos ?? [],
+        nivel: nivel(g?.monto ?? 0n),
+        pagos: marcas.get(fecha) ?? [],
+        sat: s ? { aproximada: s.aproximada } : null,
+      }
+    }),
+  )
+  const meses: Calendario['meses'] = []
+  fechas.forEach((semana, columna) => {
+    const mes = semana[0].slice(0, 7)
+    const ultimo = meses[meses.length - 1]
+    if (ultimo?.mes === mes) ultimo.semanas++
+    else meses.push({ mes, etiqueta: MESES[+mes.slice(5, 7) - 1], columna, semanas: 1 })
+  })
+  const primerAviso = o.movs.reduce<string | null>((p, m) => (p === null || m.fecha < p ? m.fecha : p), null)
+  return { semanas, meses, desde, hasta, sinDiaDePago, primerAviso }
+}
+
+// «jueves 17 de diciembre de 2026».
+export const etiquetaDia = fechaLarga
+
+// $1,240 o $1,240.50: al centavo, sin «.00» ni «MXN».
+export function montoCorto(v: bigint): string {
+  const c = aCentavos(v) / 10_000n
+  const enteros = String(c / 100n).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  const centavos = c % 100n
+  return '$' + enteros + (centavos === 0n ? '' : '.' + String(centavos).padStart(2, '0'))
+}
+
+// Lo que se dice de un día debajo de su fecha: lo gastado (días pasados y
+// hoy), «Sin gastos» o «Sin datos», y los pagos que tocan. Un día futuro sin
+// pagos no dice nada.
+export function lineasDia(d: Dia): string[] {
+  const out: string[] = []
+  if (d.estado === 'sinDatos') out.push('Sin datos')
+  else if (d.estado === 'pasado')
+    out.push(
+      d.gastos.length
+        ? `Gastaste ${montoCorto(d.monto)} · ${d.gastos.length} ${d.gastos.length === 1 ? 'gasto' : 'gastos'}`
+        : 'Sin gastos',
+    )
+  if (d.pagos.length) out.push('Toca pagar: ' + d.pagos.join(', '))
+  if (d.sat) out.push('Pago al SAT' + (d.sat.aproximada ? ' (si es inhábil, el siguiente día hábil)' : ''))
+  return out
+}
+
+// La nota fija bajo el calendario.
+export function notaAvisos(primerAviso: string | null): string {
+  return (
+    'Cuenta los gastos que llegan por avisos del celular' +
+    (primerAviso ? ' desde el ' + fullDate(primerAviso) : '') +
+    '. Lo que no avisa tu banco no aparece.'
+  )
+}

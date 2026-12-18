@@ -124,6 +124,27 @@ function periodoPorPagarSinPrimerCorte(t: Cuenta, hoy: string): Periodo {
   }
 }
 
+// Las fechas límite de todos los periodos de `t` que caen entre `desde` y
+// `hasta` (inclusive), en orden; para las marcas del calendario. Misma regla
+// que `periodoTarjeta` (`periodoQueTermina`) y, con `primerCorte`, sin los
+// periodos que terminan antes del primer corte. Un periodo se paga a más
+// tardar el mes siguiente a su corte: basta empezar dos meses antes de `desde`.
+export function fechasLimiteEntre(t: Cuenta, desde: string, hasta: string): string[] {
+  const { corte } = datosCorte(t)
+  const primero = fechaPrimerCorte(t)
+  const out: string[] = []
+  let { y, m } = mesMas(parte(desde).y, parte(desde).m, -2)
+  for (;;) {
+    const fin = diaDelMes(y, m, corte)
+    if (fin > hasta) return out
+    if (primero === null || fin >= primero) {
+      const f = periodoQueTermina(t, fin).fechaLimite
+      if (f >= desde && f <= hasta) out.push(f)
+    }
+    ;({ y, m } = mesMas(y, m, 1))
+  }
+}
+
 // La fecha del primer corte de una tarjeta nueva: su día de corte en el mes
 // `primerCorte` (sin día de corte, el último del mes). null sin primer corte.
 export function fechaPrimerCorte(t: Cuenta): string | null {

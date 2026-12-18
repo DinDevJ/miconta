@@ -3621,3 +3621,160 @@ dialog .modal-head h2 {
 .fin-rendimiento .chip {
   margin-left: 6px;
 }
+/* Calendario de gastos (Finanzas, «Tus gastos por día»): niveles .heat-0..4
+   sobre el naranja de compras; ◇ con borde = toca pagar; contorno = hoy. */
+.cal-scroll {
+  overflow-x: auto;
+  padding: 4px 2px 6px;
+  margin-top: 8px;
+}
+.cal {
+  border-collapse: separate;
+  border-spacing: 3px;
+  margin: 0;
+  width: auto;
+}
+/* Sin el estilo general de las tablas (relleno, fondo de encabezado, línea). */
+.cal th,
+.cal td {
+  padding: 0;
+  border-top: 0;
+}
+.cal th,
+.cal thead td {
+  background: none;
+}
+/* Los días de la semana quedan a la vista al desplazar en angosto. */
+.cal th.cal-dia {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+  /* Tapa también el espacio entre celdas a cada lado. */
+  box-shadow: -4px 0 0 var(--surface), 3px 0 0 var(--surface);
+}
+.cal-mes,
+.cal-dia {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-2);
+  text-align: left;
+  white-space: nowrap;
+}
+.cal-dia {
+  padding-right: 4px;
+  line-height: 1;
+}
+.cal-cel {
+  width: 13px;
+  min-width: 13px;
+  height: 13px;
+  border-radius: 3px;
+  position: relative;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+i.cal-cel {
+  display: inline-block;
+  cursor: default;
+  flex: none;
+}
+.heat-0 {
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.heat-1 {
+  background: color-mix(in srgb, var(--s2) 28%, var(--surface));
+}
+.heat-2 {
+  background: color-mix(in srgb, var(--s2) 52%, var(--surface));
+}
+.heat-3 {
+  background: color-mix(in srgb, var(--s2) 76%, var(--surface));
+}
+.heat-4 {
+  background: var(--s2);
+}
+.cal-futuro {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.cal-sin-datos {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 50%, transparent);
+}
+.cal-pago {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+.cal-pago::after {
+  content: '◇';
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--ink);
+}
+.cal-hoy {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+.cal-fijado,
+.cal td:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+.cal-leyenda {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+  font-size: 12px;
+  color: var(--ink-2);
+  margin: 6px 0 4px;
+}
+.cal-leyenda > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.cal-leyenda > .cal-escala {
+  gap: 3px;
+}
+.cal-escala i:first-of-type {
+  margin-left: 3px;
+}
+.cal-escala i:last-of-type {
+  margin-right: 3px;
+}
+.cal-tip {
+  position: fixed;
+  z-index: 50;
+  transform: translate(-50%, calc(-100% - 8px));
+  pointer-events: none;
+}
+.cal-detalle {
+  margin-top: 10px;
+}
+.cal-detalle h3 {
+  margin: 0 0 2px;
+  font-size: 0.95rem;
+}
+.cal-detalle h3::first-letter {
+  text-transform: uppercase;
+}
+.cal-gastos > li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+}
+.cal-gastos li > span {
+  display: grid;
+  min-width: 0;
+}
+.cal-gastos small {
+  color: var(--ink-2);
+}
