@@ -1313,21 +1313,27 @@ tr.cancelled td.amount {
 .cancel-row input[type='date'] {
   width: auto;
 }
-/* Gastos del extranjero: casilla de captura y nota de la tarjeta Compras. */
+/* Gastos del extranjero: casilla de captura y nota de la tarjeta Compras.
+   También las casillas de Finanzas y la del rendimiento diario. */
 .foreign-check,
-.fin-check {
+.fin-check,
+.push-check {
   grid-template-columns: auto 1fr;
   align-items: start;
   gap: 10px;
 }
 .foreign-check input,
-.fin-check input {
+.fin-check input,
+.push-check input {
   width: auto;
   margin-top: 2px;
 }
 .foreign-check .help,
 .fin-check .help {
   margin-top: 2px;
+}
+.push-check {
+  margin-top: 14px;
 }
 .summary-card .foreign-note,
 .stat .foreign-note {

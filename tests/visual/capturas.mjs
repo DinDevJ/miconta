@@ -804,6 +804,28 @@ async function revisarConfiguracion(page, problemas, base) {
     await panel.scrollIntoViewIfNeeded()
     await panel.screenshot({ path: `${base}-${archivo}.png` }).catch((e) => problemas.push(`no se pudo capturar «${titulo}»: ` + String(e.message).split('\n')[0]))
   }
+  // La casilla del rendimiento diario: marcada por defecto, se guarda en prefs y vuelve a marcarse.
+  const notif = page.locator('section.panel').filter({ has: page.getByRole('heading', { name: 'Notificaciones en este dispositivo', exact: true }) })
+  const casilla = notif.getByRole('checkbox', { name: 'Avisarme cada mañana cuánto rindieron mis apartados (estimado)' })
+  if (!(await casilla.count())) problemas.push('«Notificaciones en este dispositivo» no muestra la casilla del rendimiento diario')
+  else {
+    await casilla.and(page.locator(':enabled')).waitFor({ timeout: 5000 }).catch(() => problemas.push('la casilla del rendimiento sigue deshabilitada'))
+    if (!(await casilla.isChecked())) problemas.push('la casilla del rendimiento no está marcada por defecto')
+    await notif.scrollIntoViewIfNeeded()
+    await notif.screenshot({ path: `${base}-notificaciones.png` }).catch((e) => problemas.push('no se pudo capturar «Notificaciones en este dispositivo»: ' + String(e.message).split('\n')[0]))
+    const antes = guardados
+    await casilla.click()
+    await page.waitForFunction(() => {
+      const c = [...document.querySelectorAll('input[type=checkbox]')].find((i) => i.closest('label')?.textContent?.includes('rindieron mis apartados'))
+      return c && !c.checked && !c.disabled
+    }, null, { timeout: 5000 }).catch(() => problemas.push('la casilla del rendimiento no se desmarcó'))
+    if (guardados === antes) problemas.push('la casilla del rendimiento no llamó a PATCH /account/prefs')
+    await casilla.click()
+    await page.waitForFunction(() => {
+      const c = [...document.querySelectorAll('input[type=checkbox]')].find((i) => i.closest('label')?.textContent?.includes('rindieron mis apartados'))
+      return c && c.checked && !c.disabled
+    }, null, { timeout: 5000 }).catch(() => problemas.push('la casilla del rendimiento no se volvió a marcar'))
+  }
   await page.evaluate(() => window.scrollTo(0, 0))
 }
 

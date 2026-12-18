@@ -34,7 +34,7 @@ import { readSettings, type Settings } from './settings'
 import { prefsConFinanzas, type Finanzas } from './finanzas'
 import { avisoDeFila, compararMovimientos, enMexico, leerPayload, prefsConReglas, type Aviso, type Correccion, type RespuestaCajita, type Regla } from './movimientos'
 import { importZip, zipInvoice, type ZipSummary } from './masivo'
-import { prefsConPush, type Suscripcion } from './push'
+import { leerPush, prefsConPush, type PushPrefs, type Suscripcion } from './push'
 import {
   complementName,
   planComplement,
@@ -457,20 +457,19 @@ export async function saveReglas(
   await account.updatePrefs({ prefs: merged })
   return readSettings(merged)
 }
-// `prefsConPush` always leaves a clean `push.suscripciones` list.
-const suscripcionesDe = (prefs: Record<string, unknown>) =>
-  (prefs.push as { suscripciones: Suscripcion[] }).suscripciones
-// Same as `saveFinanzas`, for this account's push subscriptions
-// (`prefs.push.suscripciones`); returns the new list.
+// Same as `saveFinanzas`, for this account's push settings: applies `cambio`
+// to the stored subscriptions (`prefs.push.suscripciones`) and, when given,
+// sets `prefs.push.rendimiento`; returns what was saved.
 export async function savePush(
   cambio: (l: Suscripcion[]) => Suscripcion[],
-): Promise<Suscripcion[]> {
-  const merged = prefsConPush(await account.getPrefs(), cambio)
+  rendimiento?: boolean,
+): Promise<PushPrefs> {
+  const merged = prefsConPush(await account.getPrefs(), cambio, rendimiento)
   await account.updatePrefs({ prefs: merged })
-  return suscripcionesDe(merged)
+  return leerPush(merged)
 }
-export async function loadSuscripciones(): Promise<Suscripcion[]> {
-  return suscripcionesDe(prefsConPush(await account.getPrefs(), (l) => l))
+export async function loadPush(): Promise<PushPrefs> {
+  return leerPush(await account.getPrefs())
 }
 // The public VAPID key, read only when the owner presses «Activar».
 export async function leerClavePush(): Promise<string> {

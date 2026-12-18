@@ -68,3 +68,18 @@ Si las notificaciones llegan tarde: Ajustes › Batería › «Aplicaciones que 
 - **Las variables**: revisa que estén las 4 de Vercel y las 2 de Appwrite, y que redesplegaste ambas cosas. Sin ellas la función no avisa (y el aviso de Message487 se guarda igual).
 - **Logging apagado**: la función tiene `"logging": false`, así que los errores de la push no se ven en la consola de Appwrite. Puedes encenderlo para diagnosticar y apagarlo después.
 - **Reintento (409)**: un aviso cuyo primer guardado perdió la respuesta llega como reintento y no notifica (una sola push por aviso, solo al crearse la fila).
+
+## 10. Rendimiento diario
+
+Cada mañana llega «Rendimiento de ayer» con cuánto generaron ayer tus apartados y cajitas con rendimiento, por ejemplo «Tus apartados generaron aprox. $3.56 ayer.» y, si tienes más de uno, los 3 que más generaron.
+
+- **Es un estimado**: Nu y Mercado Pago no avisan del rendimiento. Se calcula con el **% anual que capturaste** en cada cuenta o apartado de Finanzas (y su tope, si lo tiene) sobre el saldo estimado al cierre de anteayer. Una cuenta sin % anual no cuenta; si nada llega a un centavo, no hay notificación.
+- **Cuándo**: el cron de Vercel corre a las 14:00 UTC (8:00 en México). Vercel puede ejecutarlo en cualquier momento dentro de esa hora, así que puede llegar entre las 8:00 y las 8:59. Cada día reemplaza a la del día anterior.
+- **Variable**: necesita `CRON_SECRET` en Vercel (Settings › Environment Variables, Production). Si aún no existe (la usa también el informe diario del consejero), créala con `openssl rand -hex 24`. Usa además las 4 de Appwrite y las 3 VAPID de la sección 3. Después **redespliega producción**: la primera notificación llega **la mañana siguiente**.
+- **Apagarla**: en Configuración › «Notificaciones en este dispositivo», desmarca «Avisarme cada mañana cuánto rindieron mis apartados (estimado)». Vale para todos tus dispositivos; la notificación de cajita pendiente sigue igual.
+- **Probar sin esperar** (opcional, desde tu computadora): pega el secreto sin que se vea y llama la ruta; responde `{"ok":true}` y, si ayer hubo al menos un centavo de rendimiento estimado, llega la notificación.
+
+  ```sh
+  read -rs CRON_SECRET
+  curl -sS -H "Authorization: Bearer $CRON_SECRET" https://miconta.danaus.dev/api/push/rendimiento
+  ```

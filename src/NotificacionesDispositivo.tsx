@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Bell, BellOff } from 'lucide-react'
-import { leerClavePush, loadSuscripciones, savePush, sessionMissing } from './api'
+import { leerClavePush, loadPush, savePush, sessionMissing } from './api'
 import { fullDate } from './inicio'
 import { message } from './model'
 import {
@@ -25,22 +25,25 @@ async function suscripcionLocal(): Promise<PushSubscription | null> {
   return registro ? registro.pushManager.getSubscription() : null
 }
 
-// Turns the pending-cajita notifications on or off for this browser. The
-// public key is read only when «Activar» is pressed, never on render.
+// Turns the notifications on or off for this browser. The public key is read
+// only when «Activar» is pressed, never on render. The daily yield checkbox is
+// saved for the whole account (`prefs.push.rendimiento`).
 export function NotificacionesDispositivo() {
   const [local, setLocal] = useState<PushSubscription | null>(null),
     [guardadas, setGuardadas] = useState<Suscripcion[]>([]),
+    [rendimiento, setRendimiento] = useState(true),
     [permiso, setPermiso] = useState<NotificationPermission | 'n/a'>(soporte ? Notification.permission : 'n/a'),
     [cargado, setCargado] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   useEffect(() => {
     let active = true
-    Promise.all([soporte ? suscripcionLocal() : null, loadSuscripciones()])
-      .then(([s, l]) => {
+    Promise.all([soporte ? suscripcionLocal() : null, loadPush()])
+      .then(([s, p]) => {
         if (!active) return
         setLocal(s)
-        setGuardadas(l)
+        setGuardadas(p.suscripciones)
+        setRendimiento(p.rendimiento)
         setCargado(true)
       })
       // Without a session the app goes back to the login screen on its own.
@@ -83,16 +86,16 @@ export function NotificacionesDispositivo() {
       const keys = s.toJSON().keys
       if (!keys?.p256dh || !keys.auth) throw new Error('El navegador no entregó las llaves de la suscripción.')
       setLocal(s)
-      setGuardadas(
-        await savePush((l) =>
-          conSuscripcion(l, {
-            endpoint: s.endpoint,
-            keys: { p256dh: keys.p256dh, auth: keys.auth },
-            creada: new Date().toISOString(),
-            nombre: nombreDispositivo(navigator.userAgent),
-          }),
-        ),
+      const guardado = await savePush((l) =>
+        conSuscripcion(l, {
+          endpoint: s.endpoint,
+          keys: { p256dh: keys.p256dh, auth: keys.auth },
+          creada: new Date().toISOString(),
+          nombre: nombreDispositivo(navigator.userAgent),
+        }),
       )
+      setGuardadas(guardado.suscripciones)
+      setRendimiento(guardado.rendimiento)
     } catch (e) {
       setError(message(e))
     } finally {
@@ -105,9 +108,25 @@ export function NotificacionesDispositivo() {
     setBusy(true)
     setError('')
     try {
-      setGuardadas(await savePush((l) => sinSuscripciones(l, [local.endpoint])))
+      const guardado = await savePush((l) => sinSuscripciones(l, [local.endpoint]))
+      setGuardadas(guardado.suscripciones)
+      setRendimiento(guardado.rendimiento)
       await local.unsubscribe()
       setLocal(null)
+    } catch (e) {
+      setError(message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function cambiarRendimiento(activo: boolean) {
+    setBusy(true)
+    setError('')
+    try {
+      const guardado = await savePush((l) => l, activo)
+      setGuardadas(guardado.suscripciones)
+      setRendimiento(guardado.rendimiento)
     } catch (e) {
       setError(message(e))
     } finally {
@@ -119,8 +138,8 @@ export function NotificacionesDispositivo() {
     <section className="panel">
       <h2>Notificaciones en este dispositivo</h2>
       <p className="help">
-        Te avisa cuando metes o sacas dinero de una cajita de Nu, para que registres cuánto. La
-        notificación no muestra montos. En iPhone, primero agrega miconta a la pantalla de inicio.
+        Te avisa cuando metes o sacas dinero de una cajita de Nu, para que registres cuánto (ese
+        aviso no muestra montos). En iPhone, primero agrega miconta a la pantalla de inicio.
       </p>
       {cargado ? (
         <p role="status">{mensajeEstado(estado)}</p>
@@ -138,6 +157,17 @@ export function NotificacionesDispositivo() {
             Desactivar
           </button>
         </div>
+      )}
+      {soporte && (
+        <label className="check push-check">
+          <input
+            type="checkbox"
+            checked={rendimiento}
+            disabled={busy || !cargado}
+            onChange={(e) => cambiarRendimiento(e.target.checked)}
+          />
+          Avisarme cada mañana cuánto rindieron mis apartados (estimado)
+        </label>
       )}
       {error && (
         <p role="alert" className="error">
