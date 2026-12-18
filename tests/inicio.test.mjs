@@ -5,6 +5,7 @@ import {
   favorSiguiente,
   fechaLarga,
   formaPagoSat,
+  pendientesSat,
   dueLabel,
   dueMonth,
   lastMonths,
@@ -266,14 +267,22 @@ test('fechaLarga da el día de la semana sin coma', () => {
 // Resumen mínimo de `saldoSummary` para decidir la forma de la tarjeta del SAT.
 const resumen = (o = {}) => ({
   total: 125000000n,
+  isr: 0n,
   paid: false,
   paidIncomplete: false,
   declared: false,
+  parts: ['IVA $1,250.00 MXN', 'ISR $0.00 MXN'],
   ...o,
 })
-const RESICO = 'Configura tu régimen RESICO (626) para calcular el ISR'
 const forma = (o = {}) =>
-  formaPagoSat({ reason: null, beforeAlta: false, left: 20, summary: resumen(), ...o })
+  formaPagoSat({
+    reason: null,
+    beforeAlta: false,
+    left: 20,
+    resico: true,
+    summary: resumen(),
+    ...o,
+  })
 
 test('tarjeta del SAT: pagada (con fecha y folio) es «al corriente»', () => {
   assert.equal(forma({ summary: resumen({ paid: true, declared: true }) }), 'alCorriente')
@@ -302,12 +311,57 @@ test('tarjeta del SAT: algo por pagar, pendiente, cargando, error o antes del al
   assert.equal(forma({ summary: resumen({ total: null }) }), 'grande')
   assert.equal(forma({ reason: 'Calculando…', summary: resumen({ total: 0n }) }), 'grande')
   assert.equal(forma({ reason: 'No se pudo calcular', summary: resumen({ total: 0n }) }), 'grande')
-  assert.equal(forma({ reason: RESICO, summary: resumen({ total: 0n }) }), 'grande')
   assert.equal(
     forma({ beforeAlta: true, reason: 'antes', summary: resumen({ paid: true }) }),
     'grande',
   )
 })
+test('tarjeta del SAT: $0 sin régimen 626 o sin ISR calculado sigue grande', () => {
+  // Sin RESICO el total es solo IVA y el ISR queda sin calcular.
+  assert.equal(
+    forma({
+      resico: false,
+      summary: resumen({ total: 0n, isr: null, parts: ['IVA $0.00 MXN', 'ISR sin calcular'] }),
+    }),
+    'grande',
+  )
+  assert.equal(forma({ summary: resumen({ total: 0n, isr: null }) }), 'grande')
+  // Declarado en ceros: el acuse manda aunque no haya régimen.
+  assert.equal(
+    forma({ resico: false, summary: resumen({ total: 0n, isr: null, declared: true }) }),
+    'alCorriente',
+  )
+})
+
+test('tarjeta del SAT: $0 con facturas fuera del cálculo sigue grande', () => {
+  assert.equal(
+    forma({
+      summary: resumen({ total: 0n, parts: ['IVA $0.00 MXN', 'ISR $0.00 MXN', 'faltan datos'] }),
+    }),
+    'grande',
+  )
+  assert.equal(
+    forma({ summary: resumen({ total: 0n, parts: ['IVA pendiente', 'ISR $0.00 MXN'] }) }),
+    'grande',
+  )
+})
+
+test('pendientesSat toma lo que falta capturar', () => {
+  assert.deepEqual(
+    pendientesSat([
+      'IVA a favor para enero $10.00 MXN',
+      'provisional',
+      'Captura tu saldo a favor inicial',
+    ]),
+    ['Captura tu saldo a favor inicial'],
+  )
+  assert.deepEqual(
+    pendientesSat(['IVA $0.00 MXN', 'declarado', 'completa el saldo a favor del acuse']),
+    ['completa el saldo a favor del acuse'],
+  )
+  assert.deepEqual(pendientesSat(['IVA $0.00 MXN']), [])
+})
+
 test('favorSiguiente toma solo el IVA a favor para el mes siguiente', () => {
   assert.equal(
     favorSiguiente(['IVA a favor para enero $1,234.56 MXN', 'ISR $0.00 MXN', 'provisional']),

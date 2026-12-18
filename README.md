@@ -89,7 +89,7 @@ miconta se puede instalar en el celular (Chrome › ⋮ › «Instalar app»). E
 
 La app sigue el diseño de una app de banco y tiene modo claro y oscuro. La preferencia de tema (`Sistema`, `Claro` u `Oscuro`) se guarda solo en el dispositivo (`localStorage['miconta-tema']`), se cambia con el botón de la barra superior o en **Configuración › Apariencia**, y se aplica antes de que cargue React para evitar parpadeos.
 
-La pantalla **Inicio** muestra el próximo pago al SAT del mes que vence (cuando ese mes ya está pagado, con fecha y folio, o va en $0 por pagar, se reduce a una tarjeta chica **Estás al corriente con el SAT** con el IVA a favor para el mes siguiente, si hay, y *Ver cierre*), los pasos pendientes de configuración, ventas, compras y por cobrar, la gráfica de los últimos 6 meses, las ventas por plataforma y los movimientos recientes. Las facturas con impuestos pendientes o en moneda extranjera sin tipo de cambio no se suman en las gráficas y se avisa cuántas quedaron fuera.
+La pantalla **Inicio** muestra el próximo pago al SAT del mes que vence (cuando ese mes ya está pagado, con fecha y folio, o va en $0 por pagar con todas sus cifras, se reduce a una tarjeta chica **Estás al corriente con el SAT** con el IVA a favor para el mes siguiente, si hay, y *Ver cierre*), los pasos pendientes de configuración, ventas, compras y por cobrar, la gráfica de los últimos 6 meses, las ventas por plataforma y los movimientos recientes. Las facturas con impuestos pendientes o en moneda extranjera sin tipo de cambio no se suman en las gráficas y se avisa cuántas quedaron fuera.
 
 ### Capturas de revisión visual
 

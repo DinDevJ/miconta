@@ -135,26 +135,46 @@ export function pagoMotivo(p: {
 
 // La forma de la tarjeta del SAT en Inicio. «alCorriente» (compacta) cuando ya
 // no hay nada que hacer: el mes está pagado (acuse con fecha y folio) o no
-// hay nada que pagar ($0) y no ha vencido o ya se declaró. Cualquier otra
-// cosa (monto por pagar, pendiente, cargando, error, sin régimen, antes del
-// alta, pagado sin fecha o folio) sigue en la tarjeta grande.
+// hay nada que pagar ($0) con cifras completas y no ha vencido o ya se
+// declaró. Cifras completas = el mismo criterio que `comparacionMotivo`
+// (declarado, o RESICO con ISR calculado) y sin facturas fuera del cálculo
+// («faltan datos», «IVA pendiente»). Cualquier otra cosa (monto por pagar,
+// pendiente, cargando, error, sin régimen, antes del alta, pagado sin fecha
+// o folio) sigue en la tarjeta grande.
 export type FormaPagoSat = 'grande' | 'alCorriente'
 export function formaPagoSat(p: {
   reason: string | null
   beforeAlta: boolean
   left: number
-  summary: Pick<SaldoSummary, 'total' | 'paid' | 'paidIncomplete' | 'declared'>
+  resico: boolean
+  summary: Pick<
+    SaldoSummary,
+    'total' | 'isr' | 'paid' | 'paidIncomplete' | 'declared' | 'parts'
+  >
 }): FormaPagoSat {
   const { summary } = p
   if (p.beforeAlta || p.reason || summary.paidIncomplete) return 'grande'
   if (summary.paid) return 'alCorriente'
-  if (summary.total === 0n && (p.left >= 0 || summary.declared)) return 'alCorriente'
+  const completas =
+    (summary.declared || (p.resico && summary.isr !== null)) &&
+    !summary.parts.includes('faltan datos') &&
+    !summary.parts.includes('IVA pendiente')
+  if (summary.total === 0n && completas && (p.left >= 0 || summary.declared))
+    return 'alCorriente'
   return 'grande'
 }
 
 // El IVA a favor que pasa al mes siguiente, de las partes de `saldoSummary`.
 export const favorSiguiente = (parts: string[]): string | null =>
   parts.find((t) => t.startsWith('IVA a favor para ')) ?? null
+
+// Lo que la tarjeta compacta del SAT pide capturar (de `saldoSummary`).
+const PENDIENTES_SAT = [
+  'Captura tu saldo a favor inicial',
+  'completa el saldo a favor del acuse',
+]
+export const pendientesSat = (parts: string[]): string[] =>
+  parts.filter((t) => PENDIENTES_SAT.includes(t))
 
 export type Paso = {
   id: 'rfc' | 'regimen' | 'alta' | 'saldo' | 'muse'

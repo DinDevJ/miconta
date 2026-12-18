@@ -25,6 +25,7 @@ import {
   dueLabel,
   favorSiguiente,
   formaPagoSat,
+  pendientesSat,
   fullDate,
   lastMonths,
   leftOutNote,
@@ -97,8 +98,13 @@ function PagoCard({
     useProximoPago(settings)
   // Mientras calcula sigue la tarjeta grande con «Calculando…» (igual que
   // cuando carga la configuración): cambia de forma a lo más una vez.
-  if (formaPagoSat({ reason, beforeAlta, left, summary }) === 'alCorriente') {
+  const resico = settings.regimen === '626'
+  if (
+    formaPagoSat({ reason, beforeAlta, left, resico, summary }) === 'alCorriente'
+  ) {
     const favor = favorSiguiente(summary.parts)
+    const provisional = esProvisional(summary, ongoing)
+    const mes = mayuscula(monthName(month))
     return (
       <section className="card sat-al-corriente" aria-labelledby="pago-titulo">
         <span className="sat-ok-ico" aria-hidden="true">
@@ -109,20 +115,25 @@ function PagoCard({
           <p>
             {summary.paid ? (
               <>
-                {mayuscula(monthName(month))} pagado el {fullDate(summary.paidOn)}
+                {mes} pagado el {fullDate(summary.paidOn)}
               </>
+            ) : summary.declared && !provisional ? (
+              <>{mes} declarado en ceros</>
             ) : (
               <>
-                {mayuscula(monthName(month))}:{' '}
+                {mes}:{' '}
                 <span className="num">{moneyOr(summary.total, '—')}</span> por pagar
-                por ahora
-                {esProvisional(summary, ongoing) && (
-                  <span className="chip plain">provisional</span>
-                )}
+                {provisional && ' por ahora'}
+                {provisional && <span className="chip plain">provisional</span>}
               </>
             )}
           </p>
           {favor && <p className="sat-ok-favor num">{favor}</p>}
+          {pendientesSat(summary.parts).map((t) => (
+            <p key={t} className="sat-ok-favor">
+              {mayuscula(t)}
+            </p>
+          ))}
         </div>
         <button className="text-btn sat-ok-ver" onClick={() => openCierre(month)}>
           Ver cierre

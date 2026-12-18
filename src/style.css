@@ -2432,9 +2432,10 @@ dialog .modal-head h2 {
   gap: 12px;
   padding: 16px 20px;
 }
-/* Junto a «Termina de configurar tu cuenta» ocupa el lugar de la grande. */
-.sat-al-corriente:has(+ .setup) {
-  grid-column: span 7;
+/* Es baja: «Termina de configurar tu cuenta» va debajo a todo lo ancho, en
+   lugar de dejar un hueco junto a ella. */
+.sat-al-corriente + .setup {
+  grid-column: span 12;
 }
 .sat-ok-ico {
   flex: none;
@@ -2754,7 +2755,6 @@ dialog .modal-head h2 {
 }
 @media (max-width: 1100px) {
   .hero-pago,
-  .sat-al-corriente:has(+ .setup),
   .setup,
   .chart-card,
   .plat-card {
