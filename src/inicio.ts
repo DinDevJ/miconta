@@ -3,6 +3,7 @@
 import { paidDate, rate, saleBase } from './cierre.ts'
 import type { Entry } from './model.ts'
 import { isCancelled, isForeign, monthLabel } from './model.ts'
+import type { SaldoSummary } from './saldo.ts'
 import type { Settings } from './settings.ts'
 import { rfcError } from './settings.ts'
 
@@ -131,6 +132,29 @@ export function pagoMotivo(p: {
   if (p.state === 'error') return 'No se pudo calcular'
   return p.empty
 }
+
+// La forma de la tarjeta del SAT en Inicio. «alCorriente» (compacta) cuando ya
+// no hay nada que hacer: el mes está pagado (acuse con fecha y folio) o no
+// hay nada que pagar ($0) y no ha vencido o ya se declaró. Cualquier otra
+// cosa (monto por pagar, pendiente, cargando, error, sin régimen, antes del
+// alta, pagado sin fecha o folio) sigue en la tarjeta grande.
+export type FormaPagoSat = 'grande' | 'alCorriente'
+export function formaPagoSat(p: {
+  reason: string | null
+  beforeAlta: boolean
+  left: number
+  summary: Pick<SaldoSummary, 'total' | 'paid' | 'paidIncomplete' | 'declared'>
+}): FormaPagoSat {
+  const { summary } = p
+  if (p.beforeAlta || p.reason || summary.paidIncomplete) return 'grande'
+  if (summary.paid) return 'alCorriente'
+  if (summary.total === 0n && (p.left >= 0 || summary.declared)) return 'alCorriente'
+  return 'grande'
+}
+
+// El IVA a favor que pasa al mes siguiente, de las partes de `saldoSummary`.
+export const favorSiguiente = (parts: string[]): string | null =>
+  parts.find((t) => t.startsWith('IVA a favor para ')) ?? null
 
 export type Paso = {
   id: 'rfc' | 'regimen' | 'alta' | 'saldo' | 'muse'

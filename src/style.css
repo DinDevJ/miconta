@@ -2423,6 +2423,54 @@ dialog .modal-head h2 {
   background: #fff;
   color: #1e3fd0;
 }
+/* Tarjeta del SAT compacta: el mes ya está pagado o en $0 (formaPagoSat). */
+.sat-al-corriente {
+  grid-column: span 12;
+  align-self: start;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 20px;
+}
+/* Junto a «Termina de configurar tu cuenta» ocupa el lugar de la grande. */
+.sat-al-corriente:has(+ .setup) {
+  grid-column: span 7;
+}
+.sat-ok-ico {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: var(--good-soft);
+  color: var(--good);
+}
+.sat-ok-texto {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.sat-ok-texto p {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 0.88rem;
+}
+.sat-ok-texto .chip {
+  margin-left: 8px;
+  vertical-align: 1px;
+}
+.sat-ok-favor {
+  font-size: 0.82rem;
+}
+.sat-ok-ver {
+  flex: none;
+  align-self: center;
+  gap: 2px;
+  min-height: 36px;
+  font-size: 0.88rem;
+}
 .setup {
   grid-column: span 5;
 }
@@ -2706,6 +2754,7 @@ dialog .modal-head h2 {
 }
 @media (max-width: 1100px) {
   .hero-pago,
+  .sat-al-corriente:has(+ .setup),
   .setup,
   .chart-card,
   .plat-card {

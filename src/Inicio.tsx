@@ -23,6 +23,8 @@ import {
 } from './flujo'
 import {
   dueLabel,
+  favorSiguiente,
+  formaPagoSat,
   fullDate,
   lastMonths,
   leftOutNote,
@@ -47,7 +49,7 @@ import {
   units,
   type Entry,
 } from './model'
-import { moneyOr } from './saldo'
+import { esProvisional, moneyOr } from './saldo'
 import type { Settings } from './settings'
 import { initials, type View } from './Shell'
 import { useFlujo } from './useFlujo'
@@ -78,6 +80,7 @@ function readHidden() {
 }
 
 const monthName = (m: string) => monthLabel(m).split(' de ')[0]
+const mayuscula = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
 const comprobantesTexto = (rows: Entry[]) => {
   const n = comprobantes(rows)
   return n + ' ' + (n === 1 ? 'comprobante' : 'comprobantes')
@@ -92,6 +95,42 @@ function PagoCard({
 }) {
   const { month, state, receipt, summary, beforeAlta, ongoing, left, reason } =
     useProximoPago(settings)
+  // Mientras calcula sigue la tarjeta grande con «Calculando…» (igual que
+  // cuando carga la configuración): cambia de forma a lo más una vez.
+  if (formaPagoSat({ reason, beforeAlta, left, summary }) === 'alCorriente') {
+    const favor = favorSiguiente(summary.parts)
+    return (
+      <section className="card sat-al-corriente" aria-labelledby="pago-titulo">
+        <span className="sat-ok-ico" aria-hidden="true">
+          <Check size={18} />
+        </span>
+        <div className="sat-ok-texto">
+          <h2 id="pago-titulo">Estás al corriente con el SAT</h2>
+          <p>
+            {summary.paid ? (
+              <>
+                {mayuscula(monthName(month))} pagado el {fullDate(summary.paidOn)}
+              </>
+            ) : (
+              <>
+                {mayuscula(monthName(month))}:{' '}
+                <span className="num">{moneyOr(summary.total, '—')}</span> por pagar
+                por ahora
+                {esProvisional(summary, ongoing) && (
+                  <span className="chip plain">provisional</span>
+                )}
+              </>
+            )}
+          </p>
+          {favor && <p className="sat-ok-favor num">{favor}</p>}
+        </div>
+        <button className="text-btn sat-ok-ver" onClick={() => openCierre(month)}>
+          Ver cierre
+          <ChevronRight size={14} />
+        </button>
+      </section>
+    )
+  }
   return (
     <section className="card hero-pago" aria-labelledby="pago-titulo">
       <h2 id="pago-titulo" className="hero-label">

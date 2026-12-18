@@ -16,6 +16,8 @@
 // `pendiente` abre el enlace de la notificación (`/?pendiente=<id>`) sin sesión,
 // inicia sesión y comprueba que el formulario de ese aviso de cajita tiene el foco;
 // `pendiente-registrado` abre el de un aviso ya respondido.
+// Inicio también guarda `inicio-al-corriente-<tema>-<tamaño>.png`: el mes del
+// pago al SAT con su acuse pagado da la tarjeta compacta «Estás al corriente».
 // `movimientos` (solo móvil, 390 px, táctil): desliza con el dedo un aviso
 // ignorado en Movimientos, captura la fila abierta con «Eliminar», revisa que
 // un gasto no se desliza y elimina el aviso (también con el borrado fallando).
@@ -28,6 +30,7 @@ import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import { acuses, avisos, filas, preferencias, usuario } from './datos.mjs'
 import { SEMANAS_PASADAS, semanasFuturas } from '../../src/calendario.ts'
+import { dueMonth } from '../../src/inicio.ts'
 
 // Playwright viene preinstalado (NODE_PATH); ESM no lo resuelve, CommonJS sí.
 const { chromium } = createRequire(import.meta.url)('playwright')
@@ -128,6 +131,14 @@ const tamanos = { escritorio: { width: 1360, height: 900 }, movil: { width: 390,
 const hoy = new Date()
 const todas = filas(hoy)
 const lista = acuses(hoy)
+// El mes cuyo pago al SAT muestra Inicio y su acuse pagado (fecha y folio),
+// para la tarjeta compacta «Estás al corriente con el SAT».
+const hoyTexto = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}`
+const mesSat = dueMonth(hoyTexto)
+const conMesSatPagado = [
+  ...lista.filter((r) => r.month !== mesSat),
+  { ...lista[0], $id: 'acuse-demo-al-corriente', month: mesSat, dueDate: '', paidOn: hoyTexto.slice(0, 8) + '01' },
+]
 // Veces que la app guardó preferencias (PATCH /account/prefs); cada página
 // guarda su propia copia en `simular`, así que guardar funciona y no se cuela a otra captura.
 let guardados = 0
@@ -159,7 +170,9 @@ const FALLA_AVISOS = 'Falla simulada de avisos.'
 const FALLA_BORRADO = 'Falla simulada al eliminar el aviso.'
 
 // `fallarAvisos`: la lista de avisos (GET .../movimientos/rows) responde 500.
-async function simular(page, sesion, { fallarAvisos = false } = {}) {
+// `mesSatPagado`: el mes del pago al SAT de Inicio trae su acuse pagado.
+async function simular(page, sesion, { fallarAvisos = false, mesSatPagado = false } = {}) {
+  const deAcuses = mesSatPagado ? conMesSatPagado : lista
   let prefs = structuredClone(preferencias(hoy))
   // Avisos del celular en memoria por página: GET con consultas, POST y PATCH.
   const movs = structuredClone(avisos(hoy))
@@ -211,7 +224,7 @@ async function simular(page, sesion, { fallarAvisos = false } = {}) {
     }
     let m = ruta.match(/^\/tablesdb\/miconta\/tables\/(facturas|acuses)\/rows$/)
     if (m && req.method() === 'GET') {
-      const rows = consulta(req.url(), m[1] === 'facturas' ? todas : lista)
+      const rows = consulta(req.url(), m[1] === 'facturas' ? todas : deAcuses)
       return json(route, 200, { total: rows.length, rows })
     }
     m = ruta.match(/^\/tablesdb\/miconta\/tables\/movimientos\/rows(?:\/([^/]+))?$/)
@@ -1090,6 +1103,50 @@ async function revisarFallas(vistasFalla) {
   }
 }
 
+// Inicio con el mes del pago al SAT ya pagado: la tarjeta compacta «Estás al
+// corriente con el SAT» en lugar de la grande, sin desbordes.
+async function revisarAlCorriente() {
+  for (const tema of temas) {
+    for (const [tam, viewport] of Object.entries(tamanos)) {
+      const ctx = await navegador.newContext({ viewport, deviceScaleFactor: 1, colorScheme: tema === 'claro' ? 'light' : 'dark', locale: 'es-MX' })
+      const page = await ctx.newPage()
+      const problemas = []
+      page.on('console', (m) => {
+        if (m.type() === 'error') problemas.push(`console.error: ${m.text()}`)
+        else if (/content security policy/i.test(m.text())) problemas.push(`CSP: ${m.text()}`)
+      })
+      page.on('pageerror', (e) => problemas.push(`pageerror: ${e.message}`))
+      await simular(page, true, { mesSatPagado: true })
+      const archivo = join(salida, `inicio-al-corriente-${tema}-${tam}.png`)
+      try {
+        await abrir(page, 'inicio')
+        const tarjeta = page.locator('section.sat-al-corriente')
+        const vista = await tarjeta.waitFor({ timeout: 8000 }).then(() => true, () => false)
+        if (!vista) problemas.push('no apareció «Estás al corriente con el SAT» con el mes pagado')
+        else {
+          const texto = (await tarjeta.innerText()).replace(/\s+/g, ' ')
+          if (!/Estás al corriente con el SAT/.test(texto) || !/pagado el/.test(texto)) problemas.push('la tarjeta compacta no dice el mes pagado: ' + texto)
+          if (!(await tarjeta.getByRole('button', { name: 'Ver cierre' }).count())) problemas.push('la tarjeta compacta no tiene «Ver cierre»')
+          const alto = (await tarjeta.boundingBox())?.height ?? 0
+          if (alto > 160) problemas.push(`la tarjeta compacta mide ${Math.round(alto)}px de alto`)
+        }
+        if (await page.locator('.hero-pago').count()) problemas.push('con el mes pagado sigue la tarjeta grande del SAT')
+        await page.waitForLoadState('networkidle').catch(() => {})
+        await page.waitForTimeout(300)
+        await revisarDesborde(page, problemas)
+        await page.screenshot({ path: archivo })
+      } catch (e) {
+        problemas.push('no se pudo revisar: ' + String(e.message).split('\n')[0])
+      }
+      if (problemas.length) {
+        fallos++
+        console.error(`FALLO inicio-al-corriente-${tema}-${tam}:\n  ${problemas.join('\n  ')}`)
+      } else console.log(`ok ${archivo}`)
+      await ctx.close()
+    }
+  }
+}
+
 // El enlace `?pendiente=`: el formulario del aviso queda enfocado y destacado,
 // o sale «Ese movimiento ya está registrado.»; en los dos casos la URL se limpia.
 async function revisarPendiente(page, vista, problemas) {
@@ -1150,7 +1207,8 @@ async function cifras(page) {
   await abrir(page, 'inicio')
   resultado.inicio = await estable(page, () => page.evaluate((patron) => {
     const raiz = document.querySelector('.inicio')
-    const hero = raiz?.querySelector('.hero-pago')
+    // La tarjeta del SAT, grande o compacta («Estás al corriente con el SAT»).
+    const hero = raiz?.querySelector('section[aria-labelledby="pago-titulo"]')
     if (!raiz || !hero || new RegExp(patron).test(hero.innerText) || [...raiz.querySelectorAll('.card.stat')].some((c) => new RegExp(patron).test(c.innerText))) return null
     return {
       proximoPago: hero.innerText.trim().split('\n').map((t) => t.trim()).filter(Boolean),
@@ -1284,6 +1342,9 @@ try {
         }
         if (vista.startsWith('pendiente')) await revisarPendiente(page, vista, problemas)
         if (vista === 'finanzas' || vista === 'inicio') await revisarPorPagar(page, vista, problemas)
+        // Sin acuse del mes del pago (desde el día 18, el mes en curso con monto), la tarjeta grande.
+        if (vista === 'inicio' && !lista.some((r) => r.month === mesSat) && !(await page.locator('.hero-pago').count()))
+          problemas.push('sin acuse del mes del pago al SAT no aparece la tarjeta grande')
         const archivo = join(salida, `${vista}-${tema}-${tam}.png`)
         // Finanzas y Configuración van siempre en página completa (las secciones
         // de token están al final de Configuración).
@@ -1332,6 +1393,7 @@ try {
     }
   }
   if (elegidas.includes('movimientos')) fallos += await revisarDeslizar()
+  if (elegidas.includes('inicio')) await revisarAlCorriente()
   const vistasFalla = elegidas.filter((v) => ['inicio', 'finanzas', 'configuracion'].includes(v))
   if (vistasFalla.length) await revisarFallas(vistasFalla)
 } finally {

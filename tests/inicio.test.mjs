@@ -2,7 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   daysLeft,
+  favorSiguiente,
   fechaLarga,
+  formaPagoSat,
   dueLabel,
   dueMonth,
   lastMonths,
@@ -259,4 +261,58 @@ test('mesMenos cruza años', () => {
 
 test('fechaLarga da el día de la semana sin coma', () => {
   assert.equal(fechaLarga('2026-12-17'), 'jueves 17 de diciembre de 2026')
+})
+
+// Resumen mínimo de `saldoSummary` para decidir la forma de la tarjeta del SAT.
+const resumen = (o = {}) => ({
+  total: 125000000n,
+  paid: false,
+  paidIncomplete: false,
+  declared: false,
+  ...o,
+})
+const RESICO = 'Configura tu régimen RESICO (626) para calcular el ISR'
+const forma = (o = {}) =>
+  formaPagoSat({ reason: null, beforeAlta: false, left: 20, summary: resumen(), ...o })
+
+test('tarjeta del SAT: pagada (con fecha y folio) es «al corriente»', () => {
+  assert.equal(forma({ summary: resumen({ paid: true, declared: true }) }), 'alCorriente')
+  // Pagada aunque ya pasó la fecha límite.
+  assert.equal(forma({ left: -3, summary: resumen({ paid: true, declared: true }) }), 'alCorriente')
+})
+
+test('tarjeta del SAT: pagada sin fecha o folio sigue grande', () => {
+  assert.equal(forma({ summary: resumen({ paidIncomplete: true, declared: true }) }), 'grande')
+  assert.equal(
+    forma({ summary: resumen({ total: 0n, paidIncomplete: true, declared: true }) }),
+    'grande',
+  )
+})
+
+test('tarjeta del SAT: $0 por pagar es «al corriente» si no ha vencido o ya se declaró', () => {
+  assert.equal(forma({ summary: resumen({ total: 0n }) }), 'alCorriente')
+  assert.equal(forma({ left: 0, summary: resumen({ total: 0n }) }), 'alCorriente')
+  // Vencido sin acuse: falta presentar la declaración en ceros.
+  assert.equal(forma({ left: -1, summary: resumen({ total: 0n }) }), 'grande')
+  assert.equal(forma({ left: -1, summary: resumen({ total: 0n, declared: true }) }), 'alCorriente')
+})
+
+test('tarjeta del SAT: algo por pagar, pendiente, cargando, error o antes del alta es grande', () => {
+  assert.equal(forma(), 'grande')
+  assert.equal(forma({ summary: resumen({ total: null }) }), 'grande')
+  assert.equal(forma({ reason: 'Calculando…', summary: resumen({ total: 0n }) }), 'grande')
+  assert.equal(forma({ reason: 'No se pudo calcular', summary: resumen({ total: 0n }) }), 'grande')
+  assert.equal(forma({ reason: RESICO, summary: resumen({ total: 0n }) }), 'grande')
+  assert.equal(
+    forma({ beforeAlta: true, reason: 'antes', summary: resumen({ paid: true }) }),
+    'grande',
+  )
+})
+test('favorSiguiente toma solo el IVA a favor para el mes siguiente', () => {
+  assert.equal(
+    favorSiguiente(['IVA a favor para enero $1,234.56 MXN', 'ISR $0.00 MXN', 'provisional']),
+    'IVA a favor para enero $1,234.56 MXN',
+  )
+  assert.equal(favorSiguiente(['IVA $800.00 MXN', 'saldo a favor de noviembre $10.00 MXN']), null)
+  assert.equal(favorSiguiente([]), null)
 })
