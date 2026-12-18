@@ -1401,22 +1401,28 @@ th {
    insignia siempre lleva texto (nunca solo color) y la cuenta, una franja a la
    izquierda. Los colores de la insignia son los mismos en claro y en oscuro;
    --banco-ink contrasta al menos 4.5:1 con --banco (tests/bancos.test.mjs).
-   Hey y Klar son negros: en oscuro llevan un borde claro (--banco-borde). */
+   --banco-borde (franja y borde de la insignia) es un tono del mismo color que
+   contrasta al menos 3:1 con la tarjeta y el fondo en cada tema (Hey y Klar,
+   negros, llevan un borde claro en oscuro; BBVA sigue más clara que Banamex). */
 [data-banco='nu'] {
   --banco: #820ad1;
   --banco-ink: #ffffff;
+  --banco-borde: light-dark(#820ad1, #a855f7);
 }
 [data-banco='bbva'] {
   --banco: #1973b8;
   --banco-ink: #ffffff;
+  --banco-borde: light-dark(#1973b8, #5aa9e8);
 }
 [data-banco='mp'] {
   --banco: #00a6e2;
   --banco-ink: #111111;
+  --banco-borde: light-dark(#0083b3, #00a6e2);
 }
 [data-banco='banamex'] {
   --banco: #002d72;
   --banco-ink: #ffffff;
+  --banco-borde: light-dark(#002d72, #3f6fd8);
 }
 [data-banco='santander'] {
   --banco: #ec0000;
@@ -1433,14 +1439,17 @@ th {
 [data-banco='azteca'] {
   --banco: #00a650;
   --banco-ink: #111111;
+  --banco-borde: light-dark(#008a43, #00a650);
 }
 [data-banco='bienestar'] {
   --banco: #9f2241;
   --banco-ink: #ffffff;
+  --banco-borde: light-dark(#9f2241, #d3486c);
 }
 [data-banco='spin'] {
   --banco: #ffcd00;
   --banco-ink: #111111;
+  --banco-borde: light-dark(#8f7400, #ffcd00);
 }
 [data-banco='hey'] {
   --banco: #111111;
@@ -1450,6 +1459,7 @@ th {
 [data-banco='stori'] {
   --banco: #00b2a9;
   --banco-ink: #111111;
+  --banco-borde: light-dark(#00857e, #00b2a9);
 }
 [data-banco='klar'] {
   --banco: #1a1a1a;
@@ -1463,15 +1473,33 @@ th {
 [data-banco='inbursa'] {
   --banco: #0b3b8c;
   --banco-ink: #ffffff;
+  --banco-borde: light-dark(#0b3b8c, #4572d6);
 }
 [data-banco='scotiabank'] {
   --banco: #ec111a;
   --banco-ink: #ffffff;
 }
 @supports not (color: light-dark(#000, #fff)) {
+  [data-banco='nu'],
+  [data-banco='bbva'],
+  [data-banco='banamex'],
+  [data-banco='bienestar'],
   [data-banco='hey'],
-  [data-banco='klar'] {
+  [data-banco='klar'],
+  [data-banco='inbursa'] {
     --banco-borde: var(--banco);
+  }
+  [data-banco='mp'] {
+    --banco-borde: #0083b3;
+  }
+  [data-banco='azteca'] {
+    --banco-borde: #008a43;
+  }
+  [data-banco='spin'] {
+    --banco-borde: #8f7400;
+  }
+  [data-banco='stori'] {
+    --banco-borde: #00857e;
   }
 }
 .banco-insignia {

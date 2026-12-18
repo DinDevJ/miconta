@@ -561,20 +561,20 @@ var BANCOS = {
   scotiabank: { insignia: "Scotia", nombre: "Scotiabank" }
 };
 function bancoDe2(institucion) {
-  const i = ` ${normalizarTexto(institucion).replace(/[^a-z0-9]+/g, " ")} `;
+  const i = ` ${normalizarTexto(institucion).replace(/[^a-z0-9]+/g, " ")} `.replace(/(?<= [a-z]) (?=[a-z] )/g, "");
   const junto = i.replace(/ /g, "");
   const palabra = (...ps) => ps.some((p) => i.includes(` ${p} `));
   if (palabra("nu") || junto.includes("nubank")) return "nu";
-  if (palabra("bbva", "bancomer")) return "bbva";
-  if (junto.includes("mercadopago")) return "mp";
+  if (junto.includes("bbva") || palabra("bancomer")) return "bbva";
+  if (junto.includes("mercadopago") || palabra("mp")) return "mp";
   if (junto.includes("banamex") || palabra("banco nacional de mexico")) return "banamex";
   if (junto.includes("santander")) return "santander";
   if (junto.includes("banorte")) return "banorte";
-  if (palabra("hsbc")) return "hsbc";
-  if (palabra("azteca")) return "azteca";
-  if (palabra("bienestar")) return "bienestar";
-  if (palabra("spin")) return "spin";
-  if (palabra("hey")) return "hey";
+  if (junto.includes("hsbc")) return "hsbc";
+  if (palabra("azteca") || junto.includes("bancoazteca")) return "azteca";
+  if (palabra("bienestar") || junto.includes("bancodelbienestar")) return "bienestar";
+  if (palabra("spin") || junto.includes("spinbyoxxo")) return "spin";
+  if (palabra("hey") || junto.includes("heybanco")) return "hey";
   if (palabra("stori")) return "stori";
   if (palabra("klar")) return "klar";
   if (palabra("didi")) return "didi";

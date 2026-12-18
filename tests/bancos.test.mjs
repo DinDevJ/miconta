@@ -32,6 +32,26 @@ test('bancoDe reconoce cada banco por sus nombres comunes, sin importar mayúscu
     assert.equal(bancoDe(nombre), null, nombre)
 })
 
+test('bancoDe reconoce la insignia que muestra la app, siglas con puntos y nombres juntos', () => {
+  const casos = {
+    // «MP» es la insignia de Mercado Pago: si el dueño la teclea, es Mercado Pago.
+    mp: ['MP', 'mp', 'M.P.', 'Tarjeta MP'],
+    bbva: ['B.B.V.A.', 'BBVABancomer'],
+    hsbc: ['H.S.B.C.', 'HSBCMexico'],
+    hey: ['HeyBanco', 'heybanco'],
+    azteca: ['bancoazteca', 'BancoAzteca'],
+    bienestar: ['BancoDelBienestar', 'bancodelbienestar'],
+    spin: ['SpinByOxxo', 'spinbyoxxo'],
+  }
+  for (const [clave, nombres] of Object.entries(casos))
+    for (const nombre of nombres) assert.equal(bancoDe(nombre), clave, nombre)
+  // «mp» solo como palabra completa.
+  for (const nombre of ['Campo', 'Empresa', 'Tiempo']) assert.equal(bancoDe(nombre), null, nombre)
+  const t = (institucion) => bancoTarjeta({ id: 'a', nombre: 'A', institucion, tipo: 'tarjeta', saldos: [] })
+  assert.equal(t('MP'), 'Mercado Pago')
+  assert.equal(t('B.B.V.A.'), 'BBVA')
+})
+
 test('bancoTarjeta reutiliza bancoDe y solo da los bancos con avisos', () => {
   const t = (institucion) => bancoTarjeta({ id: 'a', nombre: 'A', institucion, tipo: 'tarjeta', saldos: [] })
   assert.equal(t('Nubank'), 'Nu')
@@ -113,5 +133,54 @@ test('style.css define el color de cada banco y su texto contrasta al menos 4.5:
     assert.equal(fondo, color, clave)
     assert.ok(tinta, `falta --banco-ink de ${clave}`)
     assert.ok(contraste(fondo, tinta) >= 4.5, `${clave}: ${contraste(fondo, tinta).toFixed(2)}`)
+  }
+})
+
+// La franja de la cuenta (--banco-borde, o --banco si no hay) se distingue de
+// la tarjeta y del fondo al menos 3:1 (WCAG 1.4.11) en claro y en oscuro, para
+// reconocer el banco de un vistazo (la insignia sigue llevando el texto). BBVA
+// es el azul clarito y Banamex el más oscuro en los dos temas.
+const SUPERFICIES = { claro: ['#ffffff', '#f4f5f9'], oscuro: ['#141925', '#0b0e17'] }
+const franjas = (css) => {
+  const res = {}
+  for (const clave of Object.keys(BANCOS)) {
+    const regla = new RegExp(`\\[data-banco='${clave}'\\]\\s*\\{([^}]*)\\}`).exec(css)[1]
+    const fondo = /--banco:\s*(#[0-9a-f]{6})/i.exec(regla)[1].toLowerCase()
+    const borde = /--banco-borde:\s*light-dark\(\s*(#[0-9a-f]{6})\s*,\s*(#[0-9a-f]{6})\s*\)/i.exec(regla)
+    res[clave] = borde
+      ? { claro: borde[1].toLowerCase(), oscuro: borde[2].toLowerCase() }
+      : { claro: fondo, oscuro: fondo }
+  }
+  return res
+}
+
+test('style.css: la franja de cada banco contrasta al menos 3:1 con la tarjeta y el fondo, en claro y en oscuro', () => {
+  const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8')
+  const f = franjas(css)
+  for (const [clave, temas] of Object.entries(f))
+    for (const [tema, superficies] of Object.entries(SUPERFICIES))
+      for (const s of superficies)
+        assert.ok(contraste(temas[tema], s) >= 3, `${clave} ${tema} sobre ${s}: ${contraste(temas[tema], s).toFixed(2)}`)
+  for (const tema of Object.keys(SUPERFICIES))
+    assert.ok(luminancia(f.bbva[tema]) > luminancia(f.banamex[tema]), `BBVA más claro que Banamex en ${tema}`)
+})
+
+test('style.css: sin light-dark() la franja usa el color del tema claro', () => {
+  const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8')
+  const f = franjas(css)
+  const respaldo = /@supports not \(color: light-dark\(#000, #fff\)\) \{\s*(\[data-banco[\s\S]*?)\n\}/.exec(
+    css.slice(css.indexOf("[data-banco='nu']")),
+  )
+  assert.ok(respaldo, 'falta el respaldo sin light-dark() de las franjas')
+  for (const [clave, temas] of Object.entries(f)) {
+    const regla = new RegExp(`\\[data-banco='${clave}'\\]\\s*\\{([^}]*)\\}`).exec(css)[1]
+    if (!/light-dark/.test(regla)) continue
+    // El respaldo de esta clave: su propio color claro, o var(--banco) si coincide con él.
+    const fondo = /--banco:\s*(#[0-9a-f]{6})/i.exec(regla)[1].toLowerCase()
+    const propio = new RegExp(`\\[data-banco='${clave}'\\][^{]*\\{\\s*--banco-borde:\\s*([^;]+);`).exec(respaldo[1])
+    const enGrupo = new RegExp(`\\[data-banco='${clave}'\\][^{]*\\{\\s*--banco-borde:\\s*var\\(--banco\\)`).test(respaldo[1])
+    assert.ok(propio, `${clave} sin respaldo`)
+    const valor = propio[1].trim().toLowerCase()
+    assert.ok(valor === temas.claro || (enGrupo && fondo === temas.claro), `${clave}: ${valor}`)
   }
 })
