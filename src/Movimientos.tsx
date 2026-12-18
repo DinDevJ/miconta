@@ -21,6 +21,8 @@ import {
 } from './movimientos'
 import type { Settings } from './settings'
 import type { Cuenta } from './finanzas'
+import { cajitasNu } from './cajitas'
+import { RespuestaCajita } from './PendientesCajita'
 import { cuentaDelMovimiento, pagosDeTarjeta } from './tarjetas'
 import { useMovimientos } from './useMovimientos'
 
@@ -66,18 +68,22 @@ const resumenTexto = (m: Movimiento) => {
 function MovimientoDialog({
   m,
   aviso,
+  cajitas,
   close,
   guardado,
   reglaGuardada,
 }: {
   m: Movimiento
   aviso: Aviso
+  cajitas: Cuenta[]
   close: () => void
   guardado: () => void
   reglaGuardada: (s: Settings) => void
 }) {
   const previa = aviso.payload.correccion
   const esCajita = m.clase === 'cajita'
+  // Un aviso de cajita sin ignorar: aquí se contesta o corrige su monto.
+  const pideMonto = esCajita && m.tipo === 'cajita'
   const [tipo, setTipo] = useState<TipoMov>(m.tipo),
     [categoria, setCategoria] = useState(m.categoria),
     [nota, setNota] = useState(m.nota),
@@ -89,7 +95,8 @@ function MovimientoDialog({
 
   async function guardar(e: FormEvent) {
     e.preventDefault()
-    // Un aviso de cajita solo ofrece Ignorar (y la nota): sin tipo, categoría ni regla.
+    // Un aviso de cajita solo guarda la nota (ignorarlo es «No era de mis
+    // cajitas»): sin tipo, categoría ni regla.
     const nuevaRegla: Regla | null = regla && !esCajita
       ? { texto: clave, tipo, ...(categoria ? { categoria } : {}) }
       : null
@@ -97,11 +104,7 @@ function MovimientoDialog({
     if (problema) return setError(problema)
     // Only what the user changed (or had already corrected) is saved, so an
     // untouched field keeps following the rules; "Sin categoría" is saved too.
-    const c: Correccion = correccionDe(m, previa, {
-      tipo: esCajita ? 'ignorado' : tipo,
-      categoria,
-      nota,
-    })
+    const c: Correccion = correccionDe(m, previa, { tipo, categoria, nota })
     setBusy(true)
     setError('')
     try {
@@ -144,22 +147,38 @@ function MovimientoDialog({
   }
   return (
     <Modal title="Movimiento" close={close} locked={busy}>
+      <dl className="mov-datos">
+        <dt>Texto del aviso</dt>
+        <dd>{aviso.payload.texto || '—'}</dd>
+        {aviso.payload.titulo && (
+          <>
+            <dt>Título</dt>
+            <dd>{aviso.payload.titulo}</dd>
+          </>
+        )}
+        <dt>App</dt>
+        <dd>{aviso.payload.fuenteNombre || aviso.fuente}</dd>
+        <dt>Hora</dt>
+        <dd>{horaLegible(aviso)}</dd>
+      </dl>
+      {/* Dos formularios hermanos: el monto de la cajita y, abajo, la nota. */}
+      {pideMonto && (
+        <section className="mov-caja" aria-labelledby="mov-caja-titulo">
+          <RespuestaCajita
+            m={m}
+            aviso={aviso}
+            cajitas={cajitas}
+            cambio={guardado}
+            nota={nota}
+            ocupado={setBusy}
+            bloqueado={busy}
+            guardarTexto="Guardar monto"
+            encabezado={<h3 id="mov-caja-titulo">¿Cuánto y en cuál cajita?</h3>}
+          />
+        </section>
+      )}
       <form onSubmit={guardar}>
-        <fieldset disabled={busy} className="fin-form">
-          <dl className="mov-datos">
-            <dt>Texto del aviso</dt>
-            <dd>{aviso.payload.texto || '—'}</dd>
-            {aviso.payload.titulo && (
-              <>
-                <dt>Título</dt>
-                <dd>{aviso.payload.titulo}</dd>
-              </>
-            )}
-            <dt>App</dt>
-            <dd>{aviso.payload.fuenteNombre || aviso.fuente}</dd>
-            <dt>Hora</dt>
-            <dd>{horaLegible(aviso)}</dd>
-          </dl>
+        <fieldset disabled={busy} className={'fin-form' + (pideMonto ? ' mov-nota' : '')}>
           {!esCajita && (
             <div className="two">
               <label>
@@ -226,7 +245,7 @@ function MovimientoDialog({
             <button type="button" className="secondary" onClick={close}>
               Cancelar
             </button>
-            <button className="primary">{esCajita ? 'Ignorar' : 'Guardar'}</button>
+            <button className="primary">{esCajita ? 'Guardar nota' : 'Guardar'}</button>
           </div>
         </fieldset>
       </form>
@@ -353,6 +372,7 @@ export function Movimientos({
         <MovimientoDialog
           m={actual}
           aviso={aviso}
+          cajitas={cajitasNu({ cuentas })}
           close={() => setAbierto(null)}
           guardado={() => {
             setAbierto(null)

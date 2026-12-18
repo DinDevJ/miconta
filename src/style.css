@@ -3294,6 +3294,28 @@ dialog .modal-head h2 {
 .fin-list > li:first-child .pend-caja {
   border-top: 0;
 }
+/* El monto de una cajita en el detalle del aviso (Movimientos): su fila de
+   botones va en línea, no pegada al pie del diálogo como la de la nota. */
+.mov-caja {
+  margin-top: 8px;
+}
+.mov-caja h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.mov-caja .pend-caja > p {
+  margin: 0;
+}
+.modal-body .mov-caja .actions {
+  position: static;
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+.fin-form.mov-nota {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
 /* Compras a meses */
 .msi-lista {
   list-style: none;

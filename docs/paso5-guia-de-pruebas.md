@@ -181,6 +181,8 @@ Después de publicar, **recarga miconta** (cierra y abre la pestaña) para tomar
    - [ ] Cada aviso aparece en **Pendientes** (no en Gastos ni Ingresos).
    - [ ] Teclea el monto y la cajita y guarda: el saldo estimado se mueve. **«Ya está en mi saldo»** lo quita sin moverlo; **«No era de mis cajitas»** lo ignora.
    - [ ] Un aviso anterior a tu último saldo capturado, o del mismo día, no aparece como pendiente: ese saldo ya lo incluye. Si capturas tu saldo hoy y luego mueves dinero hoy mismo, el aviso no saldrá; pruébalo con un saldo capturado un día antes.
+   - [ ] El monto no solo se pone en Pendientes: en **Movimientos**, toca el aviso («Cajita · falta monto») y usa **«¿Cuánto y en cuál cajita?»** › **«Guardar monto»**, aunque no sea pendiente. El chip pasa a «Cajita» con el monto. Si el aviso es de antes de tu último saldo de esa cajita (o del mismo día), te avisa que el monto queda solo como registro.
+   - [ ] Para corregir un monto ya puesto, abre el aviso: dice «Ya registrado: $X en <cajita>» con el monto y la cajita precargados; guardar de nuevo lo reemplaza.
 5. **Chips**: todo saldo calculado dice **estimado**, **desactualizado** o **capturado**; un retiro mayor que el saldo deja $0 y «desactualizado».
 6. **Consejero**: `/resumen` y las alertas mencionan «Debo en total» y los movimientos de cajita sin registrar.
 

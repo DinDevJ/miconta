@@ -409,6 +409,58 @@ async function revisarCorreccion(page, estado, problemas) {
   }
 }
 
+// El monto de un aviso de cajita se contesta o corrige desde su detalle en
+// Movimientos: uno ya contestado (mes anterior, anterior al último saldo de la
+// cajita) y uno sin contestar, que se contesta y deja de decir «falta monto».
+// Captura el diálogo de cada uno en `<base>-contestado.png` y `<base>-sin-contestar.png`.
+async function revisarCajita(page, estado, base, problemas) {
+  const seccion = page.locator('section[aria-labelledby="fin-movimientos"]')
+  const dialogo = page.getByRole('dialog', { name: 'Movimiento' })
+  const revisarDialogo = async (nombre) => {
+    await dialogo.waitFor({ timeout: 5000 })
+    if (!(await dialogo.getByRole('heading', { name: '¿Cuánto y en cuál cajita?' }).count()))
+      problemas.push(`el detalle del aviso de cajita ${nombre} no pregunta «¿Cuánto y en cuál cajita?»`)
+    if (await dialogo.locator('form form').count()) problemas.push(`el detalle del aviso de cajita ${nombre} tiene un formulario dentro de otro`)
+    if (!(await dialogo.getByRole('button', { name: 'Guardar nota' }).count())) problemas.push(`el detalle del aviso de cajita ${nombre} no ofrece «Guardar nota»`)
+    await page.waitForTimeout(200)
+    await dialogo.screenshot({ path: `${base}-${nombre.replace(/ /g, '-')}.png` })
+  }
+  try {
+    // Ya contestado: $300.00 en Fondo de emergencia, en el mes anterior.
+    await seccion.getByRole('button', { name: 'Mes anterior' }).click({ timeout: 5000 })
+    const contestado = seccion.locator('.mov-row').filter({ has: page.locator('.chip', { hasText: /^Cajita$/ }) }).filter({ hasText: '$300.00' })
+    await contestado.first().click({ timeout: 5000 })
+    await revisarDialogo('contestado')
+    const texto = await dialogo.innerText()
+    for (const t of ['Ya registrado: $300.00 MXN en Fondo de emergencia', 'tu saldo ya lo incluye: el monto queda solo como registro'])
+      if (!texto.includes(t)) problemas.push(`el detalle del aviso de cajita contestado no dice «${t}»`)
+    const monto = await dialogo.locator('label', { hasText: /^Monto/ }).locator('input').inputValue({ timeout: 4000 })
+    if (monto !== '300.00') problemas.push(`el detalle del aviso de cajita contestado precarga el monto «${monto}» (se esperaba «300.00»)`)
+    const caja = await dialogo.locator('label', { hasText: /^Cajita/ }).locator('select').inputValue({ timeout: 4000 })
+    if (caja !== 'cajita-demo') problemas.push(`el detalle del aviso de cajita contestado precarga la cajita «${caja}»`)
+    await dialogo.getByRole('button', { name: 'Cancelar' }).click()
+    await dialogo.waitFor({ state: 'hidden', timeout: 5000 })
+    await seccion.getByRole('button', { name: 'Mes siguiente' }).click({ timeout: 5000 })
+    // Sin contestar: se contesta desde el detalle.
+    const falta = seccion.locator('.mov-row').filter({ has: page.locator('.chip', { hasText: 'Cajita · falta monto' }) })
+    await falta.first().click({ timeout: 5000 })
+    await revisarDialogo('sin contestar')
+    if ((await dialogo.innerText()).includes('Ya registrado')) problemas.push('el detalle del aviso de cajita sin contestar dice «Ya registrado»')
+    const antes = estado.patchesMovimientos
+    await dialogo.locator('label', { hasText: /^Monto/ }).locator('input').fill('1,250.75')
+    await dialogo.getByRole('button', { name: 'Guardar monto' }).click()
+    await dialogo.waitFor({ state: 'hidden', timeout: 5000 })
+    if (estado.patchesMovimientos === antes) problemas.push('contestar el monto de una cajita no llamó a PATCH .../movimientos/rows')
+    await seccion.locator('.mov-row').filter({ hasText: '$1,250.75' }).filter({ has: page.locator('.chip', { hasText: /^Cajita$/ }) }).first().waitFor({ timeout: 5000 })
+    if (await falta.count()) problemas.push('tras contestar el monto, el aviso de cajita sigue diciendo «falta monto»')
+    // La tarjeta Pendientes de arriba también se recarga y ya no lo pide.
+    const sigue = await page.locator('h2#fin-pendientes').waitFor({ state: 'detached', timeout: 5000 }).then(() => false, () => true)
+    if (sigue) problemas.push('tras contestar el monto desde Movimientos, Pendientes sigue mostrando el aviso')
+  } catch (e) {
+    problemas.push('no se pudo contestar el monto de una cajita desde Movimientos: ' + String(e.message).split('\n')[0])
+  }
+}
+
 // Configuración trae las dos secciones de token nuevas, cada una con su botón,
 // sus pasos y (avisos) el último aviso por banco con fecha larga; cada sección
 // se captura aparte en `configuracion-<tema>-<tamaño>-<sección>.png`.
@@ -674,6 +726,7 @@ try {
         if (vista === 'finanzas') await revisarTarjetaNueva(page, join(salida, `finanzas-tarjeta-${tema}-${tam}.png`), problemas)
         if (vista === 'finanzas') await revisarSaldos(page, join(salida, `finanzas-saldos-${tema}-${tam}.png`), problemas)
         if (vista === 'finanzas') await revisarMapa(page, estado, join(salida, `finanzas-mapa-${tema}-${tam}.png`), tam, problemas)
+        if (vista === 'finanzas') await revisarCajita(page, estado, join(salida, `finanzas-cajita-${tema}-${tam}`), problemas)
         // Gráficas del mes: en móvil están plegadas; hay que abrirlas y esperar a Recharts.
         if (vista === 'mensual') {
           const ver = page.getByRole('button', { name: 'Ver gráficas del mes' })

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cajitasNu, baseNu, pendientesCajita } from '../src/cajitas.ts'
+import { cajitasNu, baseNu, pendientesCajita, cajitaYaIncluida, registroCajita, montoEditable } from '../src/cajitas.ts'
 
 // Datos falsos: una cuenta Nu, una cajita suya y un apartado de otro banco.
 const saldo = (fecha, monto = '1000.00') => ({ mes: fecha.slice(0, 7), fecha, monto })
@@ -93,4 +93,42 @@ test('los pendientes van del más reciente al más viejo', () => {
   const f = finanzas({ cajita: [] })
   const movs = [mov('a', '2026-12-01'), mov('b', '2026-12-15'), mov('c', '2026-12-08', { direccion: 'salida' })]
   assert.deepEqual(fechas(pendientesCajita(movs, f, HOY)), ['2026-12-15', '2026-12-08', '2026-12-01'])
+})
+
+// Detalle de un aviso de cajita en Movimientos: contestar o corregir el monto.
+test('cajitaYaIncluida: el mismo día o antes de la base del último saldo de esa cajita', () => {
+  const caja = finanzas().cuentas[1] // saldo capturado el 2026-12-10
+  assert.equal(cajitaYaIncluida(mov('a', '2026-12-10'), caja, HOY), true)
+  assert.equal(cajitaYaIncluida(mov('a', '2026-12-03'), caja, HOY), true)
+  assert.equal(cajitaYaIncluida(mov('a', '2026-12-11'), caja, HOY), false)
+  // Sin saldo no hay nada que ya lo incluya.
+  assert.equal(cajitaYaIncluida(mov('a', '2026-12-03'), { ...caja, saldos: [] }, HOY), false)
+  // Una captura atrasada de noviembre cuenta hasta el último día de noviembre.
+  const atrasada = { ...caja, saldos: [{ mes: '2026-11', fecha: '2026-12-15', monto: '10.00' }] }
+  assert.equal(cajitaYaIncluida(mov('a', '2026-11-30'), atrasada, HOY), true)
+  assert.equal(cajitaYaIncluida(mov('a', '2026-12-01'), atrasada, HOY), false)
+  // Un saldo de un mes futuro no se usa antes de su mes.
+  const futuro = { ...caja, saldos: [saldo('2026-12-10'), { mes: '2027-01', fecha: '2027-01-02', monto: '5.00' }] }
+  assert.equal(cajitaYaIncluida(mov('a', '2026-12-20'), futuro, HOY), false)
+})
+
+test('registroCajita dice lo ya contestado, o nada si falta el monto', () => {
+  const cajitas = cajitasNu(finanzas())
+  assert.equal(registroCajita(mov('a', '2026-12-12'), cajitas), null)
+  assert.equal(
+    registroCajita(mov('a', '2026-12-12', { monto: 1_000_500_000n, cajita: 'c' }), cajitas),
+    'Ya registrado: $1,000.50 MXN en Cajita',
+  )
+  assert.equal(registroCajita(mov('a', '2026-12-12', { enSaldo: true }), cajitas), 'Ya registrado: ya estaba en tu saldo')
+  // La cajita contestada ya no está en Finanzas.
+  assert.equal(
+    registroCajita(mov('a', '2026-12-12', { monto: 50_000_000n, cajita: 'borrada' }), cajitas),
+    'Ya registrado: $50.00 MXN en una cajita que ya no está en Finanzas',
+  )
+})
+
+test('montoEditable deja el monto guardado listo para corregir', () => {
+  assert.equal(montoEditable(1_000_500_000n), '1000.50')
+  assert.equal(montoEditable(50_000_000n), '50.00')
+  assert.equal(montoEditable(70_000n), '0.07')
 })
