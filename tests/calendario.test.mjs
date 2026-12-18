@@ -182,19 +182,22 @@ test('marcasTarjetas: los cortes de cada tarjeta con corte y límite, aunque el 
   ]
   const sinPago = new Set(['b|2027-01-28'])
   const { cortes } = marcasTarjetas(cuentas, '2026-12-18', '2027-01-31', sinPago)
-  assert.deepEqual(cortes.get('2027-01-13'), ['Crédito Demo', 'Otra Demo'])
-  assert.deepEqual(cortes.get('2027-01-05'), ['Nueva Demo'])
+  assert.deepEqual(cortes.get('2027-01-13'), [
+    { nombre: 'Crédito Demo', limite: '2027-02-03' },
+    { nombre: 'Otra Demo', limite: '2027-01-28' },
+  ])
+  assert.deepEqual(cortes.get('2027-01-05'), [{ nombre: 'Nueva Demo', limite: '2027-01-25' }])
   // La tarjeta sin límite no se marca; el corte del 5 de diciembre ya pasó.
   assert.equal(cortes.size, 2)
 })
 
 test('marcasSat: fecha del acuse o el 17 del mes siguiente (aproximada)', () => {
   assert.deepEqual(marcasSat({ month: '2026-12', fechaAlta: '2026-05-01' }, '2026-12-18', '2027-01-24'), [
-    { fecha: '2027-01-17', aproximada: true },
+    { fecha: '2027-01-17', aproximada: true, ceros: false },
   ])
   const receipt = { dueDate: '2027-01-18', paid: false, paidOn: '', folio: '' }
   assert.deepEqual(marcasSat({ month: '2026-12', receipt, fechaAlta: '' }, '2026-12-18', '2027-01-24'), [
-    { fecha: '2027-01-18', aproximada: false },
+    { fecha: '2027-01-18', aproximada: false, ceros: false },
   ])
   // Marcado como pagado pero sin fecha y folio del banco: sigue por pagar.
   assert.equal(marcasSat({ month: '2026-12', receipt: { ...receipt, paid: true }, fechaAlta: '' }, '2026-12-18', '2027-01-24').length, 1)
@@ -209,13 +212,13 @@ test('marcasSat: sin marca si el acuse ya está pagado o el mes es anterior a la
 test('marcasSat: si caen dos días 17 en la ventana se marcan ambos', () => {
   // Hoy 14 de diciembre: se debe noviembre (17 dic) y luego diciembre (17 ene).
   assert.deepEqual(marcasSat({ month: '2026-11', fechaAlta: '' }, '2026-12-14', '2027-01-24'), [
-    { fecha: '2026-12-17', aproximada: true },
-    { fecha: '2027-01-17', aproximada: true },
+    { fecha: '2026-12-17', aproximada: true, ceros: false },
+    { fecha: '2027-01-17', aproximada: true, ceros: false },
   ])
   // El acuse pagado de noviembre no quita el 17 de enero, ni el alta en diciembre quita ese.
   const pagado = { dueDate: '2026-12-17', paid: true, paidOn: '2026-12-10', folio: '1' }
   assert.deepEqual(marcasSat({ month: '2026-11', receipt: pagado, fechaAlta: '2026-12-01' }, '2026-12-14', '2027-01-24'), [
-    { fecha: '2027-01-17', aproximada: true },
+    { fecha: '2027-01-17', aproximada: true, ceros: false },
   ])
 })
 
@@ -293,6 +296,25 @@ test('calendario: hoy con gasto y pago a la vez', () => {
   assert.deepEqual(lineasDia(dia(cal, '2027-01-18')), ['Pago al SAT'])
 })
 
+test('calendario: el mes en curso en $0 dice «Declaración al SAT (por ahora $0)»; con monto, «Pago al SAT»', () => {
+  const ceros = calendario(base({ sat: { month: '2026-12', total: 0n, fechaAlta: '' } }))
+  assert.deepEqual(lineasDia(dia(ceros, '2027-01-17')), [
+    'Declaración al SAT (por ahora $0) (si es inhábil, el siguiente día hábil)',
+  ])
+  const conMonto = calendario(base({ sat: { month: '2026-12', total: 5n * M, fechaAlta: '' } }))
+  assert.deepEqual(lineasDia(dia(conMonto, '2027-01-17')), ['Pago al SAT (si es inhábil, el siguiente día hábil)'])
+  // Dos pagos el mismo día: «A y B».
+  const dos = calendario(
+    base({
+      cuentas: [
+        tarjeta('a', { nombre: 'Una Demo', corte: 13, limite: 3 }),
+        tarjeta('b', { nombre: 'Otra Demo', corte: 13, limite: 3 }),
+      ],
+    }),
+  )
+  assert.equal(lineasDia(dia(dos, '2027-01-03'))[0], 'Toca pagar: Una Demo y Otra Demo')
+})
+
 test('calendario: el día de corte se marca y lo dice; con pago el mismo día salen los dos', () => {
   const cal = calendario(
     base({
@@ -306,12 +328,19 @@ test('calendario: el día de corte se marca y lo dice; con pago el mismo día sa
     }),
   )
   const trece = dia(cal, '2027-01-13')
-  assert.deepEqual(trece.cortes, ['Crédito BBVA', 'Otra Demo'])
+  assert.deepEqual(trece.cortes.map((c) => c.nombre), ['Crédito BBVA', 'Otra Demo'])
   assert.deepEqual(trece.pagos, ['Tercera Demo'])
-  assert.deepEqual(lineasDia(trece), ['Toca pagar: Tercera Demo', 'Corte: Crédito BBVA y Otra Demo'])
-  assert.deepEqual(lineasDia(dia(cal, '2027-01-03')), ['Toca pagar: Crédito BBVA', 'Corte: Tercera Demo'])
+  // Cada corte dice su fecha límite, aunque caiga fuera de la rejilla.
+  assert.deepEqual(lineasDia(trece), [
+    'Toca pagar: Tercera Demo',
+    'Corte: Crédito BBVA (pago límite 3 feb); Otra Demo (pago límite 28 ene)',
+  ])
+  assert.deepEqual(lineasDia(dia(cal, '2027-01-03')), [
+    'Toca pagar: Crédito BBVA',
+    'Corte: Tercera Demo (pago límite 13 ene)',
+  ])
   // Corte 31 en enero; ninguno en diciembre, antes del primer corte.
-  assert.deepEqual(dia(cal, '2027-01-31').cortes, ['Nueva Demo'])
+  assert.deepEqual(dia(cal, '2027-01-31').cortes, [{ nombre: 'Nueva Demo', limite: '2027-02-20' }])
   assert.deepEqual(dia(cal, '2026-12-31').cortes, [])
   // Las marcas son de hoy en adelante.
   assert.deepEqual(dia(cal, '2026-12-13').cortes, [])
@@ -325,7 +354,7 @@ test('lineasDia: tres cortes el mismo día', () => {
       cuentas: ['A', 'B', 'C'].map((x) => tarjeta(x, { nombre: 'Tarjeta ' + x, corte: 13, limite: 3 })),
     }),
   )
-  assert.deepEqual(lineasDia(dia(cal, '2027-01-13')), ['Corte: Tarjeta A, Tarjeta B y Tarjeta C'])
+  assert.deepEqual(lineasDia(dia(cal, '2027-01-13')), ['Corte: Tarjeta A, Tarjeta B y Tarjeta C (pago límite 3 feb)'])
 })
 
 test('calendario: etiquetas de mes por columna', () => {
@@ -412,16 +441,16 @@ test('marcasSat: sin marca del mes por pagar si no hay nada que pagar o no hay d
   assert.deepEqual(marcasSat({ month: '2026-12', fechaAlta: '', total: 0n, motivo: null }, '2027-01-02', '2027-02-07', '2027-01-02'), [])
   // Con algo que pagar sí.
   assert.deepEqual(marcasSat({ month: '2026-12', fechaAlta: '', total: 10n * M, motivo: null }, '2027-01-02', '2027-02-07', '2027-01-02'), [
-    { fecha: '2027-01-17', aproximada: true },
+    { fecha: '2027-01-17', aproximada: true, ceros: false },
   ])
   // Sin datos del mes: sin marca.
   assert.deepEqual(marcasSat({ month: '2026-12', fechaAlta: '', total: null, motivo: 'No hay datos para este mes.' }, '2027-01-02', '2027-02-07', '2027-01-02'), [])
-  // En el mes en curso, $0 hasta ahora todavía puede subir: se marca.
+  // En el mes en curso, $0 hasta ahora todavía puede subir: se marca, como declaración en ceros.
   assert.deepEqual(marcasSat({ month: '2026-12', fechaAlta: '', total: 0n, motivo: null }, '2026-12-18', '2027-01-24', '2026-12-18'), [
-    { fecha: '2027-01-17', aproximada: true },
+    { fecha: '2027-01-17', aproximada: true, ceros: true },
   ])
   // El mes siguiente (aproximado) se queda aunque el actual no tenga nada.
   assert.deepEqual(marcasSat({ month: '2026-11', fechaAlta: '', total: 0n, motivo: null }, '2026-12-14', '2027-01-24', '2026-12-14'), [
-    { fecha: '2027-01-17', aproximada: true },
+    { fecha: '2027-01-17', aproximada: true, ceros: false },
   ])
 })

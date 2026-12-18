@@ -946,7 +946,7 @@ function CalendarioCard({
   return (
     <section className="card fin-wide" aria-labelledby="fin-calendario">
       <h2 id="fin-calendario">Tus gastos por día</h2>
-      <p className="sub">Un año de gastos de los avisos del celular y los pagos que vienen</p>
+      <p className="sub">Un año de gastos de los avisos del celular, los pagos que vienen y los cortes de tus tarjetas</p>
       {state !== 'listo' ? (
         <EstadoAvisos state={state} mensaje={carga.mensaje} />
       ) : (

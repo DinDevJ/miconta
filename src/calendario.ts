@@ -1,13 +1,13 @@
 // Calendario de gastos tipo GitHub (Finanzas, «Tus gastos por día»): un año de
 // días coloreados por lo gastado según los avisos del celular, más los
-// próximos pagos de tarjetas y del SAT. Puro y probado; fechas AAAA-MM-DD en
+// próximos pagos de tarjetas y del SAT y los días de corte de las tarjetas. Puro y probado; fechas AAAA-MM-DD en
 // UTC, montos en millonésimas `bigint`.
 import type { Receipt } from './api.ts'
 import type { Cuenta } from './finanzas.ts'
 import { aCentavos, satPagado } from './flujo.ts'
 import { antesDeAlta, defaultDue, fechaLarga, fullDate } from './inicio.ts'
 import type { Movimiento } from './movimientos.ts'
-import { cortesEntre, fechasLimiteEntre } from './tarjetas.ts'
+import { cortesEntre, fechasLimiteEntre, limiteDelCorte } from './tarjetas.ts'
 
 export const SEMANAS_PASADAS = 53
 // Mínimo de semanas futuras; la rejilla se alarga hasta el fin del mes
@@ -85,7 +85,8 @@ export const periodosSinPago = (
 ) => new Set(pagos.filter((p) => p.monto === 0n && !p.sinDatos).map((p) => p.tarjeta.id + '|' + p.fechaLimite))
 
 // Las fechas límite (`marcas`) y los días de corte (`cortes`) de cada tarjeta
-// con día de corte y de pago entre `desde` y `hasta` (fecha → nombres). Las
+// con día de corte y de pago entre `desde` y `hasta` (fecha → nombres; cada
+// corte lleva la fecha límite de su periodo, que puede caer fuera). Las
 // fechas límite, menos las de `sinPago` (ver `periodosSinPago`); los cortes se
 // marcan siempre (el periodo recibe compras hasta ese día), salvo los
 // anteriores a `primerCorte`. Las demás tarjetas se cuentan en `sinDiaDePago`.
@@ -94,9 +95,9 @@ export function marcasTarjetas(
   desde: string,
   hasta: string,
   sinPago: Set<string> = new Set(),
-): { marcas: Map<string, string[]>; cortes: Map<string, string[]>; sinDiaDePago: number } {
+): { marcas: Map<string, string[]>; cortes: Map<string, Corte[]>; sinDiaDePago: number } {
   const marcas = new Map<string, string[]>()
-  const cortes = new Map<string, string[]>()
+  const cortes = new Map<string, Corte[]>()
   let sinDiaDePago = 0
   for (const t of cuentas) {
     if (t.tipo !== 'tarjeta') continue
@@ -108,10 +109,13 @@ export function marcasTarjetas(
       if (sinPago.has(t.id + '|' + f)) continue
       marcas.set(f, [...(marcas.get(f) ?? []), t.nombre])
     }
-    for (const f of cortesEntre(t, desde, hasta)) cortes.set(f, [...(cortes.get(f) ?? []), t.nombre])
+    for (const f of cortesEntre(t, desde, hasta))
+      cortes.set(f, [...(cortes.get(f) ?? []), { nombre: t.nombre, limite: limiteDelCorte(t, f) }])
   }
   return { marcas, cortes, sinDiaDePago }
 }
+
+export type Corte = { nombre: string; limite: string }
 
 export type PagoSat = {
   // El mes por pagar de `useProximoPago` y su acuse, si hay.
@@ -132,15 +136,18 @@ export type PagoSat = {
 // no termina, así que no tiene acuse. Sin marca si el mes es anterior a la
 // fecha de alta, si su acuse ya está pagado (`satPagado`) o, solo el de
 // `useProximoPago`, si no hay nada que pagar (ver `PagoSat`). `hoy` dice si
-// ese mes sigue en curso.
+// ese mes sigue en curso; si va en $0, la marca lleva `ceros` («Declaración
+// al SAT (por ahora $0)», como Inicio dice «al corriente»).
+export type MarcaSat = { fecha: string; aproximada: boolean; ceros: boolean }
+
 export function marcasSat(
   sat: PagoSat,
   desde: string,
   hasta: string,
   hoy: string = desde,
-): { fecha: string; aproximada: boolean }[] {
+): MarcaSat[] {
   const siguiente = defaultDue(sat.month).slice(0, 7)
-  const out: { fecha: string; aproximada: boolean }[] = []
+  const out: MarcaSat[] = []
   const meses: [string, Receipt | undefined][] = [
     [sat.month, sat.receipt],
     [siguiente, undefined],
@@ -151,7 +158,9 @@ export function marcasSat(
     if (month === sat.month && nadaQuePagar) continue
     if (receipt && satPagado(receipt)) continue
     const fecha = receipt?.dueDate || defaultDue(month)
-    if (fecha >= desde && fecha <= hasta) out.push({ fecha, aproximada: !receipt?.dueDate })
+    // El mes en curso en $0: se declara, pero por ahora no hay nada que pagar.
+    const ceros = month === sat.month && sat.total === 0n && month === hoy.slice(0, 7)
+    if (fecha >= desde && fecha <= hasta) out.push({ fecha, aproximada: !receipt?.dueDate, ceros })
   }
   return out
 }
@@ -167,8 +176,8 @@ export type Dia = {
   nivel: Nivel
   // Tarjetas que toca pagar ese día y tarjetas que cortan ese día.
   pagos: string[]
-  cortes: string[]
-  sat: null | { aproximada: boolean }
+  cortes: Corte[]
+  sat: null | { aproximada: boolean; ceros: boolean }
 }
 
 export type Calendario = {
@@ -219,7 +228,7 @@ export function calendario(o: {
         nivel: nivel(g?.monto ?? 0n),
         pagos: marcas.get(fecha) ?? [],
         cortes: cortes.get(fecha) ?? [],
-        sat: s ? { aproximada: s.aproximada } : null,
+        sat: s ? { aproximada: s.aproximada, ceros: s.ceros } : null,
       }
     }),
   )
@@ -244,6 +253,9 @@ export function montoCorto(v: bigint): string {
   return '$' + enteros + (centavos === 0n ? '' : '.' + String(centavos).padStart(2, '0'))
 }
 
+// «4 feb».
+const diaCorto = (f: string) => `${+f.slice(8, 10)} ${MESES[+f.slice(5, 7) - 1]}`
+
 // «A», «A y B», «A, B y C».
 const enLista = (xs: string[]) => (xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' y ' + xs[xs.length - 1])
 
@@ -259,9 +271,19 @@ export function lineasDia(d: Dia): string[] {
         ? `Gastaste ${montoCorto(d.monto)} · ${d.gastos.length} ${d.gastos.length === 1 ? 'gasto' : 'gastos'}`
         : 'Sin gastos',
     )
-  if (d.pagos.length) out.push('Toca pagar: ' + d.pagos.join(', '))
-  if (d.sat) out.push('Pago al SAT' + (d.sat.aproximada ? ' (si es inhábil, el siguiente día hábil)' : ''))
-  if (d.cortes.length) out.push('Corte: ' + enLista(d.cortes))
+  if (d.pagos.length) out.push('Toca pagar: ' + enLista(d.pagos))
+  if (d.sat)
+    out.push(
+      (d.sat.ceros ? 'Declaración al SAT (por ahora $0)' : 'Pago al SAT') +
+        (d.sat.aproximada ? ' (si es inhábil, el siguiente día hábil)' : ''),
+    )
+  if (d.cortes.length) {
+    // Los que comparten fecha límite van juntos: «A y B (pago límite 3 feb)».
+    const porLimite = new Map<string, string[]>()
+    for (const c of d.cortes) porLimite.set(c.limite, [...(porLimite.get(c.limite) ?? []), c.nombre])
+    const grupos = [...porLimite].map(([limite, nombres]) => `${enLista(nombres)} (pago límite ${diaCorto(limite)})`)
+    out.push('Corte: ' + grupos.join('; '))
+  }
   return out
 }
 

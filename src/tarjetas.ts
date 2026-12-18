@@ -148,6 +148,9 @@ export function cortesEntre(t: Cuenta, desde: string, hasta: string): string[] {
   }
 }
 
+// La fecha límite del periodo que corta el día `fin` (un día de `cortesEntre`).
+export const limiteDelCorte = (t: Cuenta, fin: string): string => periodoQueTermina(t, fin).fechaLimite
+
 // Las fechas límite de todos los periodos de `t` que caen entre `desde` y
 // `hasta` (inclusive), en orden; para las marcas del calendario. Misma regla
 // que `periodoTarjeta` (`periodoQueTermina`) sobre los cortes de `cortesEntre`

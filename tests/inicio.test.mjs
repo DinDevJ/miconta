@@ -5,6 +5,7 @@ import {
   favorSiguiente,
   fechaLarga,
   formaPagoSat,
+  recordatorioCeros,
   pendientesSat,
   dueLabel,
   dueMonth,
@@ -369,4 +370,20 @@ test('favorSiguiente toma solo el IVA a favor para el mes siguiente', () => {
   )
   assert.equal(favorSiguiente(['IVA $800.00 MXN', 'saldo a favor de noviembre $10.00 MXN']), null)
   assert.equal(favorSiguiente([]), null)
+})
+
+test('recordatorioCeros: un mes terminado en $0 sin acuse pide presentar la declaración en ceros', () => {
+  const base = { paid: false, declared: false, provisional: false, total: 0n }
+  assert.equal(
+    recordatorioCeros('2026-11', undefined, base),
+    'Presenta la declaración en ceros antes del 17 de diciembre de 2026 (si es inhábil, el siguiente día hábil)',
+  )
+  assert.equal(
+    recordatorioCeros('2026-11', { dueDate: '2026-12-18' }, base),
+    'Presenta la declaración en ceros antes del 18 de diciembre de 2026',
+  )
+  assert.equal(recordatorioCeros('2026-11', undefined, { ...base, declared: true }), null)
+  assert.equal(recordatorioCeros('2026-11', undefined, { ...base, paid: true }), null)
+  assert.equal(recordatorioCeros('2026-12', undefined, { ...base, provisional: true }), null)
+  assert.equal(recordatorioCeros('2026-11', undefined, { ...base, total: 10n }), null)
 })

@@ -164,6 +164,18 @@ export function formaPagoSat(p: {
   return 'grande'
 }
 
+// En la tarjeta compacta, un mes ya terminado en $0 sin acuse todavía se
+// declara: «Presenta la declaración en ceros antes del …». null si ya está
+// pagado o declarado, si es provisional (mes en curso) o si el total no es $0.
+export function recordatorioCeros(
+  month: string,
+  receipt: { dueDate: string } | undefined,
+  s: { paid: boolean; declared: boolean; provisional: boolean; total: bigint | null },
+): string | null {
+  if (s.paid || s.declared || s.provisional || s.total !== 0n) return null
+  return 'Presenta la declaración en ceros antes del ' + dueLabel(month, receipt)
+}
+
 // El IVA a favor que pasa al mes siguiente, de las partes de `saldoSummary`.
 export const favorSiguiente = (parts: string[]): string | null =>
   parts.find((t) => t.startsWith('IVA a favor para ')) ?? null

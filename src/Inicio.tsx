@@ -25,6 +25,7 @@ import {
   dueLabel,
   favorSiguiente,
   formaPagoSat,
+  recordatorioCeros,
   pendientesSat,
   fullDate,
   lastMonths,
@@ -105,6 +106,12 @@ function PagoCard({
     const favor = favorSiguiente(summary.parts)
     const provisional = esProvisional(summary, ongoing)
     const mes = mayuscula(monthName(month))
+    const ceros = recordatorioCeros(month, receipt, {
+      paid: summary.paid,
+      declared: summary.declared,
+      provisional,
+      total: summary.total,
+    })
     return (
       <section className="card sat-al-corriente" aria-labelledby="pago-titulo">
         <span className="sat-ok-ico" aria-hidden="true">
@@ -128,6 +135,7 @@ function PagoCard({
               </>
             )}
           </p>
+          {ceros && <p className="sat-ok-favor">{ceros}</p>}
           {favor && <p className="sat-ok-favor num">{favor}</p>}
           {pendientesSat(summary.parts).map((t) => (
             <p key={t} className="sat-ok-favor">
