@@ -596,6 +596,7 @@ function readFinanzas(value) {
       if (typeof r.terminacion === "string" && terminacionValida.test(r.terminacion)) c.terminacion = r.terminacion;
       if (diaValido(r.corte)) c.corte = r.corte;
       if (diaValido(r.limite)) c.limite = r.limite;
+      if (typeof r.primerCorte === "string" && mesValido.test(r.primerCorte)) c.primerCorte = r.primerCorte;
       const msi = readMsi(r.msi);
       if (msi.length) c.msi = msi;
     } else if (rendimientoValido(r.rendimiento)) c.rendimiento = r.rendimiento;

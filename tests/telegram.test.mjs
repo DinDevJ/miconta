@@ -50,7 +50,8 @@ test('/resumen usa el panorama sin IA', async () => {
 test('/tarjetas lista los próximos pagos', async () => {
   const t = armar()
   const r = await manejarUpdate(msg('/tarjetas'), { chatId: '42' }, t.deps)
-  assert.match(r.responder, /Nu crédito: \$100\.00, vence 2026-12-28/)
+  // Corte 10, límite 28: el estado del 10 dic (11 nov a 10 dic) vence el 28 dic; solo cuenta la compra del 6 dic.
+  assert.match(r.responder, /Nu crédito: \$40\.00, vence 2026-12-28/)
 })
 
 test('F19: texto libre llama a responder y guarda las últimas 6 vueltas (12 turnos)', async () => {

@@ -26,10 +26,12 @@ test('periodoTarjeta: corte 31 en febrero no truena', () => {
   assert.equal(periodoTarjeta(t, '2028-03-05').hasta, '2028-02-29')
 })
 
-test('periodoTarjeta: el límite cae en el mes siguiente al corte, aunque sea antes o después', () => {
-  assert.equal(periodoTarjeta(tarjeta('a', { corte: 5, limite: 25 }), '2026-12-16').fechaLimite, '2027-01-25')
+test('periodoTarjeta: el límite es el primer día límite después del corte (mismo mes si es mayor)', () => {
+  assert.deepEqual(periodoTarjeta(tarjeta('a', { corte: 5, limite: 25 }), '2026-12-16'), {
+    desde: '2026-11-06', hasta: '2026-12-05', fechaLimite: '2026-12-25',
+  })
   assert.equal(periodoTarjeta(tarjeta('a', { corte: 20, limite: 5 }), '2026-12-25').fechaLimite, '2027-01-05')
-  assert.equal(periodoTarjeta(tarjeta('a', { corte: 15, limite: 31 }), '2026-01-20').fechaLimite, '2026-02-28')
+  assert.equal(periodoTarjeta(tarjeta('a', { corte: 15, limite: 31 }), '2026-01-20').fechaLimite, '2026-01-31')
   assert.equal(periodoTarjeta(tarjeta('a', { corte: 10, limite: 5 }), '2026-01-05').hasta, '2025-12-10')
 })
 
@@ -73,8 +75,8 @@ test('proximosPagos ordena por fecha límite y calcula los días', () => {
   const c = tarjeta('c', { institucion: 'Nu', terminacion: '3333' }) // sin corte: no entra
   const cuenta = { id: 'x', nombre: 'X', institucion: 'Nu', tipo: 'cuenta', saldos: [] }
   const movs = [
-    mov({ banco: 'BBVA', fecha: '2026-11-02', monto: 70n * M, terminacion: '2222' }),
-    mov({ banco: 'BBVA', fecha: '2026-12-02', monto: 5n * M, terminacion: '2222' }), // estado siguiente: aún no vence
+    mov({ banco: 'BBVA', fecha: '2026-11-02', monto: 70n * M, terminacion: '2222' }), // estado anterior: venció el 25 nov
+    mov({ banco: 'BBVA', fecha: '2026-12-02', monto: 5n * M, terminacion: '2222' }),
     mov({ fecha: '2026-12-02', terminacion: '1111' }),
   ]
   const p = proximosPagos([a, b, c, cuenta], movs, '2026-12-16')
@@ -82,16 +84,25 @@ test('proximosPagos ordena por fecha límite y calcula los días', () => {
     ['b', '2026-12-25', 9],
     ['a', '2027-01-03', 18],
   ])
-  assert.deepEqual(p.map((x) => x.monto), [70n * M, 100n * M])
+  assert.deepEqual(p.map((x) => x.monto), [5n * M, 100n * M])
 })
 
 test('aPagarEstimado toma el estado más antiguo cuyo límite no ha pasado', () => {
-  const t = tarjeta('a', { corte: 5, limite: 25, terminacion: '1234' })
-  const r = aPagarEstimado(t, [mov({ fecha: '2026-11-05', terminacion: '1234' })], '2026-12-16', false)
-  assert.deepEqual(r.periodo, { desde: '2026-10-06', hasta: '2026-11-05', fechaLimite: '2026-12-25' })
+  // Corte y límite el mismo día: el día 10 cierra un periodo y vence el anterior.
+  const t = tarjeta('a', { corte: 10, limite: 10, terminacion: '1234' })
+  const movs = [mov({ fecha: '2026-11-05', terminacion: '1234' }), mov({ fecha: '2026-12-01', terminacion: '1234', monto: 7n * M })]
+  const r = aPagarEstimado(t, movs, '2026-12-10', false)
+  assert.deepEqual(r.periodo, { desde: '2026-10-11', hasta: '2026-11-10', fechaLimite: '2026-12-10' })
   assert.equal(r.monto, 100n * M)
-  // Ya pasó el 25: ese estado quedó atrás y se estima el siguiente.
-  assert.equal(aPagarEstimado(t, [], '2026-12-26', false).periodo.hasta, '2026-12-05')
+  // Al día siguiente ese estado quedó atrás y toca el que cerró el 10.
+  const s = aPagarEstimado(t, movs, '2026-12-11', false)
+  assert.deepEqual(s.periodo, { desde: '2026-11-11', hasta: '2026-12-10', fechaLimite: '2027-01-10' })
+  assert.equal(s.monto, 7n * M)
+  // Límite mayor que el corte: ya pasó el 25 y se estima el periodo abierto.
+  const u = tarjeta('u', { corte: 5, limite: 25 })
+  assert.deepEqual(aPagarEstimado(u, [], '2026-12-26', false).periodo, {
+    desde: '2026-12-06', hasta: '2027-01-05', fechaLimite: '2027-01-25',
+  })
 })
 
 test('proximosPagos: una tarjeta única del banco recibe los avisos sin terminación', () => {
@@ -134,9 +145,9 @@ test('F9/F22: transferencias y pagos de servicio de la cuenta Nu no cuentan en l
   const t = tarjeta('nu', { corte: 5, limite: 25, terminacion: '1234' })
   const movs = movimientosDe(
     [
-      aviso(NU, 'Compraste en OXXO con tu tarjeta con terminación 1234 por $3,000.00.', '2026-11-01'),
-      aviso(NU, 'Enviaste $5,000.00 a Juan Perez.', '2026-11-02'),
-      aviso(NU, 'El pago de $450.00 a CFE fue exitoso.', '2026-11-03'),
+      aviso(NU, 'Compraste en OXXO con tu tarjeta con terminación 1234 por $3,000.00.', '2026-11-10'),
+      aviso(NU, 'Enviaste $5,000.00 a Juan Perez.', '2026-11-11'),
+      aviso(NU, 'El pago de $450.00 a CFE fue exitoso.', '2026-11-12'),
     ],
     [],
     [],
@@ -169,14 +180,14 @@ test('F9/F22: transferencias y pagos de servicio de la cuenta Nu no cuentan en l
 
 test('F10: los pagos a la tarjeta después del corte se restan del estimado (mínimo 0)', () => {
   const t = tarjeta('nu', { corte: 5, limite: 25, terminacion: '1234' })
-  const compra = aviso(NU, 'Compraste en OXXO con tu tarjeta con terminación 1234 por $3,000.00.', '2026-11-01')
+  const compra = aviso(NU, 'Compraste en OXXO con tu tarjeta con terminación 1234 por $3,000.00.', '2026-11-10')
   const est = (avisos, hoy = '2026-12-20') => proximosPagos([t], movimientosDe(avisos, [], []), hoy)[0].monto
   assert.equal(est([compra]), 3000n * M)
   assert.equal(est([compra, aviso(NU, 'Recibimos tu pago por $3,000.00', '2026-12-10')]), 0n)
   assert.equal(est([compra, aviso(NU, 'Recibimos tu pago por $1,000.00', '2026-12-10')]), 2000n * M)
   assert.equal(est([compra, aviso(NU, 'Recibimos tu pago por $5,000.00', '2026-12-10')]), 0n)
   // Un pago dentro del periodo (antes del corte) es del estado anterior.
-  assert.equal(est([compra, aviso(NU, 'Recibimos tu pago por $1,000.00', '2026-11-04')]), 3000n * M)
+  assert.equal(est([compra, aviso(NU, 'Recibimos tu pago por $1,000.00', '2026-12-04')]), 3000n * M)
   // Un pago con fecha posterior a hoy todavía no cuenta.
   assert.equal(est([compra, aviso(NU, 'Recibimos tu pago por $1,000.00', '2026-12-21')]), 3000n * M)
   // Pagar otra tarjeta (otro banco) no cambia esta.
@@ -186,7 +197,7 @@ test('F10: los pagos a la tarjeta después del corte se restan del estimado (mí
   const b = tarjeta('bbva', { institucion: 'BBVA', corte: 5, limite: 25, terminacion: '9999' })
   const bmovs = movimientosDe(
     [
-      aviso(BBVA, 'COMPRA TDC EN SORIANA $3,000.00 1 oct', '2026-10-01'),
+      aviso(BBVA, 'COMPRA TDC EN SORIANA $3,000.00 10 oct', '2026-10-10'),
       aviso(BBVA, 'Se hizo un cargo a tu cuenta *5678 de $1,200.00.', '2026-11-10'),
     ],
     [],
@@ -361,4 +372,81 @@ test('aPagarEstimado: una MSI sin ligar del periodo solo se salta si su aviso es
   const l = aPagarEstimado(ligada, [avisoTv], '2026-12-18', true)
   assert.equal(l.meses, 2000n * M)
   assert.deepEqual(l.sinLigar, [])
+})
+
+// ---- Fecha límite: el primer día límite después del corte; primer corte de una tarjeta nueva
+
+test('fecha límite con los días reales: Nu y Mercado Pago pagan el mismo mes, BBVA el siguiente', () => {
+  const nu = tarjeta('nu', { corte: 13, limite: 28 })
+  assert.deepEqual(aPagarEstimado(nu, [], '2026-12-18', true).periodo, {
+    desde: '2026-11-14', hasta: '2026-12-13', fechaLimite: '2026-12-28',
+  })
+  assert.deepEqual(aPagarEstimado(nu, [], '2026-12-29', true).periodo, {
+    desde: '2026-12-14', hasta: '2027-01-13', fechaLimite: '2027-01-28',
+  })
+  const bbva = tarjeta('bb', { institucion: 'BBVA', corte: 13, limite: 4 })
+  const b = aPagarEstimado(bbva, [], '2026-12-18', true).periodo
+  assert.deepEqual([b.hasta, b.fechaLimite], ['2026-12-13', '2027-01-04'])
+  const mp = tarjeta('mp', { institucion: 'Mercado Pago', corte: 7, limite: 18 })
+  // Vence hoy: sigue siendo el periodo por pagar.
+  const hoy = aPagarEstimado(mp, [], '2026-12-18', true).periodo
+  assert.deepEqual([hoy.hasta, hoy.fechaLimite], ['2026-12-07', '2026-12-18'])
+  const manana = aPagarEstimado(mp, [], '2026-12-19', true).periodo
+  assert.deepEqual([manana.hasta, manana.fechaLimite], ['2027-01-07', '2027-01-18'])
+})
+
+test('fecha límite con recortes de fin de mes: nunca el mismo día del corte', () => {
+  // Corte 28 de febrero, límite 30: febrero no tiene 30 y el recorte cae en el corte; va a marzo.
+  assert.deepEqual(periodoTarjeta(tarjeta('a', { corte: 28, limite: 30 }), '2027-03-05'), {
+    desde: '2027-01-29', hasta: '2027-02-28', fechaLimite: '2027-03-30',
+  })
+  const t31 = tarjeta('a', { corte: 31, limite: 31 })
+  assert.deepEqual(periodoTarjeta(t31, '2027-03-05'), { desde: '2027-02-01', hasta: '2027-02-28', fechaLimite: '2027-03-31' })
+  assert.deepEqual(periodoTarjeta(t31, '2027-02-05'), { desde: '2027-01-01', hasta: '2027-01-31', fechaLimite: '2027-02-28' })
+  assert.equal(periodoTarjeta(t31, '2026-12-05').fechaLimite, '2026-12-31') // corte 30 nov
+  assert.deepEqual(periodoTarjeta(tarjeta('a', { corte: 10, limite: 10 }), '2026-12-15'), {
+    desde: '2026-11-11', hasta: '2026-12-10', fechaLimite: '2027-01-10',
+  })
+})
+
+test('primerCorte: antes del primer corte no hay estado de cuenta anterior que pagar', () => {
+  const nueva = tarjeta('mp', { institucion: 'Mercado Pago', corte: 7, limite: 18, primerCorte: '2027-01' })
+  assert.deepEqual(aPagarEstimado(nueva, [], '2026-12-18', true).periodo, {
+    desde: '2026-12-08', hasta: '2027-01-07', fechaLimite: '2027-01-18',
+  })
+  const [p] = proximosPagos([nueva], [], '2026-12-18')
+  assert.deepEqual([p.fechaLimite, p.dias], ['2027-01-18', 31])
+  // Ya pasado el primer corte el campo no cambia nada.
+  const sin = { ...nueva, primerCorte: undefined }
+  for (const hoy of ['2027-01-10', '2027-01-18', '2027-01-20', '2027-03-01'])
+    assert.deepEqual(aPagarEstimado(nueva, [], hoy, true).periodo, aPagarEstimado(sin, [], hoy, true).periodo, hoy)
+  assert.deepEqual(aPagarEstimado(nueva, [], '2027-01-20', true).periodo, {
+    desde: '2027-01-08', hasta: '2027-02-07', fechaLimite: '2027-02-18',
+  })
+  // Una compra con la tarjeta nueva cuenta en ese periodo; una de antes de tenerla, no.
+  const movs = [
+    mov({ banco: 'Mercado Pago', fecha: '2026-12-10', monto: 300n * M }),
+    mov({ banco: 'Mercado Pago', fecha: '2026-12-01', monto: 40n * M }),
+  ]
+  const r = aPagarEstimado(nueva, movs, '2026-12-18', true)
+  assert.equal(r.monto, 300n * M)
+  assert.equal(r.avisos, 1)
+  // El periodo de las compras a meses (último corte cerrado) no cambia.
+  assert.equal(periodoTarjeta(nueva, '2026-12-18').hasta, '2026-12-07')
+})
+
+test('notaPrimerCorte: la lista dice el primer corte mientras no pase', async () => {
+  const { notaPrimerCorte, fechaPrimerCorte } = await import('../src/tarjetas.ts')
+  const nueva = tarjeta('mp', { corte: 7, limite: 18, primerCorte: '2027-01' })
+  assert.equal(fechaPrimerCorte(nueva), '2027-01-07')
+  assert.equal(fechaPrimerCorte(tarjeta('a', { corte: 31, primerCorte: '2027-02' })), '2027-02-28')
+  assert.equal(fechaPrimerCorte(tarjeta('a', { corte: 7 })), null)
+  assert.equal(notaPrimerCorte(nueva, '2026-12-18'), ' · primer corte ene 2027')
+  // El día del primer corte todavía se muestra; al día siguiente ya no.
+  assert.equal(notaPrimerCorte(nueva, '2027-01-07'), ' · primer corte ene 2027')
+  assert.equal(notaPrimerCorte(nueva, '2027-01-08'), '')
+  assert.equal(notaPrimerCorte(tarjeta('a', { corte: 7 }), '2026-12-18'), '')
+  assert.equal(notaPrimerCorte(tarjeta('a', { corte: 5, primerCorte: '2027-09' }), '2026-12-18'), ' · primer corte sep 2027')
+  // Sin día de corte se toma el fin de ese mes.
+  assert.equal(notaPrimerCorte(tarjeta('a', { primerCorte: '2027-01' }), '2027-01-31'), ' · primer corte ene 2027')
 })

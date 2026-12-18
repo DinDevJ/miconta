@@ -451,10 +451,11 @@ function periodoQueTermina(t, hasta) {
   const { y, m } = parte(hasta);
   const ant = mesMas(y, m, -1);
   const sig = mesMas(y, m, 1);
+  const mismoMes = diaDelMes(y, m, limite);
   return {
     desde: sumaDias(diaDelMes(ant.y, ant.m, corte), 1),
     hasta,
-    fechaLimite: diaDelMes(sig.y, sig.m, limite)
+    fechaLimite: mismoMes > hasta ? mismoMes : diaDelMes(sig.y, sig.m, limite)
   };
 }
 function mensualidades(m) {
@@ -481,9 +482,14 @@ function periodoTarjeta(t, hoy) {
   return periodoQueTermina(t, hasta);
 }
 function periodoPorPagar(t, hoy) {
+  const p = periodoPorPagarSinPrimerCorte(t, hoy);
+  const primero = fechaPrimerCorte(t);
+  return primero !== null && p.hasta < primero ? periodoQueTermina(t, primero) : p;
+}
+function periodoPorPagarSinPrimerCorte(t, hoy) {
+  const { corte } = datosCorte(t);
   let actual = periodoTarjeta(t, hoy);
   if (actual.fechaLimite < hoy) {
-    const { corte } = datosCorte(t);
     const { y, m } = parte(actual.hasta);
     const sig = mesMas(y, m, 1);
     return periodoQueTermina(t, diaDelMes(sig.y, sig.m, corte));
@@ -491,10 +497,14 @@ function periodoPorPagar(t, hoy) {
   for (; ; ) {
     const { y, m } = parte(actual.hasta);
     const ant = mesMas(y, m, -1);
-    const previo = periodoQueTermina(t, diaDelMes(ant.y, ant.m, datosCorte(t).corte));
+    const previo = periodoQueTermina(t, diaDelMes(ant.y, ant.m, corte));
     if (previo.fechaLimite < hoy) return actual;
     actual = previo;
   }
+}
+function fechaPrimerCorte(t) {
+  if (t.primerCorte === void 0) return null;
+  return diaDelMes(+t.primerCorte.slice(0, 4), +t.primerCorte.slice(5, 7), t.corte ?? 31);
 }
 function bancoTarjeta(t) {
   const i = ` ${normalizarTexto(t.institucion).replace(/[^a-z0-9]+/g, " ")} `;
@@ -684,6 +694,7 @@ function readFinanzas(value) {
       if (typeof r.terminacion === "string" && terminacionValida.test(r.terminacion)) c.terminacion = r.terminacion;
       if (diaValido(r.corte)) c.corte = r.corte;
       if (diaValido(r.limite)) c.limite = r.limite;
+      if (typeof r.primerCorte === "string" && mesValido.test(r.primerCorte)) c.primerCorte = r.primerCorte;
       const msi = readMsi(r.msi);
       if (msi.length) c.msi = msi;
     } else if (rendimientoValido(r.rendimiento)) c.rendimiento = r.rendimiento;

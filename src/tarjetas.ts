@@ -34,16 +34,21 @@ function datosCorte(t: Cuenta): { corte: number; limite: number } {
 }
 
 // Periodo que termina en el corte `hasta`: empieza el día siguiente al corte
-// anterior y se paga el día `limite` del mes siguiente al del corte.
+// anterior y se paga el primer día `limite` estrictamente posterior al corte:
+// el del mismo mes si cae después del corte (corte 13, límite 28: el 28 de ese
+// mes); si no, el del mes siguiente (corte 13, límite 4). Con el recorte de fin
+// de mes, un límite que cae en el día del corte o antes también pasa al mes
+// siguiente (corte 28 de febrero, límite 30: 30 de marzo).
 function periodoQueTermina(t: Cuenta, hasta: string): Periodo {
   const { corte, limite } = datosCorte(t)
   const { y, m } = parte(hasta)
   const ant = mesMas(y, m, -1)
   const sig = mesMas(y, m, 1)
+  const mismoMes = diaDelMes(y, m, limite)
   return {
     desde: sumaDias(diaDelMes(ant.y, ant.m, corte), 1),
     hasta,
-    fechaLimite: diaDelMes(sig.y, sig.m, limite),
+    fechaLimite: mismoMes > hasta ? mismoMes : diaDelMes(sig.y, sig.m, limite),
   }
 }
 
@@ -88,13 +93,21 @@ export function periodoTarjeta(t: Cuenta, hoy: string): Periodo {
 }
 
 // El periodo por pagar: el más antiguo cuya fecha límite aún no pasa. Parte
-// del último cerrado y retrocede mientras el anterior siga a tiempo (con
-// límite > corte puede haber un estado de cuenta más viejo sin pagar); si ni el
-// cerrado está a tiempo, es el que sigue abierto.
+// del último cerrado y retrocede mientras el anterior siga a tiempo (la fecha
+// límite cae a más tardar en el corte siguiente: con límite = corte, el día del
+// corte vence el estado anterior); si ni el cerrado está a tiempo, es el que
+// sigue abierto. Con `primerCorte`, un periodo que termina antes del primer
+// corte no existe: se paga el del primer corte.
 function periodoPorPagar(t: Cuenta, hoy: string): Periodo {
+  const p = periodoPorPagarSinPrimerCorte(t, hoy)
+  const primero = fechaPrimerCorte(t)
+  return primero !== null && p.hasta < primero ? periodoQueTermina(t, primero) : p
+}
+
+function periodoPorPagarSinPrimerCorte(t: Cuenta, hoy: string): Periodo {
+  const { corte } = datosCorte(t)
   let actual = periodoTarjeta(t, hoy)
   if (actual.fechaLimite < hoy) {
-    const { corte } = datosCorte(t)
     const { y, m } = parte(actual.hasta)
     const sig = mesMas(y, m, 1)
     return periodoQueTermina(t, diaDelMes(sig.y, sig.m, corte))
@@ -102,10 +115,27 @@ function periodoPorPagar(t: Cuenta, hoy: string): Periodo {
   for (;;) {
     const { y, m } = parte(actual.hasta)
     const ant = mesMas(y, m, -1)
-    const previo = periodoQueTermina(t, diaDelMes(ant.y, ant.m, datosCorte(t).corte))
+    const previo = periodoQueTermina(t, diaDelMes(ant.y, ant.m, corte))
     if (previo.fechaLimite < hoy) return actual
     actual = previo
   }
+}
+
+// La fecha del primer corte de una tarjeta nueva: su día de corte en el mes
+// `primerCorte` (sin día de corte, el último del mes). null sin primer corte.
+export function fechaPrimerCorte(t: Cuenta): string | null {
+  if (t.primerCorte === undefined) return null
+  return diaDelMes(+t.primerCorte.slice(0, 4), +t.primerCorte.slice(5, 7), t.corte ?? 31)
+}
+
+const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
+
+// Para la lista de Finanzas: « · primer corte ene 2027» mientras el primer
+// corte no haya pasado (su fecha ≥ hoy); '' después o sin primer corte.
+export function notaPrimerCorte(t: Cuenta, hoy: string): string {
+  const fecha = fechaPrimerCorte(t)
+  if (fecha === null || fecha < hoy) return ''
+  return ' · primer corte ' + MESES_CORTOS[+fecha.slice(5, 7) - 1] + ' ' + fecha.slice(0, 4)
 }
 
 // Banco de la tarjeta según su institución, sin importar mayúsculas, acentos

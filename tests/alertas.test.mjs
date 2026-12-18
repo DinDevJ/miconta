@@ -23,7 +23,7 @@ test('sin nada que avisar no hay alertas', () => {
 })
 
 test('tarjeta a 3 días o menos avisa y a 4 no', () => {
-  const d = datos({ cuentas: [cuentaTarjeta], avisos: [aviso('Compraste en Tienda con tu tarjeta con terminación 1234 por $100.00', '2026-11-05')] })
+  const d = datos({ cuentas: [cuentaTarjeta], avisos: [aviso('Compraste en Tienda con tu tarjeta con terminación 1234 por $100.00', '2026-11-20')] })
   const cerca = alertasDelDia(d, '2026-12-25')
   assert.ok(cerca.some((a) => a.includes('Nu crédito') && a.includes('2026-12-28')), cerca.join('|'))
   const lejos = alertasDelDia(d, '2026-12-24')
@@ -76,7 +76,7 @@ test('liquidez negativa avisa con el faltante sin signo', () => {
     ...datos({ cuentas, hoy: '2026-12-16' }),
     avisos: [
       aviso('Recibiste $100.00 en tu Cuenta Nu', '2026-12-08'),
-      aviso('Compraste en Tienda con tu tarjeta con terminación 1234 por $500.00', '2026-11-05'),
+      aviso('Compraste en Tienda con tu tarjeta con terminación 1234 por $500.00', '2026-11-20'),
     ],
   }
   d.settings = readSettings({ finanzas: { cuentas, reparto: [{ cuentaId: 'op', porcentaje: 100 }] }, regimen: '626' })
@@ -108,7 +108,7 @@ test('diario: sin alertas ni informe no manda nada; el día 2 manda el informe d
 })
 
 test('F10: una tarjeta ya pagada no avisa que vence', () => {
-  const compra = aviso('Compraste en Tienda con tu tarjeta con terminación 1234 por $100.00', '2026-11-05')
+  const compra = aviso('Compraste en Tienda con tu tarjeta con terminación 1234 por $100.00', '2026-11-20')
   const pagada = datos({ cuentas: [cuentaTarjeta], avisos: [compra, aviso('Recibimos tu pago por $100.00', '2026-12-20')] })
   assert.ok(!alertasDelDia(pagada, '2026-12-25').some((a) => a.includes('Nu crédito')))
   const parcial = datos({ cuentas: [cuentaTarjeta], avisos: [compra, aviso('Recibimos tu pago por $40.00', '2026-12-20')] })

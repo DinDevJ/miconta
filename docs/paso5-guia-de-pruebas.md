@@ -134,7 +134,7 @@ Finanzas › **«Agregar cuenta»**.
 2. **«Institución (opcional)»**: escribe **Nu** o **BBVA**. Aunque dice opcional, **sin el banco la tarjeta nunca suma avisos**.
 3. **«Tipo»** = **«Tarjeta de crédito»**.
 4. **«Terminación»**: los **mismos 4 dígitos** que trae el aviso. Si capturas terminación y el aviso no trae, o al revés, no cuenta. Sin terminación en el aviso (BBVA crédito y a veces Nu), solo cuenta si es la única tarjeta de ese banco.
-5. **«Día de corte»** y **«Día límite de pago»** (1–31; el límite cae en el mes siguiente al corte).
+5. **«Día de corte»** y **«Día límite de pago»** (1–31; el día límite es el primero después del corte: el mismo mes si es mayor que el día de corte; si no, el mes siguiente). Si la tarjeta es nueva, **«Primer corte»** es el mes de su primer estado de cuenta: antes de ese corte miconta no te pide pagar.
 
 **Cuentas y cajitas** (cuenta Nu, cuenta BBVA, Mercado Pago, cajitas):
 - En la cajita donde guardas para el SAT, marca **«Apartado para impuestos»**.
