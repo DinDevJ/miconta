@@ -308,13 +308,14 @@ function CuentaDialog({
                   type="month"
                   placeholder="AAAA-MM"
                   value={datos.primerCorte ?? ''}
+                  aria-describedby="fin-primer-corte-ayuda"
                   onChange={(e) => change({ primerCorte: e.target.value || undefined })}
                 />
-                <small className="help">
-                  El mes de su primer estado de cuenta. Antes de ese corte, miconta no te
-                  pide pagar.
-                </small>
               </label>
+              <small id="fin-primer-corte-ayuda" className="help fin-primer-corte">
+                El mes de su primer estado de cuenta. Antes de ese corte, miconta no te
+                pide pagar.
+              </small>
             </div>
           )}
           {datos.tipo !== 'tarjeta' && (
