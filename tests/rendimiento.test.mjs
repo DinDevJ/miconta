@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { estimados, factor } from '../src/rendimiento.ts'
+import { diaAnterior, estimados, factor, rendimientoDelDia } from '../src/rendimiento.ts'
 import { units } from '../src/model.ts'
 
 // Datos falsos: una cuenta Nu con su cajita "turbo", una cuenta BBVA con su
@@ -331,4 +331,111 @@ test('tope: en una cuenta sin rendimiento no hace nada', () => {
   const e = estimados(finanzas({ turbo: { rendimiento: undefined, tope: '5000.00' } }), [], HOY).get('turbo')
   assert.equal(e.monto, units('10000.00'))
   assert.equal(e.rendimiento30d, 0n)
+})
+
+// ------------------------------------------------------------ rendimiento del día
+
+// Solo una cuenta con rendimiento (o ninguna) para comparar contra la fórmula.
+const sola = (o = {}) => ({
+  cuentas: [
+    { id: 'nu', nombre: 'Nu Débito', institucion: 'Nu', tipo: 'cuenta', saldos: [saldo('2026-12-01', '5000.00')] },
+    {
+      id: 'turbo', nombre: 'Cajita Turbo', institucion: 'Nu', tipo: 'apartado', madre: 'nu', rendimiento: 13,
+      saldos: [saldo('2026-12-17', '10000.00')], ...o,
+    },
+  ],
+})
+const unDia = (monto, r) => porFactor(monto, factor(r, 1)) - monto
+
+test('diaAnterior cruza meses y años', () => {
+  assert.equal(diaAnterior('2026-12-18'), '2026-12-17')
+  assert.equal(diaAnterior('2027-01-01'), '2026-12-31')
+  assert.equal(diaAnterior('2028-03-01'), '2028-02-29')
+})
+
+test('rendimientoDelDia: $10,000 al 13% capturados ese día dan exactamente un día de rendimiento', () => {
+  const r = rendimientoDelDia(sola(), [], '2026-12-17')
+  const esperado = unDia(units('10000.00'), 13)
+  assert.deepEqual(r, { total: esperado, cuentas: [{ id: 'turbo', nombre: 'Cajita Turbo', monto: esperado }] })
+  // Unos $3.56.
+  assert.equal(aCentavos(esperado), units('3.56'))
+  // Capturado el día anterior: la base es el mismo saldo.
+  assert.deepEqual(rendimientoDelDia(sola(), [], '2026-12-18'), r)
+})
+
+test('rendimientoDelDia: la base es el saldo estimado al cierre del día anterior', () => {
+  const f = sola({ saldos: [saldo('2026-12-01', '10000.00')] })
+  const base = estimados(f, [], '2026-12-17').get('turbo').monto
+  assert.ok(base > units('10000.00'))
+  const r = rendimientoDelDia(f, [], '2026-12-18')
+  assert.equal(r.cuentas[0].monto, unDia(base, 13))
+  assert.equal(r.total, unDia(base, 13))
+})
+
+test('rendimientoDelDia: sin rendimiento no aparece; con rendimiento 0 tampoco', () => {
+  assert.deepEqual(rendimientoDelDia(sola({ rendimiento: undefined }), [], '2026-12-18'), { total: 0n, cuentas: [] })
+  assert.deepEqual(rendimientoDelDia(sola({ rendimiento: 0 }), [], '2026-12-18'), { total: 0n, cuentas: [] })
+})
+
+test('rendimientoDelDia: un saldo posterior al día no aparece', () => {
+  // Capturado el 2026-12-20; se pide el 2026-12-17.
+  const f = sola({ saldos: [saldo('2026-12-20', '10000.00')] })
+  assert.deepEqual(rendimientoDelDia(f, [], '2026-12-17'), { total: 0n, cuentas: [] })
+  // Un saldo de un mes posterior tampoco.
+  const g = sola({ saldos: [saldo('2027-01-02', '10000.00')] })
+  assert.deepEqual(rendimientoDelDia(g, [], '2026-12-31'), { total: 0n, cuentas: [] })
+})
+
+test('rendimientoDelDia: con un saldo posterior al día usa el anterior que sí existía', () => {
+  // Noviembre capturado el 2026-11-20; diciembre el 2026-12-18 (después del día pedido).
+  const f = sola({ saldos: [saldo('2026-11-20', '8000.00'), saldo('2026-12-18', '10000.00')] })
+  const soloNoviembre = sola({ saldos: [saldo('2026-11-20', '8000.00')] })
+  const base = estimados(soloNoviembre, [], '2026-12-16').get('turbo').monto
+  assert.equal(rendimientoDelDia(f, [], '2026-12-17').total, unDia(base, 13))
+})
+
+test('rendimientoDelDia: el primer día del mes usa el saldo capturado ese día', () => {
+  const f = sola({ saldos: [saldo('2026-12-20', '9000.00'), saldo('2027-01-01', '10000.00')] })
+  assert.equal(rendimientoDelDia(f, [], '2027-01-01').total, unDia(units('10000.00'), 13))
+})
+
+test('rendimientoDelDia: un retiro de cajita contestado antes del día baja la base', () => {
+  const f = sola({ saldos: [saldo('2026-12-01', '10000.00')] })
+  const retiro = [cajita('2026-12-10', 'salida', '4000.00')]
+  const sinRetiro = rendimientoDelDia(f, [], '2026-12-18').total
+  const conRetiro = rendimientoDelDia(f, retiro, '2026-12-18').total
+  const base = estimados(f, retiro, '2026-12-17').get('turbo').monto
+  assert.equal(conRetiro, unDia(base, 13))
+  assert.ok(conRetiro < sinRetiro)
+  // Un retiro del mismo día que se pide no cambia la base de ese día.
+  assert.equal(rendimientoDelDia(f, [cajita('2026-12-18', 'salida', '4000.00')], '2026-12-18').total, sinRetiro)
+})
+
+test('rendimientoDelDia: dos cuentas suman y van de mayor a menor', () => {
+  const f = finanzas({
+    turbo: { saldos: [saldo('2026-12-17', '10000.00')] },
+    mp: { saldos: [saldo('2026-12-17', '50000.00')] },
+  })
+  const r = rendimientoDelDia(f, [], '2026-12-17')
+  const turbo = unDia(units('10000.00'), 13)
+  const reserva = unDia(units('50000.00'), 10)
+  assert.deepEqual(r.cuentas, [
+    { id: 'mpa', nombre: 'Reserva', monto: reserva },
+    { id: 'turbo', nombre: 'Cajita Turbo', monto: turbo },
+  ])
+  assert.equal(r.total, turbo + reserva)
+})
+
+test('rendimientoDelDia: con saldo arriba del tope rinde lo del tope', () => {
+  const f = sola({ tope: '25000.00', saldos: [saldo('2026-12-17', '30000.00')] })
+  assert.equal(rendimientoDelDia(f, [], '2026-12-17').total, DIARIO)
+})
+
+test('rendimientoDelDia: omite cuentas que generan menos de un centavo', () => {
+  // $10 al 1%: unos $0.0003 al día.
+  const r = rendimientoDelDia(sola({ rendimiento: 1, saldos: [saldo('2026-12-17', '10.00')] }), [], '2026-12-17')
+  assert.deepEqual(r, { total: 0n, cuentas: [] })
+  // Una cuenta en $0 tampoco.
+  const cero = rendimientoDelDia(sola({ saldos: [saldo('2026-12-17', '0.00')] }), [], '2026-12-17')
+  assert.deepEqual(cero, { total: 0n, cuentas: [] })
 })

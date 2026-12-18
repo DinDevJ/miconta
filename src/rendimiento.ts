@@ -35,6 +35,9 @@ const MS_DIA = 86_400_000
 const utc = (f: string) => Date.UTC(+f.slice(0, 4), +f.slice(5, 7) - 1, +f.slice(8, 10))
 const dias = (desde: string, hasta: string) => Math.max(0, Math.round((utc(hasta) - utc(desde)) / MS_DIA))
 
+// AAAA-MM-DD del día anterior.
+export const diaAnterior = (dia: string) => new Date(utc(dia) - MS_DIA).toISOString().slice(0, 10)
+
 // Capitalización diaria de una tasa anual `r` (%) durante `dias` días.
 export function factor(r: number, dias: number): number {
   return (1 + r / 36500) ** dias
@@ -182,4 +185,37 @@ export function estimados(
     })
   }
   return out
+}
+
+export type RendimientoDelDia = { total: bigint; cuentas: { id: string; nombre: string; monto: bigint }[] }
+
+// Menos de un centavo no se cuenta.
+const CENTAVO = 10_000n
+
+// Lo que generaron en `dia` las cuentas y apartados con rendimiento. Es un
+// estimado con el % que capturó el dueño. Solo cuentan los saldos de un mes
+// hasta el de `dia` y con fecha base hasta `dia`. La base es el saldo estimado
+// al cierre del día anterior (`estimados`: avisos posteriores al saldo, piso
+// en $0), o el saldo mismo si su base es `dia`. Respeta el tope, como el
+// estimado. De mayor a menor; sin las de menos de un centavo.
+export function rendimientoDelDia(f: Finanzas, movs: Movimiento[], dia: string): RendimientoDelDia {
+  const mes = dia.slice(0, 7)
+  const hasta: Finanzas = {
+    ...f,
+    cuentas: f.cuentas.map((c) => ({ ...c, saldos: c.saldos.filter((s) => s.mes <= mes && fechaBase(s) <= dia) })),
+  }
+  const alCierre = estimados(hasta, movs, diaAnterior(dia))
+  const cuentas: RendimientoDelDia['cuentas'] = []
+  for (const c of hasta.cuentas) {
+    const r = c.rendimiento
+    if (c.tipo === 'tarjeta' || r === undefined || !(r > 0)) continue
+    const s = ultimoSaldo(c, mes)
+    if (!s) continue
+    const base = fechaBase(s) === dia ? units(s.monto) : alCierre.get(c.id)?.monto
+    if (base === undefined) continue
+    const monto = capitaliza(base, r, 1, c.tope === undefined ? undefined : units(c.tope)) - base
+    if (monto >= CENTAVO) cuentas.push({ id: c.id, nombre: c.nombre, monto })
+  }
+  cuentas.sort((a, b) => (a.monto === b.monto ? 0 : a.monto > b.monto ? -1 : 1))
+  return { total: cuentas.reduce((t, c) => t + c.monto, 0n), cuentas }
 }
