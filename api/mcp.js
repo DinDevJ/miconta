@@ -1897,7 +1897,8 @@ function panorama(d, mes) {
       nombre: t.tarjeta.nombre,
       monto: MXN(t.monto),
       fechaLimite: t.fechaLimite,
-      dias: t.dias
+      dias: t.dias,
+      estado: t.estado
     }));
     const enc = encabezado(d.settings.finanzas, movs, d.hoy, d.ventana?.desde);
     if (enc.sinCaptura < enc.tarjetas.length) deudaTotal = MXN(enc.debo);

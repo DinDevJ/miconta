@@ -368,6 +368,7 @@ test('las herramientas declaradas son las cuatro de solo lectura', () => {
   assert.match(SISTEMA, /Sin datos cargados para ese mes/)
   assert.match(SISTEMA, /pagado/)
   assert.match(SISTEMA, /provisional/)
+  assert.match(SISTEMA, /tarjetas por pagar traen estado: capturado/)
   assert.match(HERRAMIENTAS[0].description, /Solo en el mes en curso/)
 })
 

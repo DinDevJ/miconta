@@ -108,11 +108,21 @@ test('las cifras del panorama salen de resumenMovimientos, flujoLibre y proximos
   const tarjetas = proximosPagos(d.settings.finanzas.cuentas, movs, d.hoy)
   assert.deepEqual(
     p.tarjetas,
-    tarjetas.map((t) => ({ nombre: t.tarjeta.nombre, monto: money(t.monto), fechaLimite: t.fechaLimite, dias: t.dias })),
+    tarjetas.map((t) => ({ nombre: t.tarjeta.nombre, monto: money(t.monto), fechaLimite: t.fechaLimite, dias: t.dias, estado: t.estado })),
   )
+  assert.equal(p.tarjetas[0].estado, 'estimado')
   assert.equal(p.revisar, r.revisar)
   assert.equal(p.revisar, 1)
   assert.ok(p.avisos.includes('1 movimiento por revisar.'))
+})
+
+test('una tarjeta con su pago anotado del estado de cuenta sale como capturado', () => {
+  const base = prefs()
+  const cuentas = base.finanzas.cuentas.map((c) =>
+    c.id === 'tc' ? { ...c, pagosCapturados: [{ corte: '2026-12', fecha: '2026-12-15', monto: '450.75' }] } : c,
+  )
+  const p = panorama(datos({ settings: readSettings({ ...base, finanzas: { ...base.finanzas, cuentas } }) }), '2026-12')
+  assert.deepEqual(p.tarjetas, [{ nombre: 'Nu crédito', monto: '$450.75', fechaLimite: '2027-01-03', dias: 18, estado: 'capturado' }])
 })
 
 test('top de comercios agrupa por comercio, suma y cuenta las veces', () => {
