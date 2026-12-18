@@ -70,92 +70,6 @@ function cleanDetails(d) {
   };
 }
 
-// src/finanzas.ts
-var tipos = ["cuenta", "apartado", "tarjeta"];
-var terminacionValida = /^\d{4}$/;
-var diaValido = (n) => typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 31;
-var mesValido = /^\d{4}-(0[1-9]|1[0-2])$/;
-var saldoMonto = /^\d{1,15}(\.\d{1,2})?$/;
-function saldoError(monto) {
-  return saldoMonto.test(monto) ? null : "El saldo debe ser un n\xFAmero sin signo con hasta 2 decimales.";
-}
-function repartoError(r, cuentas) {
-  const vistas = /* @__PURE__ */ new Set();
-  let suma = 0;
-  for (const x of r) {
-    if (!cuentas.some((c) => c.id === x.cuentaId)) return "El reparto usa una cuenta que no existe.";
-    if (vistas.has(x.cuentaId)) return "Una cuenta aparece m\xE1s de una vez en el reparto.";
-    vistas.add(x.cuentaId);
-    if (!Number.isInteger(x.porcentaje) || x.porcentaje < 0 || x.porcentaje > 100)
-      return "Cada porcentaje debe ser un entero de 0 a 100.";
-    suma += x.porcentaje;
-  }
-  return suma === 100 ? null : "Los porcentajes deben sumar 100.";
-}
-function readReparto(value, cuentas) {
-  if (!Array.isArray(value)) return void 0;
-  const r = [];
-  for (const x of value) {
-    if (!x || typeof x !== "object") return void 0;
-    const o = x;
-    if (typeof o.cuentaId !== "string" || typeof o.porcentaje !== "number") return void 0;
-    r.push({ cuentaId: o.cuentaId, porcentaje: o.porcentaje });
-  }
-  return repartoError(r, cuentas) === null ? r : void 0;
-}
-function readSaldos(value) {
-  if (!Array.isArray(value)) return [];
-  const porMes = /* @__PURE__ */ new Map();
-  for (const raw of value) {
-    if (!raw || typeof raw !== "object") continue;
-    const r = raw;
-    if (typeof r.mes !== "string" || !mesValido.test(r.mes)) continue;
-    if (typeof r.monto !== "string" || saldoError(r.monto) !== null) continue;
-    const fecha = readDate(r.fecha);
-    if (!fecha) continue;
-    const previo = porMes.get(r.mes);
-    if (!previo || fecha > previo.fecha) porMes.set(r.mes, { mes: r.mes, fecha, monto: r.monto });
-  }
-  return [...porMes.values()].sort((a, b) => a.mes.localeCompare(b.mes));
-}
-function readFinanzas(value) {
-  const v = value && typeof value === "object" ? value : {};
-  if (!Array.isArray(v.cuentas)) return { cuentas: [] };
-  const cuentas = [];
-  const madres = /* @__PURE__ */ new Map();
-  for (const raw of v.cuentas) {
-    if (!raw || typeof raw !== "object") continue;
-    const r = raw;
-    if (typeof r.id !== "string" || !r.id || cuentas.some((c2) => c2.id === r.id)) continue;
-    if (typeof r.nombre !== "string" || typeof r.tipo !== "string" || !tipos.includes(r.tipo)) continue;
-    const corto = (t) => t.trim().slice(0, 60).trim();
-    const c = {
-      id: r.id,
-      nombre: corto(r.nombre),
-      institucion: typeof r.institucion === "string" ? corto(r.institucion) : "",
-      tipo: r.tipo,
-      saldos: readSaldos(r.saldos)
-    };
-    if (c.nombre.length < 1) continue;
-    if (r.impuestos === true) c.impuestos = true;
-    if (c.tipo === "tarjeta") {
-      if (typeof r.terminacion === "string" && terminacionValida.test(r.terminacion)) c.terminacion = r.terminacion;
-      if (diaValido(r.corte)) c.corte = r.corte;
-      if (diaValido(r.limite)) c.limite = r.limite;
-    }
-    if (r.operacion === true && !cuentas.some((o) => o.operacion)) c.operacion = true;
-    madres.set(c.id, r.madre);
-    cuentas.push(c);
-  }
-  for (const c of cuentas) {
-    const madre = madres.get(c.id);
-    if (c.tipo === "apartado" && cuentas.some((o) => o.id === madre && o.tipo === "cuenta"))
-      c.madre = madre;
-  }
-  const reparto2 = readReparto(v.reparto, cuentas);
-  return reparto2 ? { cuentas, reparto: reparto2 } : { cuentas };
-}
-
 // src/movimientos.ts
 var CATEGORIAS = [
   "Comida",
@@ -468,6 +382,233 @@ function ultimoAvisoPorBanco(avisos) {
     if (!previo || a.fecha > previo) out.set(b, a.fecha);
   }
   return out;
+}
+
+// src/tarjetas.ts
+var MS_DIA = 864e5;
+var pad = (n) => String(n).padStart(2, "0");
+var fechaDe = (y, m, d) => `${y}-${pad(m)}-${pad(d)}`;
+var diasDelMes = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+var parte = (f) => ({ y: +f.slice(0, 4), m: +f.slice(5, 7), d: +f.slice(8, 10) });
+var utc = (f) => Date.UTC(+f.slice(0, 4), +f.slice(5, 7) - 1, +f.slice(8, 10));
+function sumaDias(f, n) {
+  return new Date(utc(f) + n * MS_DIA).toISOString().slice(0, 10);
+}
+function mesMas(y, m, n) {
+  const i = y * 12 + (m - 1) + n;
+  return { y: Math.floor(i / 12), m: i % 12 + 1 };
+}
+var diaDelMes = (y, m, dia) => fechaDe(y, m, Math.min(dia, diasDelMes(y, m)));
+function datosCorte(t) {
+  if (t.corte === void 0 || t.limite === void 0)
+    throw new Error("La tarjeta necesita d\xEDa de corte y d\xEDa l\xEDmite de pago.");
+  return { corte: t.corte, limite: t.limite };
+}
+function periodoQueTermina(t, hasta) {
+  const { corte, limite } = datosCorte(t);
+  const { y, m } = parte(hasta);
+  const ant = mesMas(y, m, -1);
+  const sig = mesMas(y, m, 1);
+  return {
+    desde: sumaDias(diaDelMes(ant.y, ant.m, corte), 1),
+    hasta,
+    fechaLimite: diaDelMes(sig.y, sig.m, limite)
+  };
+}
+function periodoTarjeta(t, hoy) {
+  const { corte } = datosCorte(t);
+  const { y, m } = parte(hoy);
+  let hasta = diaDelMes(y, m, corte);
+  if (hasta > hoy) {
+    const ant = mesMas(y, m, -1);
+    hasta = diaDelMes(ant.y, ant.m, corte);
+  }
+  return periodoQueTermina(t, hasta);
+}
+function periodoPorPagar(t, hoy) {
+  let actual = periodoTarjeta(t, hoy);
+  if (actual.fechaLimite < hoy) {
+    const { corte } = datosCorte(t);
+    const { y, m } = parte(actual.hasta);
+    const sig = mesMas(y, m, 1);
+    return periodoQueTermina(t, diaDelMes(sig.y, sig.m, corte));
+  }
+  for (; ; ) {
+    const { y, m } = parte(actual.hasta);
+    const ant = mesMas(y, m, -1);
+    const previo = periodoQueTermina(t, diaDelMes(ant.y, ant.m, datosCorte(t).corte));
+    if (previo.fechaLimite < hoy) return actual;
+    actual = previo;
+  }
+}
+function bancoTarjeta(t) {
+  const i = ` ${normalizarTexto(t.institucion).replace(/[^a-z0-9]+/g, " ")} `;
+  const junto = i.replace(/ /g, "");
+  if (i.includes(" nu ") || junto.includes("nubank")) return "Nu";
+  if (i.includes(" bbva ") || i.includes(" bancomer ")) return "BBVA";
+  if (junto.includes("mercadopago")) return "Mercado Pago";
+  if (junto.includes("banamex") || i.includes(" banco nacional de mexico ")) return "Banamex";
+  return null;
+}
+function aPagarEstimado(t, movs, hoy, unicaDelBanco) {
+  const periodo = periodoPorPagar(t, hoy);
+  const banco = bancoTarjeta(t);
+  let monto = 0n;
+  let avisos = 0;
+  let pagado = 0n;
+  for (const m of movs) {
+    if (m.monto === null || banco === null || m.banco !== banco) continue;
+    if (m.tipo === "gasto" && m.medio === "tarjeta") {
+      if (m.fecha < periodo.desde || m.fecha > periodo.hasta) continue;
+      if (m.terminacion ? m.terminacion !== t.terminacion : !unicaDelBanco) continue;
+      monto += m.monto;
+      avisos++;
+    } else if (m.tipo === "traspaso" && m.clase === "pagoTarjeta" && m.origen !== "pareja") {
+      if (m.fecha <= periodo.hasta || m.fecha > hoy) continue;
+      if (!unicaDelBanco && !(m.terminacion && m.terminacion === t.terminacion)) continue;
+      pagado += m.monto;
+    }
+  }
+  const resto = monto - pagado;
+  return { monto: resto > 0n ? resto : 0n, periodo, avisos, pagado };
+}
+function proximosPagos(cuentas, movs, hoy) {
+  const tarjetas = cuentas.filter((c) => c.tipo === "tarjeta" && c.corte !== void 0 && c.limite !== void 0);
+  return tarjetas.map((tarjeta) => {
+    const banco = bancoTarjeta(tarjeta);
+    const unica = banco !== null && tarjetas.filter((o) => bancoTarjeta(o) === banco).length === 1;
+    const { monto, periodo, avisos } = aPagarEstimado(tarjeta, movs, hoy, unica);
+    return {
+      tarjeta,
+      monto,
+      avisos,
+      fechaLimite: periodo.fechaLimite,
+      dias: Math.round((utc(periodo.fechaLimite) - utc(hoy)) / MS_DIA)
+    };
+  }).sort((a, b) => a.fechaLimite.localeCompare(b.fechaLimite));
+}
+
+// src/finanzas.ts
+var tipos = ["cuenta", "apartado", "tarjeta"];
+var terminacionValida = /^\d{4}$/;
+var diaValido = (n) => typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 31;
+var mesValido = /^\d{4}-(0[1-9]|1[0-2])$/;
+var saldoMonto = /^\d{1,15}(\.\d{1,2})?$/;
+var rendimientoValido = (r) => typeof r === "number" && r > 0 && r <= 100 && Math.abs(Math.round(r * 100) - r * 100) < 1e-6;
+var MAX_MSI = 60;
+function saldoError(monto) {
+  return saldoMonto.test(monto) ? null : "El saldo debe ser un n\xFAmero sin signo con hasta 2 decimales.";
+}
+function msiError(m) {
+  const concepto = m.concepto.trim();
+  if (concepto.length < 1 || concepto.length > 60) return "El concepto debe tener de 1 a 60 caracteres.";
+  if (saldoError(m.monto) !== null) return "El monto debe ser un n\xFAmero sin signo con hasta 2 decimales.";
+  if (!Number.isInteger(m.meses) || m.meses < 2 || m.meses > 48) return "Los meses deben ser de 2 a 48.";
+  if (!readDate(m.fecha)) return "La fecha de compra no es v\xE1lida.";
+  if (!mesValido.test(m.primerMes)) return "El primer mes no es v\xE1lido.";
+  return null;
+}
+function repartoError(r, cuentas) {
+  const vistas = /* @__PURE__ */ new Set();
+  let suma = 0;
+  for (const x of r) {
+    if (!cuentas.some((c) => c.id === x.cuentaId)) return "El reparto usa una cuenta que no existe.";
+    if (vistas.has(x.cuentaId)) return "Una cuenta aparece m\xE1s de una vez en el reparto.";
+    vistas.add(x.cuentaId);
+    if (!Number.isInteger(x.porcentaje) || x.porcentaje < 0 || x.porcentaje > 100)
+      return "Cada porcentaje debe ser un entero de 0 a 100.";
+    suma += x.porcentaje;
+  }
+  return suma === 100 ? null : "Los porcentajes deben sumar 100.";
+}
+function readReparto(value, cuentas) {
+  if (!Array.isArray(value)) return void 0;
+  const r = [];
+  for (const x of value) {
+    if (!x || typeof x !== "object") return void 0;
+    const o = x;
+    if (typeof o.cuentaId !== "string" || typeof o.porcentaje !== "number") return void 0;
+    r.push({ cuentaId: o.cuentaId, porcentaje: o.porcentaje });
+  }
+  return repartoError(r, cuentas) === null ? r : void 0;
+}
+function readSaldos(value) {
+  if (!Array.isArray(value)) return [];
+  const porMes = /* @__PURE__ */ new Map();
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw;
+    if (typeof r.mes !== "string" || !mesValido.test(r.mes)) continue;
+    if (typeof r.monto !== "string" || saldoError(r.monto) !== null) continue;
+    const fecha = readDate(r.fecha);
+    if (!fecha) continue;
+    const previo = porMes.get(r.mes);
+    if (!previo || fecha > previo.fecha) porMes.set(r.mes, { mes: r.mes, fecha, monto: r.monto });
+  }
+  return [...porMes.values()].sort((a, b) => a.mes.localeCompare(b.mes));
+}
+function readMsi(value) {
+  if (!Array.isArray(value)) return [];
+  const msi = [];
+  for (const raw of value) {
+    if (msi.length >= MAX_MSI) break;
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw;
+    if (typeof r.id !== "string" || !r.id || msi.some((m2) => m2.id === r.id)) continue;
+    if (typeof r.concepto !== "string" || typeof r.monto !== "string" || typeof r.meses !== "number") continue;
+    if (typeof r.fecha !== "string" || typeof r.primerMes !== "string") continue;
+    const m = {
+      id: r.id,
+      concepto: r.concepto,
+      monto: r.monto,
+      meses: r.meses,
+      fecha: r.fecha,
+      primerMes: r.primerMes
+    };
+    if (msiError(m) !== null) continue;
+    if (typeof r.movimientoId === "string" && r.movimientoId) m.movimientoId = r.movimientoId;
+    msi.push(m);
+  }
+  return msi;
+}
+function readFinanzas(value) {
+  const v = value && typeof value === "object" ? value : {};
+  if (!Array.isArray(v.cuentas)) return { cuentas: [] };
+  const cuentas = [];
+  const madres = /* @__PURE__ */ new Map();
+  for (const raw of v.cuentas) {
+    if (!raw || typeof raw !== "object") continue;
+    const r = raw;
+    if (typeof r.id !== "string" || !r.id || cuentas.some((c2) => c2.id === r.id)) continue;
+    if (typeof r.nombre !== "string" || typeof r.tipo !== "string" || !tipos.includes(r.tipo)) continue;
+    const corto = (t) => t.trim().slice(0, 60).trim();
+    const c = {
+      id: r.id,
+      nombre: corto(r.nombre),
+      institucion: typeof r.institucion === "string" ? corto(r.institucion) : "",
+      tipo: r.tipo,
+      saldos: readSaldos(r.saldos)
+    };
+    if (c.nombre.length < 1) continue;
+    if (r.impuestos === true) c.impuestos = true;
+    if (c.tipo === "tarjeta") {
+      if (typeof r.terminacion === "string" && terminacionValida.test(r.terminacion)) c.terminacion = r.terminacion;
+      if (diaValido(r.corte)) c.corte = r.corte;
+      if (diaValido(r.limite)) c.limite = r.limite;
+      const msi = readMsi(r.msi);
+      if (msi.length) c.msi = msi;
+    } else if (rendimientoValido(r.rendimiento)) c.rendimiento = r.rendimiento;
+    if (r.operacion === true && !cuentas.some((o) => o.operacion)) c.operacion = true;
+    madres.set(c.id, r.madre);
+    cuentas.push(c);
+  }
+  for (const c of cuentas) {
+    const madre = madres.get(c.id);
+    if (c.tipo === "apartado" && cuentas.some((o) => o.id === madre && o.tipo === "cuenta"))
+      c.madre = madre;
+  }
+  const reparto2 = readReparto(v.reparto, cuentas);
+  return reparto2 ? { cuentas, reparto: reparto2 } : { cuentas };
 }
 
 // src/settings.ts
@@ -1063,110 +1204,6 @@ function pagoDelMes(entries, receipts, settings, month) {
     noOpening: !opening,
     receipts: latest
   });
-}
-
-// src/tarjetas.ts
-var MS_DIA = 864e5;
-var pad = (n) => String(n).padStart(2, "0");
-var fechaDe = (y, m, d) => `${y}-${pad(m)}-${pad(d)}`;
-var diasDelMes = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
-var parte = (f) => ({ y: +f.slice(0, 4), m: +f.slice(5, 7), d: +f.slice(8, 10) });
-var utc = (f) => Date.UTC(+f.slice(0, 4), +f.slice(5, 7) - 1, +f.slice(8, 10));
-function sumaDias(f, n) {
-  return new Date(utc(f) + n * MS_DIA).toISOString().slice(0, 10);
-}
-function mesMas(y, m, n) {
-  const i = y * 12 + (m - 1) + n;
-  return { y: Math.floor(i / 12), m: i % 12 + 1 };
-}
-var diaDelMes = (y, m, dia) => fechaDe(y, m, Math.min(dia, diasDelMes(y, m)));
-function datosCorte(t) {
-  if (t.corte === void 0 || t.limite === void 0)
-    throw new Error("La tarjeta necesita d\xEDa de corte y d\xEDa l\xEDmite de pago.");
-  return { corte: t.corte, limite: t.limite };
-}
-function periodoQueTermina(t, hasta) {
-  const { corte, limite } = datosCorte(t);
-  const { y, m } = parte(hasta);
-  const ant = mesMas(y, m, -1);
-  const sig = mesMas(y, m, 1);
-  return {
-    desde: sumaDias(diaDelMes(ant.y, ant.m, corte), 1),
-    hasta,
-    fechaLimite: diaDelMes(sig.y, sig.m, limite)
-  };
-}
-function periodoTarjeta(t, hoy) {
-  const { corte } = datosCorte(t);
-  const { y, m } = parte(hoy);
-  let hasta = diaDelMes(y, m, corte);
-  if (hasta > hoy) {
-    const ant = mesMas(y, m, -1);
-    hasta = diaDelMes(ant.y, ant.m, corte);
-  }
-  return periodoQueTermina(t, hasta);
-}
-function periodoPorPagar(t, hoy) {
-  let actual = periodoTarjeta(t, hoy);
-  if (actual.fechaLimite < hoy) {
-    const { corte } = datosCorte(t);
-    const { y, m } = parte(actual.hasta);
-    const sig = mesMas(y, m, 1);
-    return periodoQueTermina(t, diaDelMes(sig.y, sig.m, corte));
-  }
-  for (; ; ) {
-    const { y, m } = parte(actual.hasta);
-    const ant = mesMas(y, m, -1);
-    const previo = periodoQueTermina(t, diaDelMes(ant.y, ant.m, datosCorte(t).corte));
-    if (previo.fechaLimite < hoy) return actual;
-    actual = previo;
-  }
-}
-function bancoTarjeta(t) {
-  const i = ` ${normalizarTexto(t.institucion).replace(/[^a-z0-9]+/g, " ")} `;
-  const junto = i.replace(/ /g, "");
-  if (i.includes(" nu ") || junto.includes("nubank")) return "Nu";
-  if (i.includes(" bbva ") || i.includes(" bancomer ")) return "BBVA";
-  if (junto.includes("mercadopago")) return "Mercado Pago";
-  if (junto.includes("banamex") || i.includes(" banco nacional de mexico ")) return "Banamex";
-  return null;
-}
-function aPagarEstimado(t, movs, hoy, unicaDelBanco) {
-  const periodo = periodoPorPagar(t, hoy);
-  const banco = bancoTarjeta(t);
-  let monto = 0n;
-  let avisos = 0;
-  let pagado = 0n;
-  for (const m of movs) {
-    if (m.monto === null || banco === null || m.banco !== banco) continue;
-    if (m.tipo === "gasto" && m.medio === "tarjeta") {
-      if (m.fecha < periodo.desde || m.fecha > periodo.hasta) continue;
-      if (m.terminacion ? m.terminacion !== t.terminacion : !unicaDelBanco) continue;
-      monto += m.monto;
-      avisos++;
-    } else if (m.tipo === "traspaso" && m.clase === "pagoTarjeta" && m.origen !== "pareja") {
-      if (m.fecha <= periodo.hasta || m.fecha > hoy) continue;
-      if (!unicaDelBanco && !(m.terminacion && m.terminacion === t.terminacion)) continue;
-      pagado += m.monto;
-    }
-  }
-  const resto = monto - pagado;
-  return { monto: resto > 0n ? resto : 0n, periodo, avisos, pagado };
-}
-function proximosPagos(cuentas, movs, hoy) {
-  const tarjetas = cuentas.filter((c) => c.tipo === "tarjeta" && c.corte !== void 0 && c.limite !== void 0);
-  return tarjetas.map((tarjeta) => {
-    const banco = bancoTarjeta(tarjeta);
-    const unica = banco !== null && tarjetas.filter((o) => bancoTarjeta(o) === banco).length === 1;
-    const { monto, periodo, avisos } = aPagarEstimado(tarjeta, movs, hoy, unica);
-    return {
-      tarjeta,
-      monto,
-      avisos,
-      fechaLimite: periodo.fechaLimite,
-      dias: Math.round((utc(periodo.fechaLimite) - utc(hoy)) / MS_DIA)
-    };
-  }).sort((a, b) => a.fechaLimite.localeCompare(b.fechaLimite));
 }
 
 // src/sobres.ts

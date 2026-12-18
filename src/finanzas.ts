@@ -1,10 +1,23 @@
 import { money, units } from './model.ts'
 import { readDate } from './settings.ts'
+import { bancoTarjeta } from './tarjetas.ts'
 
 // Accounts and savings pockets ("apartados") with balances typed by hand from
 // the bank app, stored in prefs.finanzas. Pesos only; one balance per month.
 export type Saldo = { mes: string; fecha: string; monto: string }
 export type TipoCuenta = 'cuenta' | 'apartado' | 'tarjeta'
+// Una compra a meses sin intereses de una tarjeta: `monto` es el total de la
+// compra; `primerMes` es el mes del corte que cobra la primera mensualidad;
+// `movimientoId`, el aviso de esa compra si el dueño lo ligó.
+export type Msi = {
+  id: string
+  concepto: string
+  monto: string
+  meses: number
+  fecha: string
+  primerMes: string
+  movimientoId?: string
+}
 export type Cuenta = {
   id: string
   nombre: string
@@ -18,6 +31,11 @@ export type Cuenta = {
   limite?: number
   // La cuenta donde cae el dinero del negocio; solo una en todo Finanzas.
   operacion?: true
+  // Solo 'cuenta' y 'apartado': % anual, mayor que 0 y hasta 100, 2 decimales.
+  rendimiento?: number
+  // Solo 'tarjeta': sus compras a meses (máximo 60). Los `saldos` de una
+  // tarjeta son su deuda, que ya incluye lo que falta de estas compras.
+  msi?: Msi[]
   saldos: Saldo[]
 }
 export type Reparto = { cuentaId: string; porcentaje: number }[]
@@ -28,6 +46,10 @@ const terminacionValida = /^\d{4}$/
 const diaValido = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 31
 const mesValido = /^\d{4}-(0[1-9]|1[0-2])$/
 const saldoMonto = /^\d{1,15}(\.\d{1,2})?$/
+// Hasta 2 decimales con tolerancia: en coma flotante 1.1 * 100 no es 110 exacto.
+const rendimientoValido = (r: unknown): r is number =>
+  typeof r === 'number' && r > 0 && r <= 100 && Math.abs(Math.round(r * 100) - r * 100) < 1e-6
+const MAX_MSI = 60
 
 export function saldoError(monto: string): string | null {
   return saldoMonto.test(monto) ? null : 'El saldo debe ser un número sin signo con hasta 2 decimales.'
@@ -47,6 +69,27 @@ export function saldoCuentaError(nombre: string, texto: string): string | null {
   const monto = normalizarMonto(texto)
   if (!monto || saldoError(monto) === null) return null
   return `El saldo de ${nombre} debe ser un número sin signo con hasta 2 decimales, como 1,000.50.`
+}
+
+// El rendimiento tecleado: "13%", " 13.5 " → número; vacío → null (no rinde);
+// "13,5" o fuera de rango → 'invalido'.
+export function normalizarRendimiento(texto: string): number | null | 'invalido' {
+  const s = texto.replace(/\s/g, '').replace(/%$/, '')
+  if (!s) return null
+  if (!/^\d{1,3}(\.\d{1,2})?$/.test(s)) return 'invalido'
+  const r = Number(s)
+  return rendimientoValido(r) ? r : 'invalido'
+}
+
+// Null cuando la compra a meses es válida; si no, el motivo para el formulario.
+export function msiError(m: Omit<Msi, 'id'>): string | null {
+  const concepto = m.concepto.trim()
+  if (concepto.length < 1 || concepto.length > 60) return 'El concepto debe tener de 1 a 60 caracteres.'
+  if (saldoError(m.monto) !== null) return 'El monto debe ser un número sin signo con hasta 2 decimales.'
+  if (!Number.isInteger(m.meses) || m.meses < 2 || m.meses > 48) return 'Los meses deben ser de 2 a 48.'
+  if (!readDate(m.fecha)) return 'La fecha de compra no es válida.'
+  if (!mesValido.test(m.primerMes)) return 'El primer mes no es válido.'
+  return null
 }
 
 // Null when valid; otherwise the reason, in Spanish, for the form. `otras` are
@@ -77,6 +120,11 @@ export function cuentaError(
   if (c.corte !== undefined && !diaValido(c.corte)) return 'El día de corte debe ser de 1 a 31.'
   if (c.limite !== undefined && !diaValido(c.limite)) return 'El día límite de pago debe ser de 1 a 31.'
   if (c.operacion && otras.some((o) => o.operacion)) return 'Solo una cuenta puede ser la de operación.'
+  if (c.rendimiento !== undefined) {
+    if (c.tipo === 'tarjeta') return 'El rendimiento es solo de cuentas y apartados.'
+    if (!rendimientoValido(c.rendimiento))
+      return 'El rendimiento debe ser mayor que 0 y hasta 100, con hasta 2 decimales.'
+  }
   return null
 }
 
@@ -125,6 +173,31 @@ function readSaldos(value: unknown): Saldo[] {
   return [...porMes.values()].sort((a, b) => a.mes.localeCompare(b.mes))
 }
 
+function readMsi(value: unknown): Msi[] {
+  if (!Array.isArray(value)) return []
+  const msi: Msi[] = []
+  for (const raw of value) {
+    if (msi.length >= MAX_MSI) break
+    if (!raw || typeof raw !== 'object') continue
+    const r = raw as Record<string, unknown>
+    if (typeof r.id !== 'string' || !r.id || msi.some((m) => m.id === r.id)) continue
+    if (typeof r.concepto !== 'string' || typeof r.monto !== 'string' || typeof r.meses !== 'number') continue
+    if (typeof r.fecha !== 'string' || typeof r.primerMes !== 'string') continue
+    const m: Msi = {
+      id: r.id,
+      concepto: r.concepto,
+      monto: r.monto,
+      meses: r.meses,
+      fecha: r.fecha,
+      primerMes: r.primerMes,
+    }
+    if (msiError(m) !== null) continue
+    if (typeof r.movimientoId === 'string' && r.movimientoId) m.movimientoId = r.movimientoId
+    msi.push(m)
+  }
+  return msi
+}
+
 // Tolerant reader for prefs.finanzas: garbage is dropped, it never throws.
 export function readFinanzas(value: unknown): Finanzas {
   const v = value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
@@ -153,7 +226,9 @@ export function readFinanzas(value: unknown): Finanzas {
       if (typeof r.terminacion === 'string' && terminacionValida.test(r.terminacion)) c.terminacion = r.terminacion
       if (diaValido(r.corte)) c.corte = r.corte
       if (diaValido(r.limite)) c.limite = r.limite
-    }
+      const msi = readMsi(r.msi)
+      if (msi.length) c.msi = msi
+    } else if (rendimientoValido(r.rendimiento)) c.rendimiento = r.rendimiento
     if (r.operacion === true && !cuentas.some((o) => o.operacion)) c.operacion = true
     madres.set(c.id, r.madre)
     cuentas.push(c)
@@ -263,6 +338,7 @@ export function conCuenta(f: Finanzas, id: string, datos: DatosCuenta): Finanzas
     if (datos.limite !== undefined) limpia.limite = datos.limite
   }
   if (datos.operacion === true) limpia.operacion = true
+  if (datos.tipo !== 'tarjeta' && datos.rendimiento !== undefined) limpia.rendimiento = datos.rendimiento
   const otras = f.cuentas.filter((c) => c.id !== id)
   const previa = f.cuentas.find((c) => c.id === id)
   const error = cuentaError(limpia, otras, previa?.nombre)
@@ -274,8 +350,19 @@ export function conCuenta(f: Finanzas, id: string, datos: DatosCuenta): Finanzas
     )
   if (limpia.tipo === 'apartado' && otras.some((c) => c.madre === id))
     throw new Error('Esta cuenta tiene apartados: cámbialos de cuenta madre antes de convertirla en apartado.')
-  const cuenta: Cuenta = { id, ...limpia, saldos: previa ? previa.saldos : [] }
+  // Un saldo nunca se vuelve deuda ni al revés: al cambiar hacia o desde
+  // tarjeta se borran los saldos y las compras a meses (la vista lo confirma).
+  const pierde = pierdeHistorial(previa, limpia.tipo)
+  const cuenta: Cuenta = { id, ...limpia, saldos: previa && !pierde ? previa.saldos : [] }
+  if (previa?.tipo === 'tarjeta' && previa.msi && limpia.tipo === 'tarjeta') cuenta.msi = previa.msi
   return { ...f, cuentas: previa ? f.cuentas.map((c) => (c.id === id ? cuenta : c)) : [...f.cuentas, cuenta] }
+}
+
+// True si pasar `previa` al tipo `tipo` cruza la frontera de las tarjetas
+// (hacia o desde 'tarjeta') y tiene saldos o compras a meses que se borrarían.
+export function pierdeHistorial(previa: Cuenta | undefined, tipo: TipoCuenta): boolean {
+  if (!previa || (previa.tipo === 'tarjeta') === (tipo === 'tarjeta')) return false
+  return previa.saldos.length > 0 || !!previa.msi?.length
 }
 
 // Guarda el reparto por apartado; `null` lo quita. Lanza el error del
@@ -302,6 +389,51 @@ export class CuentaBorrada extends Error {
 export function editarCuenta(f: Finanzas, id: string, datos: DatosCuenta): Finanzas {
   if (!f.cuentas.some((c) => c.id === id)) throw new CuentaBorrada()
   return conCuenta(f, id, datos)
+}
+
+// La tarjeta `tarjetaId` para cambiar sus compras a meses; lanza `CuentaBorrada`
+// si otra sesión ya la borró.
+function tarjetaPara(f: Finanzas, tarjetaId: string): Cuenta {
+  const t = f.cuentas.find((c) => c.id === tarjetaId)
+  if (!t) throw new CuentaBorrada()
+  if (t.tipo !== 'tarjeta') throw new Error('Las compras a meses son solo de tarjetas.')
+  return t
+}
+
+const conMsiDe = (f: Finanzas, tarjetaId: string, msi: Msi[]): Finanzas => ({
+  ...f,
+  cuentas: f.cuentas.map((c) => {
+    if (c.id !== tarjetaId) return c
+    const { msi: _, ...resto } = c
+    return msi.length ? { ...resto, msi } : resto
+  }),
+})
+
+// Agrega la compra a meses `id` de la tarjeta, o la edita conservando su lugar.
+// El monto se normaliza como un saldo; un dato inválido lanza el error del
+// formulario.
+export function conMsi(f: Finanzas, tarjetaId: string, id: string, datos: Omit<Msi, 'id'>): Finanzas {
+  const t = tarjetaPara(f, tarjetaId)
+  const m: Msi = {
+    id,
+    concepto: datos.concepto.trim(),
+    monto: normalizarMonto(datos.monto),
+    meses: datos.meses,
+    fecha: datos.fecha,
+    primerMes: datos.primerMes,
+  }
+  const error = msiError(m)
+  if (error) throw new Error(error)
+  if (datos.movimientoId) m.movimientoId = datos.movimientoId
+  const previas = t.msi ?? []
+  if (previas.some((x) => x.id === id)) return conMsiDe(f, tarjetaId, previas.map((x) => (x.id === id ? m : x)))
+  if (previas.length >= MAX_MSI) throw new Error('Una tarjeta puede tener hasta 60 compras a meses.')
+  return conMsiDe(f, tarjetaId, [...previas, m])
+}
+
+export function sinMsi(f: Finanzas, tarjetaId: string, id: string): Finanzas {
+  const t = tarjetaPara(f, tarjetaId)
+  return conMsiDe(f, tarjetaId, (t.msi ?? []).filter((m) => m.id !== id))
 }
 
 // The preferences to save after applying `cambio` to the stored finanzas (not
@@ -343,7 +475,8 @@ export function resumen(
 // The chart starts at the first month any account has a balance: before it
 // there is no data, not zero money.
 export function desdePrimerSaldo(f: Finanzas, meses: string[]): string[] {
-  const primeros = f.cuentas.flatMap((c) => (c.saldos.length ? [c.saldos[0].mes] : []))
+  // La deuda de una tarjeta no es dinero: no adelanta el inicio de la gráfica.
+  const primeros = f.cuentas.flatMap((c) => (c.tipo !== 'tarjeta' && c.saldos.length ? [c.saldos[0].mes] : []))
   if (!primeros.length) return []
   const primero = primeros.reduce((a, b) => (b < a ? b : a))
   return meses.filter((m) => m >= primero)
@@ -351,6 +484,33 @@ export function desdePrimerSaldo(f: Finanzas, meses: string[]): string[] {
 
 export function evolucion(f: Finanzas, meses: string[]): { mes: string; total: bigint }[] {
   return meses.map((mes) => ({ mes, total: resumen(f, mes).total }))
+}
+
+// La fecha desde la que cuentan los avisos para un saldo: la de captura, salvo
+// que se capture después de su mes (entonces, el último día de ese mes).
+export function fechaBase(s: Saldo): string {
+  const y = +s.mes.slice(0, 4)
+  const m = +s.mes.slice(5, 7)
+  const ultimo = `${s.mes}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`
+  return s.fecha < ultimo ? s.fecha : ultimo
+}
+
+// Cajita de Nu: un apartado de Nu, por su institución o por su cuenta madre.
+export function esCajitaNu(c: Cuenta, cuentas: Cuenta[]): boolean {
+  if (c.tipo !== 'apartado') return false
+  if (bancoTarjeta(c) === 'Nu') return true
+  const madre = cuentas.find((o) => o.id === c.madre && o.tipo === 'cuenta')
+  return !!madre && bancoTarjeta(madre) === 'Nu'
+}
+
+// La cuenta madre de un apartado; a una cajita de Nu sin madre le toca la única
+// cuenta de Nu (con dos o ninguna, no se adivina).
+export function madreDe(c: Cuenta, cuentas: Cuenta[]): Cuenta | null {
+  const madre = c.madre ? cuentas.find((o) => o.id === c.madre && o.tipo === 'cuenta') : undefined
+  if (madre) return madre
+  if (!esCajitaNu(c, cuentas)) return null
+  const nu = cuentas.filter((o) => o.tipo === 'cuenta' && bancoTarjeta(o) === 'Nu')
+  return nu.length === 1 ? nu[0] : null
 }
 
 // Money set aside for taxes against the next SAT payment (null: unknown).

@@ -473,3 +473,191 @@ test('conCuenta no deja convertir en tarjeta una cuenta que está en el reparto'
   // Editar otra cosa de una cuenta del reparto sigue funcionando.
   assert.equal(conCuentaF26(f, 'a', { nombre: 'Ahorro 2', institucion: 'Nu', tipo: 'cuenta' }).cuentas[0].nombre, 'Ahorro 2')
 })
+
+// ---- Paso 6, entrega 1: rendimiento, compras a meses, cambio de tipo y cajitas de Nu
+import {
+  normalizarRendimiento, msiError, conMsi, sinMsi, pierdeHistorial, fechaBase, esCajitaNu, madreDe,
+} from '../src/finanzas.ts'
+import { units } from '../src/model.ts'
+
+const base = () => ({
+  cuentas: [
+    { id: 'n', nombre: 'Nu Débito', institucion: 'Nu', tipo: 'cuenta', saldos: [] },
+    { id: 'c', nombre: 'Cajita', institucion: 'Nu', tipo: 'apartado', rendimiento: 13, saldos: [] },
+    { id: 't', nombre: 'Crédito', institucion: 'BBVA', tipo: 'tarjeta', corte: 13, limite: 3, saldos: [] },
+  ],
+})
+const msiValida = (o = {}) => ({
+  concepto: 'Laptop', monto: '12000.00', meses: 12, fecha: '2026-11-20', primerMes: '2026-12', ...o,
+})
+
+test('readFinanzas conserva rendimiento y msi válidos y descarta los malos', () => {
+  const f = readFinanzas({ cuentas: [
+    { id: 'c', nombre: 'Cajita', institucion: 'Nu', tipo: 'apartado', rendimiento: 13, saldos: [] },
+    { id: 'x', nombre: 'Mala', tipo: 'cuenta', rendimiento: 0, saldos: [] },
+    { id: 't', nombre: 'Crédito', tipo: 'tarjeta', rendimiento: 5, msi: [
+      { id: 'm1', concepto: 'Laptop', monto: '12000.00', meses: 12, fecha: '2026-11-20', primerMes: '2026-12' },
+      { id: 'm2', concepto: '', monto: '-1', meses: 1, fecha: 'x', primerMes: '2026-13' },
+    ], saldos: [] },
+  ] })
+  assert.equal(f.cuentas[0].rendimiento, 13)
+  assert.equal(f.cuentas[1].rendimiento, undefined)
+  assert.equal(f.cuentas[2].rendimiento, undefined) // una tarjeta no rinde
+  assert.deepEqual(f.cuentas[2].msi.map((m) => m.id), ['m1'])
+})
+
+test('readFinanzas lee msi solo en tarjetas, sin ids repetidos, hasta 60 y con movimientoId opcional', () => {
+  const m = (id, o = {}) => ({ id, ...msiValida(), ...o })
+  const muchas = Array.from({ length: 65 }, (_, i) => m('m' + i))
+  const f = readFinanzas({ cuentas: [
+    { id: 't', nombre: 'Crédito', institucion: 'BBVA', tipo: 'tarjeta', saldos: [], msi: [
+      m('a', { movimientoId: 'mov1' }), m('a'), m(''), m('b', { movimientoId: '' }), m('c', { meses: 49 }),
+      m('d', { meses: 2.5 }), m('e', { concepto: 'x'.repeat(61) }), m('f', { fecha: '2026-02-30' }), null, 'x',
+    ] },
+    { id: 'u', nombre: 'Otra', institucion: 'Nu', tipo: 'tarjeta', saldos: [], msi: muchas },
+    { id: 'k', nombre: 'Cuenta', institucion: 'Nu', tipo: 'cuenta', saldos: [], msi: [m('a')], rendimiento: 13.555 },
+    { id: 'v', nombre: 'Sin msi', institucion: 'Nu', tipo: 'tarjeta', saldos: [], msi: 'x' },
+  ] })
+  const [t, u, k, v] = f.cuentas
+  assert.deepEqual(t.msi.map((x) => x.id), ['a', 'b'])
+  assert.equal(t.msi[0].movimientoId, 'mov1')
+  assert.equal('movimientoId' in t.msi[1], false)
+  assert.deepEqual(t.msi[0], { id: 'a', ...msiValida(), movimientoId: 'mov1' })
+  assert.equal(u.msi.length, 60)
+  assert.equal('msi' in k, false)
+  assert.equal(k.rendimiento, undefined) // más de 2 decimales
+  assert.equal('msi' in v, false)
+})
+
+test('normalizarRendimiento acepta 13% y 13.5 y rechaza 13,5', () => {
+  assert.equal(normalizarRendimiento('13%'), 13)
+  assert.equal(normalizarRendimiento(' 13.5 '), 13.5)
+  assert.equal(normalizarRendimiento(''), null)
+  assert.equal(normalizarRendimiento('   '), null)
+  assert.equal(normalizarRendimiento('13,5'), 'invalido')
+  assert.equal(normalizarRendimiento('101'), 'invalido')
+  assert.equal(normalizarRendimiento('0'), 'invalido')
+  assert.equal(normalizarRendimiento('13.555'), 'invalido')
+  assert.equal(normalizarRendimiento('100 %'), 100)
+  // Dos decimales que no son exactos en coma flotante (1.1 * 100 ≠ 110).
+  for (const r of ['1.1', '2.05', '10.15', '0.07']) assert.equal(normalizarRendimiento(r), Number(r))
+})
+
+test('editar el corte de una tarjeta conserva sus msi', () => {
+  const f = conMsi(base(), 't', 'm1', msiValida())
+  const g = editarCuenta(f, 't', { nombre: 'Crédito', institucion: 'BBVA', tipo: 'tarjeta', corte: 10, limite: 1 })
+  assert.equal(g.cuentas.find((c) => c.id === 't').msi.length, 1)
+  assert.equal(g.cuentas.find((c) => c.id === 't').corte, 10)
+})
+
+test('cambiar a tarjeta o desde tarjeta borra saldos y msi', () => {
+  const f = conSaldos(base(), '2026-12', '2026-12-18', { c: '500' }, '2026-12-18')
+  assert.equal(pierdeHistorial(f.cuentas.find((c) => c.id === 'c'), 'tarjeta'), true)
+  const g = editarCuenta(f, 'c', { nombre: 'Cajita', institucion: 'Nu', tipo: 'tarjeta' })
+  assert.deepEqual(g.cuentas.find((c) => c.id === 'c').saldos, [])
+  // Desde tarjeta: se van la deuda capturada y las compras a meses.
+  const h = conSaldos(conMsi(base(), 't', 'm1', msiValida()), '2026-12', '2026-12-18', { t: '900' }, '2026-12-18')
+  const tarjeta = h.cuentas.find((c) => c.id === 't')
+  assert.equal(pierdeHistorial(tarjeta, 'cuenta'), true)
+  assert.equal(pierdeHistorial(tarjeta, 'tarjeta'), false)
+  const i = editarCuenta(h, 't', { nombre: 'Crédito', institucion: 'BBVA', tipo: 'cuenta' }).cuentas.find((c) => c.id === 't')
+  assert.deepEqual(i.saldos, [])
+  assert.equal('msi' in i, false)
+  // Entre cuenta y apartado no se pierde nada; sin historial tampoco hay qué perder.
+  assert.equal(pierdeHistorial(f.cuentas.find((c) => c.id === 'c'), 'cuenta'), false)
+  assert.equal(pierdeHistorial(base().cuentas[1], 'tarjeta'), false)
+  assert.equal(pierdeHistorial(undefined, 'tarjeta'), false)
+})
+
+test('rendimiento en una tarjeta es error de formulario', () => {
+  assert.match(cuentaError({ nombre: 'T', institucion: '', tipo: 'tarjeta', rendimiento: 5 }, []), /solo de cuentas y apartados/)
+  assert.equal(cuentaError({ nombre: 'A', institucion: '', tipo: 'apartado', rendimiento: 13.5 }, []), null)
+  assert.equal(cuentaError({ nombre: 'A', institucion: '', tipo: 'apartado', rendimiento: 10.15 }, []), null)
+  for (const r of [0, -1, 100.01, 13.555])
+    assert.equal(
+      cuentaError({ nombre: 'A', institucion: '', tipo: 'cuenta', rendimiento: r }, []),
+      'El rendimiento debe ser mayor que 0 y hasta 100, con hasta 2 decimales.',
+    )
+})
+
+test('conCuenta guarda el rendimiento de cuentas y apartados', () => {
+  const f = conCuenta({ cuentas: [] }, 'a', datos({ tipo: 'apartado', rendimiento: 13 }))
+  assert.equal(f.cuentas[0].rendimiento, 13)
+  // Quitar el rendimiento al editar lo borra.
+  assert.equal('rendimiento' in editarCuenta(f, 'a', datos({ tipo: 'apartado' })).cuentas[0], false)
+  // Como `madre` o el corte, en una tarjeta el rendimiento se descarta.
+  assert.equal('rendimiento' in conCuenta({ cuentas: [] }, 't', datos({ tipo: 'tarjeta', rendimiento: 5 })).cuentas[0], false)
+  assert.throws(() => conCuenta({ cuentas: [] }, 'a', datos({ rendimiento: 0 })), /mayor que 0 y hasta 100/)
+})
+
+test('desdePrimerSaldo ignora la deuda de una tarjeta y evolucion también', () => {
+  const f = { cuentas: [
+    { id: 't', nombre: 'Crédito', institucion: 'BBVA', tipo: 'tarjeta', saldos: [saldo('2026-06', '5000')] },
+    { id: 'a', nombre: 'Ahorro', institucion: 'Banco Demo', tipo: 'cuenta', saldos: [saldo('2026-10', '100')] },
+  ] }
+  const lastMonths = ['2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11']
+  assert.equal(desdePrimerSaldo(f, lastMonths)[0], '2026-10')
+  assert.equal(evolucion(f, ['2026-10'])[0].total, units('100'))
+})
+
+test('fechaBase de una captura atrasada es el último día de su mes', () => {
+  assert.equal(fechaBase({ mes: '2026-11', fecha: '2026-12-18', monto: '1' }), '2026-11-30')
+  assert.equal(fechaBase({ mes: '2026-12', fecha: '2026-12-18', monto: '1' }), '2026-12-18')
+  assert.equal(fechaBase({ mes: '2028-02', fecha: '2028-03-01', monto: '1' }), '2028-02-29')
+})
+
+test('msiError valida concepto, monto, meses, fecha y primer mes', () => {
+  assert.equal(msiError(msiValida()), null)
+  assert.equal(msiError(msiValida({ concepto: '   ' })), 'El concepto debe tener de 1 a 60 caracteres.')
+  assert.equal(msiError(msiValida({ concepto: 'x'.repeat(61) })), 'El concepto debe tener de 1 a 60 caracteres.')
+  assert.equal(msiError(msiValida({ monto: '-1' })), 'El monto debe ser un número sin signo con hasta 2 decimales.')
+  for (const meses of [1, 49, 2.5])
+    assert.equal(msiError(msiValida({ meses })), 'Los meses deben ser de 2 a 48.')
+  assert.equal(msiError(msiValida({ fecha: '2026-02-30' })), 'La fecha de compra no es válida.')
+  assert.equal(msiError(msiValida({ primerMes: '2026-13' })), 'El primer mes no es válido.')
+})
+
+test('conMsi agrega y edita; sinMsi borra; una tarjeta borrada lanza CuentaBorrada', () => {
+  const f = conMsi(base(), 't', 'm1', msiValida({ concepto: ' Laptop ', monto: '$12,000.00', movimientoId: 'mov1' }))
+  assert.deepEqual(f.cuentas.find((c) => c.id === 't').msi, [{ id: 'm1', ...msiValida(), movimientoId: 'mov1' }])
+  const g = conMsi(f, 't', 'm1', msiValida({ meses: 6 }))
+  assert.deepEqual(g.cuentas.find((c) => c.id === 't').msi, [{ id: 'm1', ...msiValida({ meses: 6 }) }])
+  const h = conMsi(g, 't', 'm2', msiValida({ concepto: 'Tele' }))
+  assert.deepEqual(h.cuentas.find((c) => c.id === 't').msi.map((m) => m.id), ['m1', 'm2'])
+  assert.deepEqual(sinMsi(h, 't', 'm1').cuentas.find((c) => c.id === 't').msi.map((m) => m.id), ['m2'])
+  assert.equal(f.cuentas.find((c) => c.id === 't').msi.length, 1) // no muta
+  assert.throws(() => conMsi(base(), 'z', 'm1', msiValida()), CuentaBorrada)
+  assert.throws(() => sinMsi(base(), 'z', 'm1'), CuentaBorrada)
+  assert.throws(() => conMsi(base(), 't', 'm1', msiValida({ meses: 1 })), /Los meses deben ser de 2 a 48/)
+  assert.throws(() => conMsi(base(), 'c', 'm1', msiValida()), /solo de tarjetas/)
+  let llena = base()
+  for (let i = 0; i < 60; i++) llena = conMsi(llena, 't', 'm' + i, msiValida())
+  assert.throws(() => conMsi(llena, 't', 'otra', msiValida()), /hasta 60/)
+  assert.equal(conMsi(llena, 't', 'm0', msiValida({ meses: 3 })).cuentas[2].msi[0].meses, 3)
+})
+
+test('esCajitaNu por institución propia o por madre Nu; madreDe cae en la única cuenta Nu', () => {
+  const nu = { id: 'n', nombre: 'Nu Débito', institucion: 'Nu', tipo: 'cuenta', saldos: [] }
+  const propia = { id: 'p', nombre: 'Cajita', institucion: 'Nu', tipo: 'apartado', saldos: [] }
+  const hija = { id: 'h', nombre: 'Cajita 2', institucion: '', tipo: 'apartado', madre: 'n', saldos: [] }
+  const mp = { id: 'm', nombre: 'Apartado MP', institucion: 'Mercado Pago', tipo: 'apartado', saldos: [] }
+  const tarjetaNu = { id: 't', nombre: 'Crédito Nu', institucion: 'Nu', tipo: 'tarjeta', saldos: [] }
+  const cuentas = [nu, propia, hija, mp, tarjetaNu]
+  assert.equal(esCajitaNu(propia, cuentas), true)
+  assert.equal(madreDe(propia, cuentas), nu)
+  assert.equal(esCajitaNu(hija, cuentas), true)
+  assert.equal(madreDe(hija, cuentas), nu)
+  assert.equal(esCajitaNu(mp, cuentas), false)
+  assert.equal(madreDe(mp, cuentas), null)
+  assert.equal(esCajitaNu(nu, cuentas), false) // una cuenta no es cajita
+  assert.equal(esCajitaNu(tarjetaNu, cuentas), false)
+  // Con dos cuentas Nu no se adivina la madre; sin ninguna, tampoco hay.
+  const otraNu = { ...nu, id: 'n2', nombre: 'Nu 2' }
+  assert.equal(madreDe(propia, [...cuentas, otraNu]), null)
+  assert.equal(madreDe(propia, [propia]), null)
+  // Una madre que no es de Nu no vuelve cajita al apartado.
+  const banco = { id: 'b', nombre: 'Banco', institucion: 'Banco Demo', tipo: 'cuenta', saldos: [] }
+  const hijaBanco = { ...hija, id: 'hb', madre: 'b' }
+  assert.equal(esCajitaNu(hijaBanco, [banco, hijaBanco]), false)
+  assert.equal(madreDe(hijaBanco, [banco, hijaBanco]), banco)
+})
