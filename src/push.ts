@@ -130,3 +130,31 @@ export function claveAplicacion(base64url: string): Uint8Array<ArrayBuffer> {
   for (let i = 0; i < binario.length; i++) bytes[i] = binario.charCodeAt(i)
   return bytes
 }
+
+export type EstadoPush = 'sinSoporte' | 'bloqueadas' | 'activas' | 'inactivas'
+
+// "Activas" only when this browser's endpoint is in the stored list: a 410 or
+// another session may have removed it while the browser is still subscribed.
+export function estadoPush(e: {
+  soporte: boolean
+  permiso: NotificationPermission | 'n/a'
+  endpointLocal: string | null
+  guardadas: Suscripcion[]
+}): EstadoPush {
+  if (!e.soporte) return 'sinSoporte'
+  if (e.permiso === 'denied') return 'bloqueadas'
+  const local = e.endpointLocal
+  return local && e.guardadas.some((s) => s.endpoint === local) ? 'activas' : 'inactivas'
+}
+
+const MENSAJES: Record<EstadoPush, string> = {
+  sinSoporte: 'Este navegador no puede recibir notificaciones.',
+  bloqueadas:
+    'Bloqueaste las notificaciones de miconta en este navegador. Permítelas en los permisos del sitio y vuelve a intentar.',
+  activas: 'Activadas en este dispositivo.',
+  inactivas: 'Desactivadas en este dispositivo.',
+}
+
+export function mensajeEstado(e: EstadoPush): string {
+  return MENSAJES[e]
+}

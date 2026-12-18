@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   readSuscripciones, conSuscripcion, sinSuscripciones, prefsConPush, nombreDispositivo, contenidoPush,
-  claveAplicacion, PUSH_TTL,
+  claveAplicacion, PUSH_TTL, estadoPush, mensajeEstado,
 } from '../src/push.ts'
 
 const ok = (n, creada, nombre = 'Android · Chrome') =>
@@ -103,4 +103,25 @@ test('claveAplicacion decodifica base64url', () => {
   assert.deepEqual([...claveAplicacion('AQID_-8')], [1, 2, 3, 255, 239])
   assert.deepEqual([...claveAplicacion('AQID_-8=')], [1, 2, 3, 255, 239])
   assert.equal(claveAplicacion('').length, 0)
+})
+
+test('estadoPush: activas solo si el endpoint de este navegador está guardado', () => {
+  const guardadas = [ok(1, dia(1)), ok(2, dia(2))]
+  const e = (cambios) => estadoPush({ soporte: true, permiso: 'granted', endpointLocal: 'https://push.example/2', guardadas, ...cambios })
+  assert.equal(e({ soporte: false, permiso: 'n/a', endpointLocal: null }), 'sinSoporte')
+  assert.equal(e({ permiso: 'denied', endpointLocal: null }), 'bloqueadas')
+  assert.equal(e({}), 'activas')
+  // Lo borró un 410 o se guardó en otra sesión: este navegador sigue suscrito pero no está en la lista.
+  assert.equal(e({ endpointLocal: 'https://push.example/9' }), 'inactivas')
+  assert.equal(e({ endpointLocal: 'https://push.example/2', guardadas: [] }), 'inactivas')
+  assert.equal(e({ endpointLocal: null }), 'inactivas')
+  assert.equal(e({ permiso: 'default', endpointLocal: null }), 'inactivas')
+})
+
+test('mensajeEstado da el texto de cada estado', () => {
+  assert.equal(mensajeEstado('sinSoporte'), 'Este navegador no puede recibir notificaciones.')
+  assert.equal(mensajeEstado('bloqueadas'),
+    'Bloqueaste las notificaciones de miconta en este navegador. Permítelas en los permisos del sitio y vuelve a intentar.')
+  assert.equal(mensajeEstado('activas'), 'Activadas en este dispositivo.')
+  assert.equal(mensajeEstado('inactivas'), 'Desactivadas en este dispositivo.')
 })
