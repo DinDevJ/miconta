@@ -604,6 +604,38 @@ export function conMsi(f: Finanzas, tarjetaId: string, id: string, datos: Omit<M
   return conMsiDe(f, tarjetaId, [...previas, m])
 }
 
+// Guarda la compra a meses del formulario («Compras a meses» o «Fue a meses»)
+// sobre lo guardado (`saveFinanzas`), sin duplicar: con `datos.movimientoId`,
+// una compra ya ligada a ese aviso en cualquier tarjeta se actualiza (conserva
+// su id si `id` es null, es decir, compra nueva en una pestaña vieja o un
+// reintento) y cualquier otra ligada al mismo aviso se quita. La compra `id`
+// guardada en otra tarjeta se mueve a `tarjetaId`. `idNuevo` es el id si no
+// había ninguna. Lanza `CuentaBorrada` si la tarjeta ya no existe.
+export function guardarMsi(
+  f: Finanzas,
+  tarjetaId: string,
+  id: string | null,
+  datos: Omit<Msi, 'id'>,
+  idNuevo: string,
+): Finanzas {
+  tarjetaPara(f, tarjetaId)
+  const ligadas = datos.movimientoId
+    ? f.cuentas.flatMap((t) =>
+        t.tipo === 'tarjeta' ? (t.msi ?? []).filter((m) => m.movimientoId === datos.movimientoId).map((m) => ({ t, m })) : [],
+      )
+    : []
+  const final = id ?? (ligadas.find((l) => l.t.id === tarjetaId) ?? ligadas[0])?.m.id ?? idNuevo
+  // Fuera: la misma compra en otra tarjeta (se mueve) y las demás ligadas al aviso.
+  const fuera = f.cuentas.flatMap((t) =>
+    t.tipo === 'tarjeta'
+      ? (t.msi ?? [])
+          .filter((m) => (m.id === final && t.id !== tarjetaId) || (m.id !== final && ligadas.some((l) => l.m === m)))
+          .map((m) => ({ t: t.id, id: m.id }))
+      : [],
+  )
+  return conMsi(fuera.reduce((g, x) => sinMsi(g, x.t, x.id), f), tarjetaId, final, datos)
+}
+
 export function sinMsi(f: Finanzas, tarjetaId: string, id: string): Finanzas {
   const t = tarjetaPara(f, tarjetaId)
   return conMsiDe(f, tarjetaId, (t.msi ?? []).filter((m) => m.id !== id))

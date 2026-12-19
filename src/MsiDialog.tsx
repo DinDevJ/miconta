@@ -3,8 +3,8 @@ import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { CamposMeses } from './AMeses'
 import { montoEditable } from './cajitas'
 import {
-  conMsi,
   CuentaBorrada,
+  guardarMsi,
   msiError,
   normalizarMonto,
   sinMsi,
@@ -222,6 +222,7 @@ export function FormularioMsi({
       plan: msi ? planDeMsi(msi) : { tipo: 'sin', meses: '', otro: '', mensualidad: '' },
     }
   })
+  const [idNuevo] = useState(() => crypto.randomUUID())
   const elegida = (tarjetas ?? finanzas.cuentas).find((c) => c.id === d.tarjetaId) ?? null
   const cambiar = (patch: Partial<DatosMsi>) => {
     setD((x) => ({ ...x, ...patch }))
@@ -252,16 +253,16 @@ export function FormularioMsi({
   async function submit(e: FormEvent) {
     e.preventDefault()
     if (!elegida) return setError('Elige la tarjeta de esta compra.')
-    const id = msi?.id ?? crypto.randomUUID()
     const invalido =
       d.plan.tipo === 'con' && !normalizarMonto(d.plan.mensualidad)
         ? MENSUALIDAD_OBLIGATORIA
         : msiError({ ...datos(), monto: normalizarMonto(d.monto) })
     if (invalido) return setError(invalido)
-    // La tarjeta donde estaba guardada (si el dueño la cambió, se mueve).
-    const antes = msi ? finanzas.cuentas.find((c) => c.tipo === 'tarjeta' && c.msi?.some((m) => m.id === msi.id)) : undefined
-    const cambio = (f: Datos) =>
-      conMsi(antes && antes.id !== elegida.id ? sinMsi(f, antes.id, id) : f, elegida.id, id, datos())
+    // Sobre lo guardado y sin duplicar: si el dueño cambió la tarjeta, se
+    // mueve; una compra ya ligada a este aviso (otra pestaña, un reintento) se
+    // actualiza en lugar de agregar otra (`guardarMsi`). El id nuevo es el
+    // mismo en cada intento de este formulario: reintentar no agrega otra.
+    const cambio = (f: Datos) => guardarMsi(f, elegida.id, msi?.id ?? null, datos(), idNuevo)
     if (await guardar(cambio)) volver()
   }
   const opcionTarjeta = (c: Cuenta) => c.nombre + (c.terminacion ? ' · ••' + c.terminacion : '')

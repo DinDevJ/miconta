@@ -3,7 +3,7 @@
 // no las mete en «de eso, $X a meses por facturar». Datos falsos y genéricos.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { conMsi, msiError, readFinanzas } from '../src/finanzas.ts'
+import { conMsi, guardarMsi, msiError, readFinanzas } from '../src/finanzas.ts'
 import { costoMsi, deudaTarjeta, estadoMsi, mensualidades } from '../src/deuda.ts'
 import { aPagarEstimado } from '../src/tarjetas.ts'
 import { units } from '../src/model.ts'
@@ -137,3 +137,26 @@ test('conMsi guarda `intereses` solo con true y exige la mensualidad', () => {
   const g = conMsi(f, 't', 'k', { ...sinFlag, mensualidad: '' })
   assert.equal('intereses' in g.cuentas[0].msi[0], false)
 })
+
+test('guardarMsi: una compra ligada a un aviso se guarda una sola vez (pestaña vieja o reintento)', () => {
+  const datos = { concepto: 'Bici Demo', monto: '3000', meses: 3, fecha: '2026-12-01', primerMes: '2026-12', movimientoId: 'c1' }
+  const otra = tarjeta({ id: 'b', nombre: 'Otra Demo', terminacion: '0000' })
+  let f = { cuentas: [tarjeta(), otra] }
+  f = guardarMsi(f, 't', null, datos, 'u1')
+  // Otra pestaña (o un reintento tras un PATCH que sí llegó) no sabe de u1: la actualiza, no agrega otra.
+  f = guardarMsi(f, 't', null, { ...datos, meses: 6 }, 'u2')
+  const t = f.cuentas.find((c) => c.id === 't')
+  assert.deepEqual(t.msi.map((m) => [m.id, m.meses, m.movimientoId]), [['u1', 6, 'c1']])
+  assert.equal(aPagarEstimado(t, [mov({ id: 'c1', monto: units('3000') })], '2026-12-10', true).meses, units('500'))
+  // Editar con el id en mano y cambiar de tarjeta la mueve; nunca quedan dos ligadas al mismo aviso.
+  f = guardarMsi(f, 'b', 'u1', datos, 'u3')
+  assert.deepEqual(f.cuentas.map((c) => (c.msi ?? []).map((m) => m.id)), [[], ['u1']])
+  // Lo guardado ya traía dos ligadas al mismo aviso: queda una.
+  const dup = { cuentas: [tarjeta({ msi: [{ ...datos, id: 'x1' }, { ...datos, id: 'x2' }] })] }
+  assert.deepEqual(guardarMsi(dup, 't', 'x2', datos, 'n').cuentas[0].msi.map((m) => m.id), ['x2'])
+  // Sin aviso ligado: igual que conMsi (agrega con el id nuevo).
+  const { movimientoId: _, ...suelta } = datos
+  assert.equal(guardarMsi(f, 't', null, suelta, 'u9').cuentas[0].msi.length, 1)
+  assert.throws(() => guardarMsi(f, 'borrada', null, datos, 'u9'), CuentaBorradaLike)
+})
+const CuentaBorradaLike = (e) => e?.name === 'CuentaBorrada' || /otra sesión/.test(e?.message ?? '')
