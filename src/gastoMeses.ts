@@ -73,24 +73,55 @@ export function planError(p: PlanMeses, g: GastoParaMeses, t: Cuenta): string | 
 // «$1,234.50» (todo es MXN; sin repetir «MXN» en cada cifra de una línea).
 const mxn = (v: bigint) => money(aCentavos(v), 'MXN').replace(/ MXN$/, '')
 
+// La compra mínima para validar y calcular el plan `p` con el monto `monto`
+// (ya normalizado) y `meses` válidos.
+const compraDePrueba = (p: PlanMeses, monto: string, meses: number): Omit<Msi, 'id'> => {
+  const mensualidad = normalizarMonto(p.mensualidad)
+  return {
+    concepto: 'x',
+    monto,
+    meses,
+    fecha: '2000-01-01',
+    primerMes: '2000-01',
+    ...(mensualidad ? { mensualidad } : {}),
+    ...(p.tipo === 'con' ? { intereses: true as const } : {}),
+  }
+}
+
 // El resumen en vivo: «N mensualidades de $X · total $T · intereses $I» (con
 // intereses) o «N mensualidades de ~$X» (sin intereses: la última puede
-// variar unos centavos). null si aún no hay con qué calcular.
+// variar unos centavos). null si aún no hay con qué calcular o si el plan no
+// sirve (`msiError`: p. ej. una mensualidad del banco que no cuadra).
 export function resumenPlan(p: PlanMeses, montoTexto: string): string | null {
   const meses = mesesDelPlan(p)
   const monto = normalizarMonto(montoTexto)
   if (p.tipo === 'contado' || meses === null || saldoError(monto) !== null || units(monto) <= 0n) return null
-  const mensualidad = normalizarMonto(p.mensualidad)
-  const valida = mensualidad !== '' && saldoError(mensualidad) === null && units(mensualidad) > 0n
-  const base = { id: '', concepto: 'x', monto, meses, fecha: '2000-01-01', primerMes: '2000-01' }
+  const compra = compraDePrueba(p, monto, meses)
+  if (msiError(compra) !== null) return null
+  const m = { ...compra, id: '' }
   if (p.tipo === 'con') {
-    if (!valida) return null
-    const c = costoMsi({ ...base, mensualidad, intereses: true })
-    if (c.intereses < 0n) return null
-    return `${meses} mensualidades de ${mxn(units(mensualidad))} · total ${mxn(c.total)} · intereses ${mxn(c.intereses)}`
+    const c = costoMsi(m)
+    return `${meses} mensualidades de ${mxn(units(compra.mensualidad ?? '0'))} · total ${mxn(c.total)} · intereses ${mxn(c.intereses)}`
   }
-  const cada = valida ? units(mensualidad) : mensualidades(base)[0].monto
+  const cada = compra.mensualidad ? units(compra.mensualidad) : mensualidades(m)[0].monto
   return `${meses} mensualidades de ~${mxn(cada)}`
+}
+
+// El texto en vivo bajo los campos de meses: el resumen (`resumenPlan`) o, si
+// aún no se puede, lo que de verdad falta (sin pedir lo que ya está escrito):
+// los meses, el monto, la mensualidad con intereses o el motivo por el que
+// el plan no sirve (`msiError`). '' de contado.
+export function textoEnVivo(p: PlanMeses, montoTexto: string): string {
+  if (p.tipo === 'contado') return ''
+  const resumen = resumenPlan(p, montoTexto)
+  if (resumen) return resumen
+  const meses = mesesDelPlan(p)
+  if (meses === null)
+    return p.meses === 'otro' && p.otro.trim() ? 'Los meses deben ser de 2 a 60.' : 'Elige a cuántos meses para ver las mensualidades.'
+  const monto = normalizarMonto(montoTexto)
+  if (saldoError(monto) !== null || units(monto) <= 0n) return 'Anota el monto para ver las mensualidades.'
+  if (p.tipo === 'con' && !normalizarMonto(p.mensualidad)) return 'Anota la mensualidad para ver el total y los intereses.'
+  return msiError(compraDePrueba(p, monto, meses)) ?? ''
 }
 
 // En qué corte cae la primera mensualidad (se cambia después en «Compras a meses»).
@@ -122,10 +153,13 @@ export function msiDelMovimiento(cuentas: Cuenta[], movimientoId: string): { tar
   return null
 }
 
-// «A meses: 12 × $1,000.00 (con intereses)».
+// «A meses: 12 × $1,000.00 (con intereses)»; con «~» si las mensualidades no
+// son todas iguales (sin intereses, la última se ajusta al precio).
 export function textoAMeses(m: Msi): string {
-  const cada = mensualidades(m)[0].monto
-  return `A meses: ${m.meses} × ${mxn(cada)} (${m.intereses ? 'con' : 'sin'} intereses)`
+  const ks = mensualidades(m)
+  const cada = ks[0].monto
+  const aprox = ks.some((k) => k.monto !== cada) ? '~' : ''
+  return `A meses: ${m.meses} × ${aprox}${mxn(cada)} (${m.intereses ? 'con' : 'sin'} intereses)`
 }
 
 // La compra a meses del gasto `movimientoId`: con `destino`, la crea o la

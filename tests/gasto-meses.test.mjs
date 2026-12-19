@@ -4,7 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   compraDelGasto, conMsiDeGasto, DE_CONTADO, mesesDelPlan, msiDelMovimiento, planDeMsi, planError, puedeSerAMeses,
-  resumenPlan, tarjetasDelGasto, textoAMeses, textoPrimerCorte, errorCompraMeses,
+  resumenPlan, tarjetasDelGasto, textoAMeses, textoEnVivo, textoPrimerCorte, errorCompraMeses,
 } from '../src/gastoMeses.ts'
 import { CuentaBorrada, readFinanzas } from '../src/finanzas.ts'
 import { aPagarEstimado, porPagarPorMes, proximosPagos } from '../src/tarjetas.ts'
@@ -207,4 +207,32 @@ test('puedeSerAMeses: una compra con tarjeta de débito (BBVA «Compra con TDD»
   assert.equal(puedeSerAMeses(tdd), false)
   const tdc = leerAviso(aviso('c1', 'COMPRA TDC EN TIENDA DEMO $3,000.00'))
   assert.equal(puedeSerAMeses(tdc), true)
+})
+
+test('resumenPlan: sin intereses, una mensualidad del banco que no cuadra no da resumen', () => {
+  assert.equal(resumenPlan(plan({ mensualidad: '5000' }), '1,000.00'), null)
+  assert.equal(resumenPlan(plan({ mensualidad: '205' }), '1200'), '6 mensualidades de ~$205.00')
+})
+
+test('textoEnVivo: el resumen o lo que de verdad falta, nunca pedir lo que ya está', () => {
+  const con = (o = {}) => plan({ tipo: 'con', ...o })
+  assert.equal(textoEnVivo(DE_CONTADO, '1200'), '')
+  assert.equal(textoEnVivo(con({ mensualidad: '230' }), '1,200'), '6 mensualidades de $230.00 · total $1,380.00 · intereses $180.00')
+  assert.equal(textoEnVivo(plan(), '1,200'), '6 mensualidades de ~$200.00')
+  // Con la mensualidad ya escrita, no pide anotarla: dice el problema real.
+  assert.equal(textoEnVivo(con({ mensualidad: '100' }), '1,200.00'), 'Con intereses, las mensualidades deben sumar al menos el precio.')
+  assert.equal(textoEnVivo(con({ mensualidad: '100', meses: '' }), '1,200.00'), 'Elige a cuántos meses para ver las mensualidades.')
+  assert.equal(textoEnVivo(con({ mensualidad: '100' }), ''), 'Anota el monto para ver las mensualidades.')
+  assert.equal(textoEnVivo(con(), '1,200.00'), 'Anota la mensualidad para ver el total y los intereses.')
+  assert.equal(textoEnVivo(plan({ mensualidad: '5000' }), '1,000.00'), 'La mensualidad no cuadra con el monto y los meses.')
+  assert.equal(textoEnVivo(plan({ meses: 'otro', otro: '61' }), '1,000.00'), 'Los meses deben ser de 2 a 60.')
+  assert.equal(textoEnVivo(plan({ meses: 'otro', otro: '' }), '1,000.00'), 'Elige a cuántos meses para ver las mensualidades.')
+})
+
+test('textoAMeses: «~» cuando las mensualidades no son todas iguales', () => {
+  const m = { id: 'k', concepto: 'Restaurante Demo', monto: '320.00', meses: 3, fecha: '2026-11-20', primerMes: '2026-12' }
+  assert.equal(textoAMeses(m), 'A meses: 3 × ~$106.66 (sin intereses)')
+  assert.equal(textoAMeses({ ...m, monto: '300.00' }), 'A meses: 3 × $100.00 (sin intereses)')
+  assert.equal(textoAMeses({ ...m, monto: '1000.00', meses: 6, mensualidad: '170.00' }), 'A meses: 6 × ~$170.00 (sin intereses)')
+  assert.equal(textoAMeses({ ...m, mensualidad: '120.00', intereses: true }), 'A meses: 3 × $120.00 (con intereses)')
 })

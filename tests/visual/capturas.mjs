@@ -1510,6 +1510,11 @@ async function revisarGastoAMeses(page, estado, salida, tema, tam, problemas) {
     const alerta = await dialogo.getByRole('alert').innerText({ timeout: 3000 }).catch(() => '')
     if (!alerta.includes('Con intereses, anota la mensualidad que te da el banco.')) problemas.push('con intereses y sin mensualidad no se marcó el error: ' + alerta)
     if (estado.postsMovimientos !== antesPost || estado.patchesPrefs !== antesPrefs) problemas.push('con intereses y sin mensualidad algo se guardó')
+    // Con la mensualidad escrita pero corta, el texto en vivo dice el problema real (no «Anota la mensualidad»).
+    await dialogo.getByLabel(/^Mensualidad/).fill('100')
+    const corto = (await dialogo.locator('.resumen-meses').innerText()).trim()
+    if (corto !== 'Con intereses, las mensualidades deben sumar al menos el precio.')
+      problemas.push('con la mensualidad escrita y corta, el texto en vivo no dice el problema: ' + corto)
     await dialogo.getByLabel(/^Mensualidad/).fill('230')
     const texto = (await dialogo.innerText()).replace(/\s+/g, ' ')
     if (!texto.includes('6 mensualidades de $230.00 · total $1,380.00 · intereses $180.00'))
@@ -1598,7 +1603,7 @@ async function revisarGastoAMeses(page, estado, salida, tema, tam, problemas) {
 
 // «Fue a meses» en el detalle de un aviso de compra con tarjeta (Nu Demo, mes
 // anterior): el formulario sale precargado y ligado al aviso, en su tarjeta;
-// al guardar el detalle dice «A meses: 3 × $X (sin intereses)» y ofrece
+// al guardar el detalle dice «A meses: 3 × ~$X (sin intereses)» y ofrece
 // «Editar compra a meses». Un gasto desde la cuenta (pago de CFE) no ofrece el
 // botón. Captura `finanzas-fue-a-meses-*` (el detalle con el botón).
 async function revisarFueAMeses(page, estado, salida, tema, tam, problemas) {
@@ -1625,8 +1630,9 @@ async function revisarFueAMeses(page, estado, salida, tema, tam, problemas) {
     const antes = estado.patchesPrefs
     await form.getByRole('button', { name: 'Guardar' }).click()
     await dialogo.waitFor({ timeout: 5000 })
-    const resumen = await dialogo.getByText(/^A meses: 3 × \$106\.66 \(sin intereses\)$/).waitFor({ timeout: 5000 }).then(() => true, () => false)
-    if (!resumen) problemas.push('tras «Fue a meses» el detalle no dice «A meses: 3 × $106.66 (sin intereses)»')
+    // $320 / 3: la última mensualidad se ajusta, así que la cifra lleva «~».
+    const resumen = await dialogo.getByText(/^A meses: 3 × ~\$106\.66 \(sin intereses\)$/).waitFor({ timeout: 5000 }).then(() => true, () => false)
+    if (!resumen) problemas.push('tras «Fue a meses» el detalle no dice «A meses: 3 × ~$106.66 (sin intereses)»')
     if (!(await dialogo.getByRole('button', { name: 'Editar compra a meses' }).count())) problemas.push('tras «Fue a meses» el detalle no ofrece «Editar compra a meses»')
     if (estado.patchesPrefs !== antes + 1) problemas.push(`«Fue a meses» hizo ${estado.patchesPrefs - antes} PATCH de prefs (se esperaba 1)`)
     const ligada = msiGuardadas(estado, 'tarjeta-nu-demo').filter((m) => /^aviso-demo-/.test(m.movimientoId ?? ''))

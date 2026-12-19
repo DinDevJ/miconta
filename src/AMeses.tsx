@@ -1,5 +1,5 @@
 import { MAX_MESES } from './finanzas'
-import { MESES_COMUNES, resumenPlan, type PlanMeses, type TipoMeses } from './gastoMeses'
+import { MESES_COMUNES, textoEnVivo, type PlanMeses, type TipoMeses } from './gastoMeses'
 
 const TIPOS: [TipoMeses, string][] = [
   ['contado', 'De contado'],
@@ -10,7 +10,8 @@ const TIPOS: [TipoMeses, string][] = [
 // Los campos de una compra a meses: sin o con intereses (y, en «Agregar
 // gasto», de contado), a cuántos meses (3, 6, 9, 12, 18, 24 u «Otro» de 2 a
 // 60) y la mensualidad (opcional sin intereses; obligatoria con intereses, ya
-// con intereses). Debajo, el resumen en vivo con texto (`resumenPlan`). `id`
+// con intereses). Debajo, el resumen en vivo con texto (`textoEnVivo`: el
+// resumen o lo que de verdad falta). `id`
 // distingue los nombres de los radios si hay dos formularios.
 export function CamposMeses({
   id,
@@ -27,7 +28,7 @@ export function CamposMeses({
   conContado: boolean
   leyenda: string
 }) {
-  const resumen = resumenPlan(plan, monto)
+  const enVivo = textoEnVivo(plan, monto)
   const tipos = conContado ? TIPOS : TIPOS.filter(([t]) => t !== 'contado')
   return (
     <>
@@ -88,7 +89,7 @@ export function CamposMeses({
           </label>
           {/* Siempre montado mientras hay meses, para que se anuncie al cambiar. */}
           <p className="hint resumen-meses" aria-live="polite">
-            {resumen ?? (plan.tipo === 'con' ? 'Anota la mensualidad para ver el total y los intereses.' : '')}
+            {enVivo}
           </p>
         </>
       )}
