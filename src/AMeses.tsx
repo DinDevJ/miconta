@@ -87,12 +87,13 @@ export function CamposMeses({
                 : 'La que dice tu estado de cuenta en «Pago requerido». Si la dejas vacía, la app divide el monto entre los meses.'}
             </small>
           </label>
-          {/* Siempre montado mientras hay meses, para que se anuncie al cambiar. */}
-          <p className="hint resumen-meses" aria-live="polite">
-            {enVivo}
-          </p>
         </>
       )}
+      {/* Siempre montado (vacío y oculto a la vista de contado), para que el
+          lector de pantalla anuncie su primer texto y cada cambio. */}
+      <p className={'hint resumen-meses' + (enVivo ? '' : ' region-vacia')} aria-live="polite">
+        {enVivo}
+      </p>
     </>
   )
 }

@@ -13,6 +13,7 @@ import {
   planDeMsi,
   planError,
   textoPrimerCorte,
+  type GastoParaMeses,
   type PlanMeses,
 } from './gastoMeses'
 import {
@@ -42,15 +43,22 @@ import { bancoTarjeta } from './tarjetas'
 const opcion = (c: Cuenta) => c.nombre + (c.terminacion ? ' · ••' + c.terminacion : '')
 
 // La fila del gasto quedó guardada (o borrada) y la compra a meses no: el
-// diálogo ofrece reintentar SOLO la compra a meses.
+// diálogo ofrece reintentar SOLO la compra a meses con `reintento`, que repite
+// lo pedido al guardar (no lo que diga el formulario después de recargar las
+// cuentas). null si no hay reintento posible (la tarjeta se borró).
 class FalloMeses extends Error {
   constructor(
     readonly aviso: Aviso | null,
     texto: string,
+    readonly reintento: (() => Promise<Aviso | null>) | null,
   ) {
     super(texto)
   }
 }
+
+// La compra a meses que pide el formulario al guardar: en qué tarjeta y con
+// qué plan; null = sin compra a meses.
+type DestinoMeses = { tarjetaId: string; plan: PlanMeses; gasto: GastoParaMeses } | null
 
 // «Agregar gasto»: anota a mano un gasto del que el banco no avisó (Mercado
 // Pago no avisa sus compras con tarjeta, por ejemplo). Con `gasto`, es el
@@ -96,7 +104,12 @@ export function GastoDialog({
     // «Quité "a meses"» al pasar de una tarjeta a una cuenta de débito.
     [quitado, setQuitado] = useState(false),
     // La fila quedó guardada (o borrada) y la compra a meses no.
-    [pendiente, setPendiente] = useState<{ aviso: Aviso | null; otro: boolean; borrado: boolean } | null>(null)
+    [pendiente, setPendiente] = useState<{
+      aviso: Aviso | null
+      otro: boolean
+      borrado: boolean
+      reintento: (() => Promise<Aviso | null>) | null
+    } | null>(null)
   // Al agregar, la categoría sigue al comercio hasta que el dueño la elige.
   const [categoriaElegida, setCategoriaElegida] = useState(!!gasto)
   const [busy, setBusy] = useState(false),
@@ -146,19 +159,20 @@ export function GastoDialog({
       ? ligada.msi.primerMes
       : undefined
 
-  // La compra a meses del gasto `a` guardado: se crea, actualiza, mueve o
-  // quita por la cola de Finanzas. Si falla, `FalloMeses` (la fila ya quedó).
-  async function guardarMeses(a: Aviso) {
-    const destino = aMeses
-      ? { tarjetaId: tarjeta.id, plan, gasto: { monto: d.monto, comercio: d.comercio, fecha: d.fecha } }
-      : null
-    if (!destino && !ligada) return
+  // La compra a meses del gasto `a` guardado: se crea, actualiza, mueve
+  // (`destino`) o quita (null, si `habiaLigada`) por la cola de Finanzas. Si
+  // falla, `FalloMeses` (la fila ya quedó) con un reintento de lo mismo, salvo
+  // si la tarjeta se borró: entonces no hay reintento que sirva.
+  async function guardarMeses(a: Aviso, destino: DestinoMeses, habiaLigada: boolean): Promise<Aviso> {
+    if (!destino && !habiaLigada) return a
     try {
       await guardarFinanzas((f) => conMsiDeGasto(f, a.id, destino, crypto.randomUUID()))
+      return a
     } catch (err) {
+      const borrada = err instanceof CuentaBorrada
       // La tarjeta se borró en otra sesión: se recarga la lista.
-      if (err instanceof CuentaBorrada) await recargarFinanzas().catch(() => undefined)
-      throw new FalloMeses(a, errorCompraMeses(err))
+      if (borrada) await recargarFinanzas().catch(() => undefined)
+      throw new FalloMeses(a, errorCompraMeses(err), borrada ? null : () => guardarMeses(a, destino, habiaLigada))
     }
   }
 
@@ -182,7 +196,7 @@ export function GastoDialog({
       setBusy(false)
       anotado?.(a)
     } catch (err) {
-      if (err instanceof FalloMeses) setPendiente({ aviso: err.aviso, otro, borrado: err.aviso === null })
+      if (err instanceof FalloMeses) setPendiente({ aviso: err.aviso, otro, borrado: err.aviso === null, reintento: err.reintento })
       setError(message(err))
       setBusy(false)
     } finally {
@@ -197,31 +211,29 @@ export function GastoDialog({
     // Dejar de ser a meses borra la compra ligada: se confirma.
     if (ligada && !aMeses && !confirm(`Este gasto dejará de ser a meses: se borra su compra a meses de ${ligada.tarjeta.nombre}. ¿Seguir?`))
       return
+    // Lo que se pide se fija aquí: un reintento repite esto aunque las cuentas cambien.
+    const destino: DestinoMeses = aMeses
+      ? { tarjetaId: tarjeta.id, plan, gasto: { monto: d.monto, comercio: d.comercio, fecha: d.fecha } }
+      : null
+    const habiaLigada = ligada !== null
     void correr(async () => {
       const a = gasto ? await editarGastoManual(gasto, d, cuentas) : await crearGastoManual(id, d, cuentas)
-      await guardarMeses(a)
-      return a
+      return guardarMeses(a, destino, habiaLigada)
     }, otro && !gasto)
   }
   // Solo la compra a meses (la fila ya quedó guardada o borrada): no crea otra fila.
   function reintentarMeses() {
-    if (!pendiente) return
-    const { aviso, otro } = pendiente
-    void correr(async () => {
-      if (aviso) {
-        await guardarMeses(aviso)
-        return aviso
-      }
-      await quitarMeses()
-      return null
-    }, otro)
+    if (!pendiente?.reintento) return
+    void correr(pendiente.reintento, pendiente.otro)
   }
-  async function quitarMeses() {
-    if (!gasto) return
+  // Quita la compra a meses ligada al gasto borrado, mire o no esta pestaña
+  // (lo guardado puede tener una que otra sesión agregó). Sin ninguna, no escribe.
+  async function quitarMeses(gastoId: string): Promise<null> {
     try {
-      await guardarFinanzas((f) => conMsiDeGasto(f, gasto.id, null, ''))
+      await guardarFinanzas((f) => conMsiDeGasto(f, gastoId, null, ''), { soloSiCambia: true })
+      return null
     } catch (err) {
-      throw new FalloMeses(null, errorBorrarMeses(err))
+      throw new FalloMeses(null, errorBorrarMeses(err), () => quitarMeses(gastoId))
     }
   }
   function eliminar() {
@@ -231,8 +243,7 @@ export function GastoDialog({
     if (!gasto || !confirm(texto)) return
     void correr(async () => {
       await borrarMovimiento(gasto.id)
-      if (ligada) await quitarMeses()
-      return null
+      return quitarMeses(gasto.id)
     })
   }
   // Con la fila ya guardada (o borrada), cerrar avisa a la página como guardado.
@@ -352,11 +363,10 @@ export function GastoDialog({
               )}
             </div>
           )}
-          {quitado && (
-            <p role="status" className="notice">
-              Quité «a meses»: solo se puede con una tarjeta de crédito.
-            </p>
-          )}
+          {/* Siempre montado (vacío al inicio) para que se anuncie al llenarse. */}
+          <p role="status" className={quitado ? 'notice meses-quitado' : 'meses-quitado region-vacia'}>
+            {quitado ? 'Quité «a meses»: solo se puede con una tarjeta de crédito.' : ''}
+          </p>
           <label>
             Nota (opcional)
             <input maxLength={MAX_NOTA} value={d.nota} onChange={(e) => cambiar({ nota: e.target.value })} />
@@ -405,9 +415,11 @@ export function GastoDialog({
             <button type="button" className="secondary" disabled={busy} onClick={cerrar}>
               Cerrar
             </button>
-            <button type="button" className="primary" disabled={busy} onClick={reintentarMeses}>
-              {pendiente.borrado ? 'Reintentar borrar la compra a meses' : 'Reintentar la compra a meses'}
-            </button>
+            {pendiente.reintento && (
+              <button type="button" className="primary" disabled={busy} onClick={reintentarMeses}>
+                {pendiente.borrado ? 'Reintentar borrar la compra a meses' : 'Reintentar la compra a meses'}
+              </button>
+            )}
           </div>
         )}
       </form>

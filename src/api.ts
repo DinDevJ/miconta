@@ -461,11 +461,19 @@ export async function saveSettings(patch: Partial<Settings>): Promise<Settings> 
 }
 // Applies `cambio` to the finanzas stored now, not to this tab's copy, so
 // balances or accounts saved from another session are never overwritten.
+// With `soloSiCambia`, nothing is written when `cambio` returns the same
+// object it got (nothing to change in what is stored).
 export async function saveFinanzas(
   cambio: (f: Finanzas) => Finanzas,
+  { soloSiCambia = false }: { soloSiCambia?: boolean } = {},
 ): Promise<Settings> {
-  const merged = prefsConFinanzas(await account.getPrefs(), cambio)
-  await account.updatePrefs({ prefs: merged })
+  let igual = false
+  const merged = prefsConFinanzas(await account.getPrefs(), (f) => {
+    const nuevo = cambio(f)
+    igual = nuevo === f
+    return nuevo
+  })
+  if (!(soloSiCambia && igual)) await account.updatePrefs({ prefs: merged })
   return readSettings(merged)
 }
 // Same as `saveFinanzas`, for the movement rules (`prefs.movimientos.reglas`).

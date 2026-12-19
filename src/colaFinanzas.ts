@@ -11,9 +11,12 @@ import type { Settings } from './settings'
 export const colaFinanzas = crearColaCompartida<Settings>()
 
 // Aplica `cambio` a lo guardado (`saveFinanzas`), detrás de los guardados en
-// curso; lo guardado se pinta en la vista conectada (Finanzas o App).
-export const guardarFinanzas = (cambio: (f: Finanzas) => Finanzas): Promise<Settings> =>
-  colaFinanzas.cola.encolar(() => saveFinanzas(cambio))
+// curso; lo guardado se pinta en la vista conectada (Finanzas o App). Con
+// `soloSiCambia`, no escribe si el cambio no cambia nada.
+export const guardarFinanzas = (
+  cambio: (f: Finanzas) => Finanzas,
+  opciones?: { soloSiCambia?: boolean },
+): Promise<Settings> => colaFinanzas.cola.encolar(() => saveFinanzas(cambio, opciones))
 
 // Vuelve a leer las preferencias por la misma cola (tras `CuentaBorrada`).
 export const recargarFinanzas = (): Promise<Settings> => colaFinanzas.cola.encolar(loadSettings)

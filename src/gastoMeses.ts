@@ -199,9 +199,14 @@ export function conMsiDeGasto(
   return conMsi(sinOtras, t.id, id, { ...compra, movimientoId })
 }
 
-// Lo que dice el diálogo cuando la fila del gasto se guardó y la compra a meses no.
+// Lo que dice el diálogo cuando la fila del gasto se guardó y la compra a meses
+// no. Con la tarjeta borrada en otra sesión no hay reintento posible: se dice
+// cómo seguir.
 export const errorCompraMeses = (err: unknown): string =>
-  'El gasto se guardó, pero no pude guardar la compra a meses: ' + message(err)
+  'El gasto se guardó, pero no pude guardar la compra a meses: ' +
+  (err instanceof CuentaBorrada
+    ? 'la tarjeta se borró en otra sesión. Para ponerlo a meses, ábrelo y elige otra tarjeta.'
+    : message(err))
 
 // Lo mismo al eliminar el gasto.
 export const errorBorrarMeses = (err: unknown): string =>

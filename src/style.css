@@ -2995,8 +2995,11 @@ dialog .modal-head h2 {
   margin: 0;
 }
 /* La misma región `role="status"` antes del primer «anotar otro»: vacía, sin
-   ocupar lugar en el formulario, pero montada para que se anuncie al llenarse. */
-.gasto-otro.vacio {
+   ocupar lugar en el formulario, pero montada para que se anuncie al llenarse.
+   `.region-vacia`: lo mismo para otras regiones vivas (texto en vivo de
+   «¿A meses?», «Quité "a meses"»). */
+.gasto-otro.vacio,
+.region-vacia {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -3880,9 +3883,6 @@ dialog .modal-head h2 {
 .resumen-meses {
   color: var(--ink);
   font-weight: 600;
-}
-.resumen-meses:empty {
-  display: none;
 }
 /* «El gasto se guardó, pero no pude guardar la compra a meses»: aviso y reintento. */
 /* Va en la barra de acciones (fija abajo): el aviso siempre a la vista. */

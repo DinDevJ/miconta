@@ -215,6 +215,10 @@ async function simular(page, sesion, { fallarAvisos = false, mesSatPagado = fals
     // PATCH /account/prefs que sí guardaron.
     patchesPrefs: 0,
     prefs: () => prefs,
+    // Otra sesión cambia lo guardado (esta página no se entera hasta releer).
+    cambiarPrefs: (cambio) => {
+      prefs = cambio(structuredClone(prefs))
+    },
     quitarCajitas: () => {
       prefs = { ...prefs, finanzas: { ...prefs.finanzas, cuentas: prefs.finanzas.cuentas.filter((c) => !(c.tipo === 'apartado' && c.madre === 'cuenta-demo')) } }
     },
@@ -1295,10 +1299,13 @@ async function revisarGastoManual(page, estado, salida, tema, tam, problemas) {
     await conChip('Mercado Libre Demo').first().click()
     await detalle.waitFor({ timeout: 5000 })
     const borrados = estado.deletesMovimientos
+    const prefsAntes = estado.patchesPrefs
     page.once('dialog', (d) => void d.accept())
     await detalle.getByRole('button', { name: 'Eliminar gasto' }).click()
     await detalle.waitFor({ state: 'hidden', timeout: 5000 })
     if (estado.deletesMovimientos !== borrados + 1) problemas.push('«Eliminar gasto» no llamó a DELETE .../movimientos/rows')
+    // Sin compra a meses ligada (tampoco en lo guardado), no se escriben las prefs.
+    if (estado.patchesPrefs !== prefsAntes) problemas.push(`eliminar un gasto sin compra a meses hizo ${estado.patchesPrefs - prefsAntes} PATCH de prefs (se esperaba 0)`)
     const fuera = await conChip('Mercado Libre Demo').first().waitFor({ state: 'detached', timeout: 5000 }).then(() => true, () => false)
     if (!fuera) problemas.push('tras eliminarlo, el gasto anotado sigue en la lista')
     console.log(`ok ${captura('')} (gasto anotado a mano)`)
@@ -1324,10 +1331,13 @@ async function anotarDosSeguidos(page, estado, archivo, problemas) {
   await dialogo.getByLabel('Fecha').fill(ayer)
   // La región que anuncia «Gasto anotado …» ya está montada y vacía antes del
   // primer guardado (un lector de pantalla no anuncia una que aparece llena).
-  const region = dialogo.locator('[role="status"]')
+  // (La otra región role=status, «Quité "a meses"», también está montada y vacía.)
+  const region = dialogo.locator('.gasto-otro[role="status"]')
   const regiones = await region.count()
-  if (regiones !== 1) problemas.push(`antes de «Guardar y anotar otro» el diálogo tiene ${regiones} regiones role=status (se esperaba 1, vacía)`)
+  if (regiones !== 1) problemas.push(`antes de «Guardar y anotar otro» el diálogo tiene ${regiones} regiones «Gasto anotado» role=status (se esperaba 1, vacía)`)
   else if ((await region.textContent()).trim() !== '') problemas.push('antes de «Guardar y anotar otro» la región role=status no está vacía')
+  const llenas = await dialogo.locator('[role="status"]').evaluateAll((xs) => xs.filter((x) => x.textContent.trim() !== '').length)
+  if (llenas) problemas.push(`antes de «Guardar y anotar otro» hay ${llenas} regiones role=status con texto`)
   await dialogo.getByRole('button', { name: 'Guardar y anotar otro' }).click()
   const ok = await dialogo
     .getByRole('status')
@@ -1495,6 +1505,13 @@ async function revisarGastoAMeses(page, estado, salida, tema, tam, problemas) {
     await dialogo.getByLabel('Pagaste con').selectOption('tarjeta-mp-demo')
     await grupo.waitFor({ timeout: 3000 })
     if (!(await grupo.getByLabel('De contado').isChecked())) problemas.push('«¿A meses?» no empieza en «De contado»')
+    // Las regiones vivas ya están montadas (vacías y sin display:none) antes de
+    // llenarse: si se insertan con su texto, el lector de pantalla puede no anunciarlas.
+    const vivo = dialogo.locator('.resumen-meses[aria-live="polite"]')
+    if ((await vivo.count()) !== 1 || (await vivo.evaluate((el) => getComputedStyle(el).display)) === 'none')
+      problemas.push('el texto en vivo de «¿A meses?» no está montado (ni en el árbol de accesibilidad) antes de elegir los meses')
+    if ((await dialogo.locator('.meses-quitado[role="status"]').count()) !== 1)
+      problemas.push('la región «Quité «a meses»» no está montada antes de llenarse')
     // Con meses y luego débito: se quita y se avisa con texto.
     await grupo.getByLabel('Sin intereses').check()
     await dialogo.getByLabel('Pagaste con').selectOption('debito-demo')
@@ -1595,6 +1612,19 @@ async function revisarGastoAMeses(page, estado, salida, tema, tam, problemas) {
     await detalle.waitFor({ state: 'hidden', timeout: 8000 })
     if (!confirmado.includes('dejará de ser a meses')) problemas.push('pasar a «De contado» no pidió confirmación: ' + confirmado)
     if (msiGuardadas(estado, 'tarjeta-mp-demo').some((m) => m.movimientoId === id)) problemas.push('«De contado» no quitó la compra a meses ligada')
+    // Otra sesión lo puso a meses y esta pestaña no lo sabe: eliminar el gasto borra también esa compra.
+    estado.cambiarPrefs((p) => {
+      const t = p.finanzas.cuentas.find((c) => c.id === 'tarjeta-mp-demo')
+      t.msi = [...(t.msi ?? []), { id: 'msi-otra-sesion', concepto: 'Bici Demo', monto: '1200.00', meses: 3, fecha: hoyTexto, primerMes: hoyTexto.slice(0, 7), movimientoId: id }]
+      return p
+    })
+    await nueva.click({ timeout: 5000 })
+    await detalle.waitFor({ timeout: 5000 })
+    page.once('dialog', (d) => void d.accept())
+    await detalle.getByRole('button', { name: 'Eliminar gasto' }).click()
+    await detalle.waitFor({ state: 'hidden', timeout: 8000 })
+    if (msiGuardadas(estado, 'tarjeta-mp-demo').some((m) => m.movimientoId === id))
+      problemas.push('eliminar un gasto que otra sesión puso a meses dejó su compra a meses (sigue sumando su mensualidad)')
     console.log(`ok ${captura('gasto-meses')} (gasto a meses con intereses)`)
   } catch (e) {
     problemas.push('no se pudo revisar «¿A meses?» en «Agregar gasto»: ' + String(e.message).split('\n')[0])
@@ -1713,6 +1743,48 @@ async function revisarAMesesInicio(page, estado, salida, tema, tam, problemas) {
     console.log('ok gasto a meses desde Inicio')
   } catch (e) {
     problemas.push('no se pudo revisar el gasto a meses desde Inicio: ' + String(e.message).split('\n')[0])
+  }
+}
+
+// Inicio: la tarjeta del gasto a meses se borra en otra sesión antes de
+// guardar. La fila sí se guarda (1 POST); el diálogo lo dice, no ofrece un
+// «Reintentar la compra a meses» que no puede hacer ni se cierra como si todo
+// hubiera salido bien; «Cerrar» sí lo cierra.
+async function revisarAMesesTarjetaBorrada(page, estado, problemas) {
+  try {
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await page.locator('.inicio-head').getByRole('button', { name: 'Agregar gasto' }).click({ timeout: 5000 })
+    const dialogo = page.getByRole('dialog', { name: 'Agregar gasto' })
+    await dialogo.waitFor({ timeout: 5000 })
+    await dialogo.getByLabel('Monto (MXN)').fill('600.00')
+    await dialogo.getByLabel('Comercio o concepto').fill('Silla Demo')
+    await dialogo.getByLabel('Pagaste con').selectOption('tarjeta-mp-demo')
+    await dialogo.getByRole('group', { name: '¿A meses?' }).getByLabel('Sin intereses').check()
+    await dialogo.getByLabel(/^Meses/).selectOption('3')
+    const antesPost = estado.postsMovimientos
+    estado.cambiarPrefs((p) => ({ ...p, finanzas: { ...p.finanzas, cuentas: p.finanzas.cuentas.filter((c) => c.id !== 'tarjeta-mp-demo') } }))
+    await dialogo.getByRole('button', { name: 'Guardar', exact: true }).click()
+    const alerta = dialogo.getByRole('alert').filter({ hasText: 'El gasto se guardó, pero no pude guardar la compra a meses' })
+    if (!(await alerta.waitFor({ timeout: 8000 }).then(() => true, () => false)))
+      problemas.push('con la tarjeta borrada en otra sesión, el diálogo no dijo que el gasto se guardó sin su compra a meses')
+    if (estado.postsMovimientos !== antesPost + 1) problemas.push(`con la tarjeta borrada se hicieron ${estado.postsMovimientos - antesPost} POST de fila (se esperaba 1)`)
+    await page.waitForTimeout(500)
+    const reintentar = dialogo.getByRole('button', { name: 'Reintentar la compra a meses' })
+    if (await reintentar.count()) {
+      problemas.push('con la tarjeta borrada en otra sesión se ofrece «Reintentar la compra a meses», que no puede guardarla')
+      await reintentar.click()
+      await page.waitForTimeout(800)
+      if (!(await dialogo.isVisible())) {
+        problemas.push('«Reintentar la compra a meses» con la tarjeta borrada cerró el diálogo como si se hubiera guardado')
+        return
+      }
+    }
+    await dialogo.locator('.gasto-pendiente').getByRole('button', { name: 'Cerrar' }).click({ timeout: 5000 })
+    if (!(await dialogo.waitFor({ state: 'hidden', timeout: 5000 }).then(() => true, () => false)))
+      problemas.push('con la tarjeta borrada, «Cerrar» no cerró el diálogo')
+    console.log('ok gasto a meses con la tarjeta borrada en otra sesión')
+  } catch (e) {
+    problemas.push('no se pudo revisar el gasto a meses con la tarjeta borrada: ' + String(e.message).split('\n')[0])
   }
 }
 
@@ -2278,6 +2350,8 @@ try {
         if (vista === 'finanzas') await revisarFueAMeses(page, estado, salida, tema, tam, problemas)
         if (vista === 'inicio') await revisarGastoInicio(page, estado, salida, tema, tam, problemas)
         if (vista === 'inicio') await revisarAMesesInicio(page, estado, salida, tema, tam, problemas)
+        // Al final: borra Mercado Pago Demo de lo guardado.
+        if (vista === 'inicio') await revisarAMesesTarjetaBorrada(page, estado, problemas)
         // Gráficas del mes: en móvil están plegadas; hay que abrirlas y esperar a Recharts.
         if (vista === 'mensual') {
           const ver = page.getByRole('button', { name: 'Ver gráficas del mes' })

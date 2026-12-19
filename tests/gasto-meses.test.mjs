@@ -236,3 +236,10 @@ test('textoAMeses: «~» cuando las mensualidades no son todas iguales', () => {
   assert.equal(textoAMeses({ ...m, monto: '1000.00', meses: 6, mensualidad: '170.00' }), 'A meses: 6 × ~$170.00 (sin intereses)')
   assert.equal(textoAMeses({ ...m, mensualidad: '120.00', intereses: true }), 'A meses: 3 × $120.00 (con intereses)')
 })
+
+test('errorCompraMeses: con la tarjeta borrada en otra sesión no promete un reintento', () => {
+  assert.equal(
+    errorCompraMeses(new CuentaBorrada()),
+    'El gasto se guardó, pero no pude guardar la compra a meses: la tarjeta se borró en otra sesión. Para ponerlo a meses, ábrelo y elige otra tarjeta.',
+  )
+})
