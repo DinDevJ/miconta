@@ -1,7 +1,15 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { borrarMovimiento, crearGastoManual, editarGastoManual, nuevoIdGasto } from './api'
 import type { Cuenta } from './finanzas'
-import { antesDelPrimerCorte, AYUDA_ANTES_DEL_PRIMER_CORTE, formularioDeGasto, limiteDelGasto, type DatosGasto } from './gastoManual'
+import {
+  antesDelPrimerCorte,
+  AYUDA_ANTES_DEL_PRIMER_CORTE,
+  formularioDeGasto,
+  limiteDelGasto,
+  siguienteGasto,
+  textoGastoAnotado,
+  type DatosGasto,
+} from './gastoManual'
 import { Modal } from './ImportDialog'
 import { fullDate } from './inicio'
 import { message, today } from './model'
@@ -15,18 +23,23 @@ const opcion = (c: Cuenta) => c.nombre + (c.terminacion ? ' · ••' + c.termi
 // detalle de uno ya anotado: se corrige o se elimina. `guardado` recibe la fila
 // como quedó guardada (null si se eliminó). El id de la fila se pide una vez al
 // abrir: un reintento o un doble clic no crean dos filas.
+// Al agregar, «Guardar y anotar otro» guarda, avisa a `anotado` y deja el
+// diálogo abierto con la misma cuenta y fecha y un id nuevo (solo tras guardar:
+// un reintento tras un error sigue con el mismo id).
 export function GastoDialog({
   cuentas,
   gasto,
   close,
   guardado,
+  anotado,
 }: {
   cuentas: Cuenta[]
   gasto?: Aviso
   close: () => void
   guardado: (a: Aviso | null) => void
+  anotado?: (a: Aviso) => void
 }) {
-  const [id] = useState(() => gasto?.id ?? nuevoIdGasto())
+  const [id, setId] = useState(() => gasto?.id ?? nuevoIdGasto())
   const [hoy] = useState(() => enMexico(new Date().toISOString())?.fecha ?? today())
   const previo = gasto ? formularioDeGasto(gasto) : null
   const [d, setD] = useState<Required<DatosGasto>>(() =>
@@ -38,8 +51,16 @@ export function GastoDialog({
   // Al agregar, la categoría sigue al comercio hasta que el dueño la elige.
   const [categoriaElegida, setCategoriaElegida] = useState(!!gasto)
   const [busy, setBusy] = useState(false),
-    [error, setError] = useState('')
+    [error, setError] = useState(''),
+    // «Gasto anotado: …» del último guardado con «Guardar y anotar otro», y
+    // cuántos van (el foco vuelve a Monto cada vez).
+    [ultimo, setUltimo] = useState(''),
+    [otros, setOtros] = useState(0)
   const ocupado = useRef(false)
+  const montoRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (otros > 0) montoRef.current?.focus()
+  }, [otros])
   const cambiar = (patch: Partial<DatosGasto>) => {
     setD((x) => {
       const nuevo = { ...x, ...patch }
@@ -59,13 +80,22 @@ export function GastoDialog({
   const bancoElegido = elegida?.tipo === 'tarjeta' ? bancoTarjeta(elegida) : null
   const avisaCompras = bancoElegido !== null && bancoConComprasTarjeta(bancoElegido)
 
-  async function correr(accion: () => Promise<Aviso | null>) {
+  // `otro`: tras guardar, el diálogo sigue abierto para el siguiente gasto.
+  async function correr(accion: () => Promise<Aviso | null>, otro = false) {
     if (ocupado.current) return
     ocupado.current = true
     setBusy(true)
     setError('')
     try {
-      guardado(await accion())
+      const a = await accion()
+      if (!otro || !a) return guardado(a)
+      setUltimo(textoGastoAnotado(a) ?? 'Gasto anotado.')
+      setD(siguienteGasto)
+      setCategoriaElegida(false)
+      setId(nuevoIdGasto())
+      setBusy(false)
+      setOtros((n) => n + 1)
+      anotado?.(a)
     } catch (err) {
       setError(message(err))
       setBusy(false)
@@ -73,9 +103,9 @@ export function GastoDialog({
       ocupado.current = false
     }
   }
-  function guardar(e: FormEvent) {
+  function guardar(e: FormEvent, otro = false) {
     e.preventDefault()
-    void correr(() => (gasto ? editarGastoManual(gasto, d, cuentas) : crearGastoManual(id, d, cuentas)))
+    void correr(() => (gasto ? editarGastoManual(gasto, d, cuentas) : crearGastoManual(id, d, cuentas)), otro && !gasto)
   }
   function eliminar() {
     if (!gasto || !confirm('¿Eliminar este gasto anotado a mano? No se puede deshacer.')) return
@@ -102,6 +132,7 @@ export function GastoDialog({
           <label>
             Monto (MXN)
             <input
+              ref={montoRef}
               inputMode="decimal"
               placeholder="1,250.00"
               autoComplete="off"
@@ -187,15 +218,26 @@ export function GastoDialog({
               {error}
             </p>
           )}
+          {ultimo && !error && (
+            <p role="status" className="notice gasto-otro">
+              {ultimo}
+            </p>
+          )}
           <div className="actions">
             {gasto && (
               <button type="button" className="secondary danger" onClick={eliminar}>
                 Eliminar gasto
               </button>
             )}
+            {/* Lo ya anotado se queda: tras «anotar otro», cerrar no deshace nada. */}
             <button type="button" className="secondary" onClick={close}>
-              Cancelar
+              {otros > 0 ? 'Cerrar' : 'Cancelar'}
             </button>
+            {!gasto && (
+              <button type="button" className="secondary" onClick={(e) => guardar(e, true)}>
+                Guardar y anotar otro
+              </button>
+            )}
             <button type="submit" className="primary">
               Guardar
             </button>

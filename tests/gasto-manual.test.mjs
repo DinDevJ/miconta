@@ -24,8 +24,11 @@ import {
   filaGastoManual,
   limiteDelGasto,
   reescrituraTrasReintento,
+  puedeAnotarGastos,
+  siguienteGasto,
   SIN_PERMISO_CREAR,
   textoGastoAnotado,
+  textoGastosAnotados,
 } from '../src/gastoManual.ts'
 import {
   aPagarEstimado,
@@ -559,6 +562,34 @@ test('textoGastoAnotado: con lo guardado; null si no es un gasto a mano legible'
   danado.payload.manual.monto = 'mucho'
   assert.equal(textoGastoAnotado(danado), null)
   assert.equal(textoGastoAnotado({ ...avisoManual({}), fuente: 'nu', payload: { ...avisoManual({}).payload, manual: undefined } }), null)
+})
+
+test('textoGastosAnotados: uno, varios (cuántos y el último) o ninguno', () => {
+  assert.equal(textoGastosAnotados([]), null)
+  assert.equal(textoGastosAnotados([avisoManual({})]), 'Gasto anotado: $1,250.00 MXN en Tienda Demo.')
+  const otro = avisoManual({ monto: '89.5', comercio: 'Café Demo' })
+  assert.equal(
+    textoGastosAnotados([avisoManual({}), avisoManual({}), otro]),
+    'Anotaste 3 gastos. El último: $89.50 MXN en Café Demo.',
+  )
+  // El último ilegible: sin aviso, nunca una cifra de otro gasto.
+  const danado = avisoManual({})
+  danado.payload.manual.monto = 'mucho'
+  assert.equal(textoGastosAnotados([avisoManual({}), danado]), null)
+})
+
+test('puedeAnotarGastos: solo con una tarjeta o una cuenta (los apartados no)', () => {
+  assert.equal(puedeAnotarGastos([]), false)
+  assert.equal(puedeAnotarGastos([{ ...cuenta('c', 'Nu'), tipo: 'apartado', madre: 'x' }]), false)
+  assert.equal(puedeAnotarGastos([mp()]), true)
+  assert.equal(puedeAnotarGastos([cuenta('c', 'BBVA')]), true)
+})
+
+test('siguienteGasto: «Guardar y anotar otro» conserva cuenta y fecha y vacía lo demás', () => {
+  const d = { monto: '1,250.00', comercio: 'Tienda Demo', categoria: 'Compras en línea', cuentaId: 'mp', fecha: '2026-12-17', nota: 'N' }
+  assert.deepEqual(siguienteGasto(d), { monto: '', comercio: '', categoria: '', cuentaId: 'mp', fecha: '2026-12-17', nota: '' })
+  // No cambia lo que recibe.
+  assert.equal(d.monto, '1,250.00')
 })
 
 test('formularioDeGasto: lo guardado para prellenar el diálogo', () => {

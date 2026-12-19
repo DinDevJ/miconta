@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type ReactNode } from 'react'
-import { ChevronLeft, ChevronRight, PenLine, Plus, Smartphone, Trash2 } from 'lucide-react'
+import { ChevronLeft, ChevronRight, PenLine, Smartphone, Trash2 } from 'lucide-react'
 import { borrarMovimiento, corregirMovimiento, saveReglas } from './api'
 import { fullDate } from './inicio'
 import { Modal } from './ImportDialog'
@@ -22,8 +22,8 @@ import {
 } from './movimientos'
 import type { Settings } from './settings'
 import { bancoDeCuenta, type Cuenta } from './finanzas'
+import { BotonAgregarGasto, useAgregarGasto } from './AgregarGasto'
 import { GastoDialog } from './GastoDialog'
-import { textoGastoAnotado } from './gastoManual'
 import { cajitasNu } from './cajitas'
 import { RespuestaCajita } from './PendientesCajita'
 import { bancoDeFuente, cuentaDelMovimiento, pagosDeTarjeta } from './tarjetas'
@@ -387,10 +387,7 @@ export function Movimientos({
     // La fila deslizada (solo una a la vez) y el aviso que se está eliminando.
     [deslizada, setDeslizada] = useState<string | null>(null),
     [borrando, setBorrando] = useState<string | null>(null),
-    [errorBorrar, setErrorBorrar] = useState(''),
-    // «Agregar gasto» abierto y el aviso de lo último que se anotó.
-    [agregando, setAgregando] = useState(false),
-    [anotado, setAnotado] = useState<{ mes: string; texto: string } | null>(null)
+    [errorBorrar, setErrorBorrar] = useState('')
   const { state, error, avisos, movimientos, recargar } = useMovimientos(mes, settings)
   // Un error al eliminar deslizando es del mes que se veía.
   useEffect(() => setErrorBorrar(''), [mes])
@@ -450,18 +447,20 @@ export function Movimientos({
   const aviso = avisos.find((a) => a.id === abierto)
   // El banco de cada aviso por la app (o el correo) que lo mandó.
   const bancos = new Map(avisos.map((a) => [a.id, bancoDeFuente(a.fuente)]))
-  // «Pagaste con» ofrece tarjetas y cuentas (los apartados no).
-  const puedeAnotar = cuentas.some((c) => c.tipo === 'tarjeta' || c.tipo === 'cuenta')
-  // Tras anotar o corregir un gasto a mano: su mes queda a la vista.
-  // El aviso «Gasto anotado» sale de la fila guardada, no del formulario.
-  const trasGasto = (a: Aviso | null, nuevo: boolean) => {
-    setAgregando(false)
+  // Tras anotar uno o varios gastos a mano: el mes del último queda a la vista.
+  // El aviso «Gasto anotado» sale de lo guardado, no del formulario, y se ve
+  // solo en el mes de ese gasto.
+  const agregar = useAgregarGasto(cuentas, (anotados) => {
+    setAbierto(null)
+    setMes(anotados[anotados.length - 1].fecha.slice(0, 7))
+    trasCambio()
+  })
+  // Tras corregir o eliminar un gasto a mano: su mes queda a la vista.
+  const trasGasto = (a: Aviso | null) => {
     setAbierto(null)
     if (a) setMes(a.fecha.slice(0, 7))
     trasCambio()
-    // El aviso «Gasto anotado» se ve solo en el mes del gasto.
-    const texto = a && nuevo ? textoGastoAnotado(a) : null
-    setAnotado(a && texto ? { mes: a.fecha.slice(0, 7), texto } : null)
+    agregar.limpiarAviso()
   }
   return (
     <section className="card fin-wide" aria-labelledby="fin-movimientos">
@@ -470,9 +469,7 @@ export function Movimientos({
           <Smartphone size={18} /> Movimientos
         </h2>
         <div className="mov-head-acciones">
-          <button className="secondary" disabled={!puedeAnotar} onClick={() => setAgregando(true)}>
-            <Plus size={16} aria-hidden="true" /> Agregar gasto
-          </button>
+          <BotonAgregarGasto clase="secondary" disabled={!agregar.puede} abrir={agregar.abrir} />
           <div className="mov-mes">
             <button
               className="icon"
@@ -492,10 +489,10 @@ export function Movimientos({
           </div>
         </div>
       </div>
-      {!puedeAnotar && <p className="hint">Agrega una cuenta o tarjeta para anotar gastos.</p>}
-      {anotado?.mes === mes && (
+      {!agregar.puede && <p className="hint">Agrega una cuenta o tarjeta para anotar gastos.</p>}
+      {agregar.aviso?.mes === mes && (
         <p role="status" className="notice">
-          {anotado.texto}
+          {agregar.aviso.texto}
         </p>
       )}
       <div className="mov-filtros" role="group" aria-label="Filtrar movimientos">
@@ -599,15 +596,13 @@ export function Movimientos({
           })}
         </ul>
       )}
-      {agregando && (
-        <GastoDialog cuentas={cuentas} close={() => setAgregando(false)} guardado={(d) => trasGasto(d, true)} />
-      )}
+      {agregar.dialogo}
       {actual && aviso && esManual(aviso) && (
         <GastoDialog
           cuentas={cuentas}
           gasto={aviso}
           close={() => setAbierto(null)}
-          guardado={(d) => trasGasto(d, false)}
+          guardado={trasGasto}
         />
       )}
       {actual && aviso && !esManual(aviso) && (

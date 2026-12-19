@@ -10,6 +10,7 @@ import {
   TrendingUp,
   Wallet,
 } from 'lucide-react'
+import { BotonAgregarGasto, useAgregarGasto } from './AgregarGasto'
 import { loadSettings, saveFinanzas } from './api'
 import { refreshCierre } from './Cierre'
 import { CHIP_ESTADO, cuandoPagar, DeboCard, fechaPago, SIN_AJUSTES, SIN_MONTO, SOLO_MANUAL } from './DeboCard'
@@ -1046,9 +1047,14 @@ export function Finanzas({
   // Un saldo anterior a `desde` queda "estimado sin ajustes anteriores".
   const desde = [mesMenos(mes, 12), mesInicialAvisos(hoy)].sort()[0]
   const mov = useMovimientosRango(desde, mes, settings)
-  // Contestar un pendiente de cajita cambia un aviso que la lista Movimientos
-  // de abajo carga por su cuenta: esta señal la hace recargar.
+  // Contestar un pendiente de cajita o anotar un gasto cambia los avisos que la
+  // lista Movimientos de abajo carga por su cuenta: esta señal la hace recargar.
   const [contestadas, setContestadas] = useState(0)
+  // «Agregar gasto» del título: recarga los avisos de arriba y la lista de abajo.
+  const agregar = useAgregarGasto(finanzas.cuentas, () => {
+    mov.recargar()
+    setContestadas((n) => n + 1)
+  })
   const listo = mov.state === 'listo'
   const enc = encabezado(finanzas, mov.movimientos, hoy, desde)
   const est = estimados(finanzas, mov.movimientos, hoy, desde)
@@ -1273,10 +1279,14 @@ export function Finanzas({
       <div className="page-title fin-title">
         <h1>Finanzas</h1>
         {finanzas.cuentas.length > 0 && (
-          <button className="primary" disabled={busy} onClick={() => setSaldos(true)}>
-            <RefreshCw size={16} />
-            Actualizar saldos
-          </button>
+          <div className="fin-title-acciones">
+            {/* La acción de todos los días va primero. */}
+            {agregar.puede && <BotonAgregarGasto abrir={agregar.abrir} />}
+            <button className="secondary" disabled={busy} onClick={() => setSaldos(true)}>
+              <RefreshCw size={16} />
+              Actualizar saldos
+            </button>
+          </div>
         )}
       </div>
       <p className="hint fin-ayuda">
@@ -1291,6 +1301,11 @@ export function Finanzas({
       {registrado && (
         <p role="status" className="notice">
           Ese movimiento ya está registrado.
+        </p>
+      )}
+      {agregar.aviso && (
+        <p role="status" className="notice">
+          {agregar.aviso.texto}
         </p>
       )}
       {finanzas.cuentas.length === 0 ? (
@@ -1427,6 +1442,7 @@ export function Finanzas({
       {saldos && (
         <SaldosDialog finanzas={finanzas} store={store} close={() => setSaldos(false)} />
       )}
+      {agregar.dialogo}
     </div>
   )
 }

@@ -2347,10 +2347,19 @@ dialog .modal-head h2 {
 }
 
 /* ---------- Inicio ---------- */
+/* El saludo y «Agregar gasto»; en angosto el botón baja de renglón. */
+.inicio-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin: 0 0 16px;
+}
 .inicio .saludo {
   display: grid;
   gap: 2px;
-  margin: 0 0 16px;
+  margin: 0;
   color: var(--ink-2);
 }
 .inicio .saludo b {
@@ -2972,6 +2981,18 @@ dialog .modal-head h2 {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
+}
+/* «Agregar gasto» y «Actualizar saldos»: en angosto bajan juntos de renglón. */
+.fin-title-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+/* «Gasto anotado …» tras «Guardar y anotar otro», justo antes del pie (la
+   separación la da la cuadrícula de `.fin-form`). */
+.notice.gasto-otro {
+  margin: 0;
 }
 .fin-ayuda {
   max-width: 72ch;

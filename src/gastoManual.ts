@@ -191,6 +191,33 @@ export function textoGastoAnotado(a: Aviso): string | null {
   return `Gasto anotado: ${money(units(monto), 'MXN')} en ${g.comercio.trim()}.`
 }
 
+// El aviso tras cerrar «Agregar gasto» con `anotados` (en el orden en que se
+// guardaron): uno solo es `textoGastoAnotado`; varios, cuántos y el último.
+// null si no hay ninguno o el último no se puede leer.
+export function textoGastosAnotados(anotados: Aviso[]): string | null {
+  const ultimo = anotados.at(-1)
+  const texto = ultimo ? textoGastoAnotado(ultimo) : null
+  if (!texto || anotados.length === 1) return texto
+  return `Anotaste ${anotados.length} gastos. El último: ${texto.replace(/^Gasto anotado: /, '')}`
+}
+
+// «Agregar gasto» se ofrece solo con alguna tarjeta o cuenta: «Pagaste con»
+// no ofrece apartados.
+export const puedeAnotarGastos = (cuentas: Cuenta[]): boolean =>
+  cuentas.some((c) => c.tipo === 'tarjeta' || c.tipo === 'cuenta')
+
+// El formulario tras «Guardar y anotar otro»: vacío para el siguiente gasto,
+// con la misma cuenta y la misma fecha (lo normal es anotar varias compras del
+// mismo día con la misma tarjeta). La categoría vuelve a seguir al comercio.
+export const siguienteGasto = (d: Required<DatosGasto>): Required<DatosGasto> => ({
+  monto: '',
+  comercio: '',
+  categoria: '',
+  cuentaId: d.cuentaId,
+  fecha: d.fecha,
+  nota: '',
+})
+
 // Lo guardado de un gasto anotado a mano, para prellenar el diálogo al editar
 // (`capturado`: la hora en que se anotó, o '' si no se puede leer). null si el
 // aviso no es manual o su payload no trae `manual`.

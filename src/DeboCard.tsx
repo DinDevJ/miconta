@@ -129,7 +129,7 @@ export function PorPagarMes({
 // Una tarjeta cuyo banco no avisa de compras con tarjeta y sin nada anotado
 // para su corte (`sinDatos`): su pago no se sabe, no es $0.
 export const SIN_MONTO =
-  'Sin monto: tu banco no me avisa de las compras con esa tarjeta. Usa «Anotar lo de mi próximo pago» en Finanzas para completar la cifra, o anota cada compra con «Agregar gasto» en Movimientos.'
+  'Sin monto: tu banco no me avisa de las compras con esa tarjeta. Usa «Anotar lo de mi próximo pago» en Finanzas para completar la cifra, o anota cada compra con «Agregar gasto», arriba en Inicio o en Finanzas.'
 
 // Una tarjeta así con gastos anotados a mano y nada anotado para su corte
 // (`soloManual`): su cifra es solo lo anotado a mano.
@@ -195,7 +195,7 @@ function Fila({
           <small className="help">
             {d.manuales > 0
               ? 'Tu banco no avisa las compras de esta tarjeta: solo suma lo que anotaste a mano'
-              : 'Tu banco no avisa las compras de esta tarjeta: anótalas con «Agregar gasto» en Movimientos'}
+              : 'Tu banco no avisa las compras de esta tarjeta: anótalas con «Agregar gasto», arriba en Inicio o en Finanzas'}
           </small>
         )}
         {d.sinAjustesAnteriores && <small className="help">{SIN_AJUSTES}</small>}

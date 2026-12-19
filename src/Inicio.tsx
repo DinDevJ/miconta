@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react'
 import { listSince, sessionMissing } from './api'
+import { BotonAgregarGasto, useAgregarGasto } from './AgregarGasto'
 import { refreshCierre } from './Cierre'
 import { comprobantes, foreignNote } from './extranjero'
 import {
@@ -224,16 +225,21 @@ function PagoCard({
 }
 
 // Cards to pay soon, from the phone notices; only when there is a card.
-function TarjetasInicio({ settings }: { settings: Settings }) {
+// `recarga` sube tras anotar un gasto desde Inicio: los avisos se vuelven a leer.
+function TarjetasInicio({ settings, recarga }: { settings: Settings; recarga: number }) {
   const hay = settings.finanzas.cuentas.some(
     (c) => c.tipo === 'tarjeta' && c.corte !== undefined && c.limite !== undefined,
   )
-  return hay ? <TarjetasPagos settings={settings} /> : null
+  return hay ? <TarjetasPagos settings={settings} recarga={recarga} /> : null
 }
 
-function TarjetasPagos({ settings }: { settings: Settings }) {
+function TarjetasPagos({ settings, recarga }: { settings: Settings; recarga: number }) {
   const hoy = today()
   const { state, error, movimientos, recargar } = useMovimientosRecientes(hoy.slice(0, 7), settings)
+  useEffect(() => {
+    if (recarga > 0) recargar()
+    // Solo al cambiar la señal: `recargar` es una función nueva en cada render.
+  }, [recarga])
   // Without every notice loaded there is no amount (never "~$0.00"): the
   // loading or error message comes from `PorPagarMes`.
   const cuentas = settings.finanzas.cuentas
@@ -484,6 +490,12 @@ export function Inicio({
   openCierre: (month: string) => void
 }) {
   const series = useSeries(month, rows, ready, reload)
+  // «Agregar gasto» rápido (lo del día, sin ir a Finanzas): solo con la
+  // configuración cargada y alguna tarjeta o cuenta. Al cerrar con algo
+  // anotado, «Tarjetas por pagar» vuelve a leer los avisos.
+  const [gastosAnotados, setGastosAnotados] = useState(0)
+  const agregar = useAgregarGasto(settings.finanzas.cuentas, () => setGastosAnotados((n) => n + 1))
+  const conGasto = settingsState === 'listo' && agregar.puede
   const platforms = ready ? platformSplit(rows) : null
   const stats: {
     label: View
@@ -497,16 +509,24 @@ export function Inicio({
   ]
   return (
     <div className="inicio">
-      <p className="saludo">
-        <b>Hola{name ? ', ' + name.split(/\s+/)[0] : ''}</b>
-        Así va tu negocio en {monthLabel(month)}
-      </p>
+      <div className="inicio-head">
+        <p className="saludo">
+          <b>Hola{name ? ', ' + name.split(/\s+/)[0] : ''}</b>
+          Así va tu negocio en {monthLabel(month)}
+        </p>
+        {conGasto && <BotonAgregarGasto abrir={agregar.abrir} />}
+      </div>
+      {conGasto && agregar.aviso && (
+        <p role="status" className="notice">
+          {agregar.aviso.texto}
+        </p>
+      )}
       <div className="inicio-grid">
         {settingsState === 'listo' ? (
           <>
             <PagoCard settings={settings} openCierre={openCierre} />
             <SetupCard settings={settings} openSettings={openSettings} />
-            <TarjetasInicio settings={settings} />
+            <TarjetasInicio settings={settings} recarga={gastosAnotados} />
           </>
         ) : (
           <section className="card hero-pago">
@@ -666,6 +686,7 @@ export function Inicio({
           )}
         </section>
       </div>
+      {conGasto && agregar.dialogo}
     </div>
   )
 }

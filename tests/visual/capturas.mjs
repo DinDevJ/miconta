@@ -18,7 +18,11 @@
 // inicia sesión y comprueba que el formulario de ese aviso de cajita tiene el foco;
 // `pendiente-registrado` abre el de un aviso ya respondido.
 // Inicio también guarda `inicio-al-corriente-<tema>-<tamaño>.png`: el mes del
-// pago al SAT con su acuse pagado da la tarjeta compacta «Estás al corriente».
+// pago al SAT con su acuse pagado da la tarjeta compacta «Estás al corriente»,
+// e `inicio-gasto-{otro,anotado}-<tema>-<tamaño>.png`: «Agregar gasto» junto al
+// saludo, el diálogo tras «Guardar y anotar otro» y el aviso tras anotar dos.
+// Finanzas guarda igual `finanzas-titulo-*` y `finanzas-gasto-titulo-{otro,anotado}-*`
+// con el «Agregar gasto» del título.
 // `movimientos` (solo móvil, 390 px, táctil): desliza con el dedo un aviso
 // ignorado en Movimientos, captura la fila abierta con «Eliminar», revisa que
 // un gasto no se desliza y elimina el aviso (también con el borrado fallando).
@@ -33,6 +37,7 @@ import { acuses, avisos, filas, preferencias, usuario } from './datos.mjs'
 import { SEMANAS_PASADAS, semanasFuturas } from '../../src/calendario.ts'
 import { dueMonth } from '../../src/inicio.ts'
 import { antesDelPrimerCorte, AYUDA_ANTES_DEL_PRIMER_CORTE, limiteDelGasto } from '../../src/gastoManual.ts'
+import { categoriaDe } from '../../src/movimientos.ts'
 
 // Playwright viene preinstalado (NODE_PATH); ESM no lo resuelve, CommonJS sí.
 const { chromium } = createRequire(import.meta.url)('playwright')
@@ -191,6 +196,8 @@ async function simular(page, sesion, { fallarAvisos = false, mesSatPagado = fals
     // POST .../movimientos/rows (gastos anotados a mano) y el último cuerpo enviado.
     postsMovimientos: 0,
     ultimoPost: null,
+    // GET .../movimientos/rows (listas): sube cuando una vista recarga sus avisos.
+    getsMovimientos: 0,
     patchesMovimientos: 0,
     deletesMovimientos: 0,
     // Con true, DELETE .../movimientos/rows/<id> responde 500.
@@ -245,6 +252,7 @@ async function simular(page, sesion, { fallarAvisos = false, mesSatPagado = fals
       const ahora = new Date().toISOString()
       if (metodo === 'GET' && !m[1] && fallarAvisos) return json(route, 500, { message: FALLA_AVISOS, code: 500, type: 'general_unknown' })
       if (metodo === 'GET' && !m[1]) {
+        estado.getsMovimientos++
         const qs = [...url.searchParams].filter(([k]) => /^queries\[\d*\]$/.test(k)).map(([, q]) => JSON.parse(q))
         // Páginas de 100 por $id: una fila recién creada (al final de `movs`)
         // también se lista aunque el rango traiga más de 100.
@@ -1069,12 +1077,12 @@ async function revisarGastoManual(page, estado, salida, tema, tam, problemas) {
     await page.waitForTimeout(200)
     await page.screenshot({ path: captura('') })
     const antes = estado.postsMovimientos
-    await dialogo.getByRole('button', { name: 'Guardar' }).click()
+    await dialogo.getByRole('button', { name: 'Guardar', exact: true }).click()
     const alerta = await dialogo.getByRole('alert').innerText({ timeout: 3000 }).catch(() => '')
     if (!alerta) problemas.push('un monto inválido no se marcó en «Agregar gasto»')
     if (estado.postsMovimientos !== antes) problemas.push('un monto inválido llegó a guardarse')
     await dialogo.getByLabel('Monto (MXN)').fill('1,250.00')
-    await dialogo.getByRole('button', { name: 'Guardar' }).click()
+    await dialogo.getByRole('button', { name: 'Guardar', exact: true }).click()
     await dialogo.waitFor({ state: 'hidden', timeout: 5000 })
     if (estado.postsMovimientos !== antes + 1) problemas.push(`«Agregar gasto» hizo ${estado.postsMovimientos - antes} POST (se esperaba 1)`)
     const post = estado.ultimoPost
@@ -1094,11 +1102,12 @@ async function revisarGastoManual(page, estado, salida, tema, tam, problemas) {
     if (!/Anotado/.test(await detalle.locator('dl.mov-datos').innerText())) problemas.push('el detalle del gasto anotado no dice cuándo se anotó')
     if ((await detalle.getByLabel('Monto (MXN)').inputValue()) !== '1250.00') problemas.push('el detalle no trae el monto anotado')
     if ((await detalle.getByLabel('Pagaste con').inputValue()) !== 'tarjeta-mp-demo') problemas.push('el detalle no trae la tarjeta elegida')
+    if (await detalle.getByRole('button', { name: 'Guardar y anotar otro' }).count()) problemas.push('el detalle de un gasto anotado ofrece «Guardar y anotar otro»')
     await page.waitForTimeout(200)
     await page.screenshot({ path: captura('editar') })
     const parches = estado.patchesMovimientos
     await detalle.getByLabel('Monto (MXN)').fill('1,300.00')
-    await detalle.getByRole('button', { name: 'Guardar' }).click()
+    await detalle.getByRole('button', { name: 'Guardar', exact: true }).click()
     await detalle.waitFor({ state: 'hidden', timeout: 5000 })
     if (estado.patchesMovimientos !== parches + 1) problemas.push('corregir el gasto anotado no llamó a PATCH .../movimientos/rows')
     await conChip('Mercado Libre Demo').filter({ hasText: '$1,300.00' }).first().waitFor({ timeout: 5000 })
@@ -1141,6 +1150,131 @@ async function revisarGastoManual(page, estado, salida, tema, tam, problemas) {
     console.log(`ok ${captura('')} (gasto anotado a mano)`)
   } catch (e) {
     problemas.push('no se pudo revisar «Agregar gasto»: ' + String(e.message).split('\n')[0])
+  }
+}
+
+// «Guardar y anotar otro» en el diálogo «Agregar gasto» ya abierto: anota dos
+// gastos seguidos con Débito Demo (una cuenta: no cambia ninguna cifra de
+// tarjetas) y la fecha de ayer. Tras el primero el diálogo sigue abierto con
+// «Gasto anotado …», la misma cuenta y fecha, lo demás vacío y el foco en
+// Monto; el segundo se guarda con «Guardar» y cierra. Dos POST con ids
+// distintos. Captura el diálogo tras el primero en `archivo`. Devuelve la fecha usada.
+async function anotarDosSeguidos(page, estado, archivo, problemas) {
+  const dialogo = page.getByRole('dialog', { name: 'Agregar gasto' })
+  await dialogo.waitFor({ timeout: 5000 })
+  const ayer = new Date(Date.now() - 6 * 3600_000 - 86_400_000).toISOString().slice(0, 10)
+  const antes = estado.postsMovimientos
+  await dialogo.getByLabel('Monto (MXN)').fill('250.00')
+  await dialogo.getByLabel('Comercio o concepto').fill('Papelería Demo')
+  await dialogo.getByLabel('Pagaste con').selectOption('debito-demo')
+  await dialogo.getByLabel('Fecha').fill(ayer)
+  await dialogo.getByRole('button', { name: 'Guardar y anotar otro' }).click()
+  const ok = await dialogo
+    .getByRole('status')
+    .filter({ hasText: 'Gasto anotado: $250.00 MXN en Papelería Demo.' })
+    .waitFor({ timeout: 5000 })
+    .then(() => true, () => false)
+  if (!ok) problemas.push('tras «Guardar y anotar otro» el diálogo no dice «Gasto anotado: $250.00 MXN en Papelería Demo.»')
+  if (estado.postsMovimientos !== antes + 1) problemas.push(`«Guardar y anotar otro» hizo ${estado.postsMovimientos - antes} POST (se esperaba 1)`)
+  const primero = estado.ultimoPost?.rowId
+  if (!(await dialogo.isVisible())) problemas.push('«Guardar y anotar otro» cerró el diálogo')
+  const valor = (etiqueta) => dialogo.getByLabel(etiqueta).inputValue()
+  if ((await valor('Monto (MXN)')) !== '') problemas.push('tras «Guardar y anotar otro» el monto no quedó vacío')
+  if ((await valor('Comercio o concepto')) !== '') problemas.push('tras «Guardar y anotar otro» el comercio no quedó vacío')
+  if ((await valor('Categoría')) !== '') problemas.push('tras «Guardar y anotar otro» la categoría no quedó vacía')
+  if ((await valor('Nota (opcional)')) !== '') problemas.push('tras «Guardar y anotar otro» la nota no quedó vacía')
+  if ((await valor('Pagaste con')) !== 'debito-demo') problemas.push('tras «Guardar y anotar otro» no se conservó la cuenta')
+  if ((await valor('Fecha')) !== ayer) problemas.push('tras «Guardar y anotar otro» no se conservó la fecha')
+  const enMonto = await dialogo.getByLabel('Monto (MXN)').evaluate((el) => el === document.activeElement)
+  if (!enMonto) problemas.push('tras «Guardar y anotar otro» el foco no quedó en Monto')
+  if (!(await dialogo.getByRole('button', { name: 'Cerrar', exact: true }).count())) problemas.push('tras anotar uno, «Cancelar» no dice «Cerrar»')
+  await page.waitForTimeout(200)
+  await page.screenshot({ path: archivo })
+  // El segundo, con «Guardar»: la categoría vuelve a seguir al comercio.
+  await dialogo.getByLabel('Monto (MXN)').fill('89.50')
+  await dialogo.getByLabel('Comercio o concepto').fill('Café Demo')
+  await dialogo.getByRole('button', { name: 'Guardar', exact: true }).click()
+  await dialogo.waitFor({ state: 'hidden', timeout: 5000 })
+  if (estado.postsMovimientos !== antes + 2) problemas.push(`anotar dos seguidos hizo ${estado.postsMovimientos - antes} POST (se esperaban 2)`)
+  const segundo = estado.ultimoPost?.rowId
+  if (!primero || !segundo || primero === segundo) problemas.push(`los dos gastos seguidos no llevan ids distintos: ${primero} y ${segundo}`)
+  if (estado.ultimoPost?.data?.fecha !== ayer) problemas.push('el segundo gasto no conservó la fecha del primero')
+  const manual = JSON.parse(estado.ultimoPost?.data?.payload ?? '{}').manual
+  if (manual?.cuentaId !== 'debito-demo') problemas.push('el segundo gasto no conservó la cuenta del primero')
+  if (manual?.categoria !== categoriaDe('Café Demo')) problemas.push(`la categoría del segundo gasto no siguió al comercio: «${manual?.categoria}»`)
+  return ayer
+}
+
+const ANOTADOS_DOS = 'Anotaste 2 gastos. El último: $89.50 MXN en Café Demo.'
+
+// Inicio: «Agregar gasto» (primary) junto al saludo, visible sin hacer scroll;
+// dos gastos seguidos dejan el aviso y «Tarjetas por pagar» vuelve a leer los
+// avisos. Capturas `inicio-gasto-otro-*` (el diálogo) e `inicio-gasto-anotado-*`.
+async function revisarGastoInicio(page, estado, salida, tema, tam, problemas) {
+  try {
+    await page.evaluate(() => window.scrollTo(0, 0))
+    const boton = page.locator('.inicio-head').getByRole('button', { name: 'Agregar gasto' })
+    await boton.waitFor({ timeout: 5000 })
+    const caja = await boton.boundingBox()
+    const { width: ancho, height: alto } = page.viewportSize()
+    if (!caja || caja.y < 0 || caja.y + caja.height > alto || caja.x + caja.width > ancho)
+      problemas.push('en Inicio «Agregar gasto» no se ve sin hacer scroll')
+    if (!(await boton.evaluate((el) => el.classList.contains('primary')))) problemas.push('en Inicio «Agregar gasto» no es primary')
+    const lecturas = estado.getsMovimientos
+    await boton.click()
+    await anotarDosSeguidos(page, estado, join(salida, `inicio-gasto-otro-${tema}-${tam}.png`), problemas)
+    const aviso = await page.locator('.inicio > p[role="status"]').filter({ hasText: ANOTADOS_DOS }).waitFor({ timeout: 5000 }).then(() => true, () => false)
+    if (!aviso) problemas.push(`Inicio no avisó «${ANOTADOS_DOS}»`)
+    await page.waitForTimeout(400)
+    if (estado.getsMovimientos <= lecturas) problemas.push('tras anotar desde Inicio, «Tarjetas por pagar» no volvió a leer los avisos')
+    const archivo = join(salida, `inicio-gasto-anotado-${tema}-${tam}.png`)
+    await page.screenshot({ path: archivo })
+    console.log(`ok ${archivo} (gasto desde Inicio)`)
+  } catch (e) {
+    problemas.push('no se pudo revisar «Agregar gasto» en Inicio: ' + String(e.message).split('\n')[0])
+  }
+}
+
+// Finanzas: «Agregar gasto» (primary) antes de «Actualizar saldos» (secondary)
+// en el título; dos gastos seguidos dejan el aviso arriba y recargan los avisos
+// de la página y la lista Movimientos. Capturas `finanzas-titulo-*`,
+// `finanzas-gasto-titulo-otro-*` (el diálogo) y `finanzas-gasto-titulo-anotado-*`.
+async function revisarGastoTitulo(page, estado, salida, tema, tam, problemas) {
+  try {
+    await page.evaluate(() => window.scrollTo(0, 0))
+    const titulo = page.locator('.fin-title')
+    const botones = await titulo.locator('button').evaluateAll((bs) => bs.map((b) => [b.textContent.trim(), b.className]))
+    if (botones.map(([t]) => t).join(' | ') !== 'Agregar gasto | Actualizar saldos')
+      problemas.push('el título de Finanzas no lleva «Agregar gasto» y luego «Actualizar saldos»: ' + JSON.stringify(botones))
+    else if (botones[0][1] !== 'primary' || botones[1][1] !== 'secondary')
+      problemas.push('en el título de Finanzas «Agregar gasto» no es primary o «Actualizar saldos» no es secondary: ' + JSON.stringify(botones))
+    const caja = await titulo.boundingBox()
+    if (!caja || caja.x + caja.width > page.viewportSize().width + 1) problemas.push('el título de Finanzas se sale de la pantalla')
+    await titulo.screenshot({ path: join(salida, `finanzas-titulo-${tema}-${tam}.png`) })
+    const lecturas = estado.getsMovimientos
+    await titulo.getByRole('button', { name: 'Agregar gasto' }).click()
+    const ayer = await anotarDosSeguidos(page, estado, join(salida, `finanzas-gasto-titulo-otro-${tema}-${tam}.png`), problemas)
+    const aviso = await page.locator('.finanzas > p[role="status"]').filter({ hasText: ANOTADOS_DOS }).waitFor({ timeout: 5000 }).then(() => true, () => false)
+    if (!aviso) problemas.push(`Finanzas no avisó «${ANOTADOS_DOS}»`)
+    // Los avisos de la página (13 meses) y la lista Movimientos (su mes): dos lecturas al menos.
+    await page.waitForTimeout(600)
+    if (estado.getsMovimientos < lecturas + 2)
+      problemas.push(`tras anotar desde el título, Finanzas leyó los avisos ${estado.getsMovimientos - lecturas} veces (se esperaban 2 o más)`)
+    const hoyMx = new Date(Date.now() - 6 * 3600_000).toISOString().slice(0, 10)
+    if (ayer.slice(0, 7) === hoyMx.slice(0, 7)) {
+      const lista = page.locator('section[aria-labelledby="fin-movimientos"] .mov-row')
+      for (const c of ['Papelería Demo', 'Café Demo']) {
+        const fila = await lista.filter({ hasText: c }).first().waitFor({ timeout: 5000 }).then(() => true, () => false)
+        if (!fila) problemas.push(`tras anotar desde el título, Movimientos no lista «${c}»`)
+      }
+    }
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await page.waitForTimeout(200)
+    const archivo = join(salida, `finanzas-gasto-titulo-anotado-${tema}-${tam}.png`)
+    await page.screenshot({ path: archivo })
+    console.log(`ok ${archivo} (gasto desde el título de Finanzas)`)
+  } catch (e) {
+    problemas.push('no se pudo revisar «Agregar gasto» en el título de Finanzas: ' + String(e.message).split('\n')[0])
   }
 }
 
@@ -1699,6 +1833,8 @@ try {
         if (vista === 'finanzas') await revisarCajita(page, estado, join(salida, `finanzas-cajita-${tema}-${tam}`), problemas)
         if (vista === 'finanzas') await revisarCajitaSinCajitas(page, estado, join(salida, `finanzas-cajita-sin-cajitas-${tema}-${tam}.png`), problemas)
         if (vista === 'finanzas') await revisarGastoManual(page, estado, salida, tema, tam, problemas)
+        if (vista === 'finanzas') await revisarGastoTitulo(page, estado, salida, tema, tam, problemas)
+        if (vista === 'inicio') await revisarGastoInicio(page, estado, salida, tema, tam, problemas)
         // Gráficas del mes: en móvil están plegadas; hay que abrirlas y esperar a Recharts.
         if (vista === 'mensual') {
           const ver = page.getByRole('button', { name: 'Ver gráficas del mes' })
