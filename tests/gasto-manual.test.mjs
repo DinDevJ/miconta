@@ -29,6 +29,7 @@ import {
   SIN_PERMISO_CREAR,
   textoGastoAnotado,
   textoGastosAnotados,
+  textoAnotarOtro,
 } from '../src/gastoManual.ts'
 import {
   aPagarEstimado,
@@ -756,4 +757,18 @@ test('arnés visual: el gasto sembrado no lleva hora salvo el día 1 y «Por pag
       assert.equal(aPagarEstimado(sinAnotado, movs, hoyMx, true).monto, esperado, caso)
     }
   }
+})
+
+test('textoAnotarOtro: cambia en cada guardado, aunque el gasto sea idéntico', () => {
+  assert.equal(textoAnotarOtro([]), '')
+  const uno = textoAnotarOtro([avisoManual({ monto: '50', comercio: 'Tienda Demo' })])
+  const dos = textoAnotarOtro([avisoManual({ monto: '50', comercio: 'Tienda Demo' }), avisoManual({ monto: '50', comercio: 'Tienda Demo' })])
+  assert.equal(uno, 'Gasto anotado: $50.00 MXN en Tienda Demo.')
+  assert.equal(dos, 'Anotaste 2 gastos. El último: $50.00 MXN en Tienda Demo.')
+  assert.notEqual(uno, dos)
+  // Lo guardado ilegible: se dice que se anotó y cuántos, sin cifras.
+  const danado = avisoManual({})
+  danado.payload.manual.monto = 'mucho'
+  assert.equal(textoAnotarOtro([danado]), 'Gasto anotado.')
+  assert.equal(textoAnotarOtro([avisoManual({}), danado]), 'Anotaste 2 gastos.')
 })

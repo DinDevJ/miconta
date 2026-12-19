@@ -477,8 +477,20 @@ async function revisarSubirRapido(page, estado, problemas) {
     await mapa.getByRole('button', { name: 'Bajar ' + ultima }).click({ timeout: 2000 })
     const movida = await tarjetas()
     if (movida[1] !== ultima) problemas.push(`«Bajar» con la red lenta no movió la tarjeta al instante: ${movida.join(', ')}`)
-    await page.getByRole('alert').filter({ hasText: FALLA_PREFS }).waitFor({ timeout: 5000 })
-      .catch(() => problemas.push('un guardado fallido del orden no mostró el error'))
+    // El error sale junto al mapa (no arriba de la página) y a la vista.
+    const seccion = page.locator('section[aria-labelledby="fin-cuentas"]')
+    const alerta = seccion.getByRole('alert').filter({ hasText: 'No pude guardar el nuevo orden' }).filter({ hasText: FALLA_PREFS })
+    const salio = await alerta.waitFor({ timeout: 5000 }).then(() => true, () => false)
+    if (!salio) problemas.push('un guardado fallido del orden no mostró el error junto al mapa de cuentas')
+    else {
+      const visible = await alerta.evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        return r.top >= 0 && r.bottom <= window.innerHeight
+      })
+      if (!visible) problemas.push('el error del orden quedó fuera de la pantalla')
+    }
+    if (await page.locator('.finanzas > p[role="alert"]').count())
+      problemas.push('el error del orden también salió arriba de la página')
     await page.waitForTimeout(1200)
     const devuelta = await tarjetas()
     if (JSON.stringify(devuelta) !== JSON.stringify(esperado))
@@ -493,6 +505,57 @@ async function revisarSubirRapido(page, estado, problemas) {
   } finally {
     estado.latenciaPrefs = 0
     estado.fallarPrefs = false
+  }
+}
+
+// Salir de Finanzas y volver con guardados del orden aún en curso: con la red
+// lenta, tres «Subir» a la última tarjeta, ir a Inicio, volver y «Bajar» la
+// primera. La cola es una sola para todas las instancias de Finanzas: los
+// cuatro guardados van uno tras otro y lo guardado y lo que se ve al final
+// tienen los cuatro movimientos.
+async function revisarSalirYVolver(page, estado, problemas) {
+  const tarjetas = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('ul[aria-labelledby="mapa-tarjetas"] > li .fin-name .banco-linea > b')].map((b) => b.textContent),
+    )
+  const ir = async (nombre) => {
+    await page.locator('aside nav, nav').getByRole('button', { name: new RegExp('^' + nombre + '$') }).filter({ visible: true }).first().click({ timeout: 5000 })
+    await page.getByRole('heading', { level: 1, name: nombre }).waitFor({ timeout: 5000 })
+  }
+  const problemasAntes = problemas.length
+  try {
+    const mapa = page.locator('.mapa')
+    await mapa.waitFor({ timeout: 5000 })
+    const antes = await tarjetas()
+    if (antes.length < 4) return problemas.push('para salir y volver se necesitan 4 tarjetas; hay ' + antes.length)
+    const ultima = antes[antes.length - 1]
+    const subida = [...antes.slice(0, antes.length - 4), ultima, ...antes.slice(antes.length - 4, antes.length - 1)]
+    const esperado = [subida[1], subida[0], ...subida.slice(2)]
+    const guardadosAntes = guardados
+    const ordenesAntes = estado.ordenesTarjetas.length
+    estado.latenciaPrefs = 400
+    for (let i = 0; i < 3; i++) await mapa.getByRole('button', { name: 'Subir ' + ultima }).click({ timeout: 2000 })
+    await ir('Inicio')
+    await ir('Finanzas')
+    await page.locator('.mapa').getByRole('button', { name: 'Bajar ' + subida[0] }).click({ timeout: 5000 })
+    const enCurso = guardados - guardadosAntes
+    const limite = Date.now() + 15000
+    while (guardados < guardadosAntes + 4 && Date.now() < limite) await page.waitForTimeout(100)
+    await page.waitForTimeout(500)
+    const ordenes = estado.ordenesTarjetas.slice(ordenesAntes)
+    if (ordenes.length !== 4) problemas.push(`salir y volver: cuatro movimientos hicieron ${ordenes.length} PATCH /account/prefs`)
+    const guardadas = estado.prefs().finanzas.cuentas.filter((c) => c.tipo === 'tarjeta').map((c) => c.nombre)
+    if (JSON.stringify(guardadas) !== JSON.stringify(esperado))
+      problemas.push(`salir y volver: quedó guardado ${guardadas.join(', ')}; se esperaba ${esperado.join(', ')}`)
+    const alFinal = await tarjetas()
+    if (JSON.stringify(alFinal) !== JSON.stringify(esperado))
+      problemas.push(`salir y volver: al terminar se ve ${alFinal.join(', ')}; se esperaba ${esperado.join(', ')}`)
+    if (problemas.length === problemasAntes)
+      console.log(`ok salir y volver con guardados en curso (${enCurso} de 3 guardados hechos al volver; 4 en orden)`)
+  } catch (e) {
+    problemas.push('no se pudo revisar salir y volver: ' + String(e.message).split('\n')[0])
+  } finally {
+    estado.latenciaPrefs = 0
   }
 }
 
@@ -1253,6 +1316,12 @@ async function anotarDosSeguidos(page, estado, archivo, problemas) {
   await dialogo.getByLabel('Comercio o concepto').fill('Papelería Demo')
   await dialogo.getByLabel('Pagaste con').selectOption('debito-demo')
   await dialogo.getByLabel('Fecha').fill(ayer)
+  // La región que anuncia «Gasto anotado …» ya está montada y vacía antes del
+  // primer guardado (un lector de pantalla no anuncia una que aparece llena).
+  const region = dialogo.locator('[role="status"]')
+  const regiones = await region.count()
+  if (regiones !== 1) problemas.push(`antes de «Guardar y anotar otro» el diálogo tiene ${regiones} regiones role=status (se esperaba 1, vacía)`)
+  else if ((await region.textContent()).trim() !== '') problemas.push('antes de «Guardar y anotar otro» la región role=status no está vacía')
   await dialogo.getByRole('button', { name: 'Guardar y anotar otro' }).click()
   const ok = await dialogo
     .getByRole('status')
@@ -1357,6 +1426,23 @@ async function revisarGastoTitulo(page, estado, salida, tema, tam, problemas) {
     await page.waitForTimeout(200)
     const archivo = join(salida, `finanzas-gasto-titulo-anotado-${tema}-${tam}.png`)
     await page.screenshot({ path: archivo })
+    // Un solo «Gasto anotado» a la vez: el de la lista (de un gasto anterior) se quitó.
+    const avisosGasto = page.locator('.finanzas [role="status"]').filter({ hasText: /Gasto anotado|Anotaste/ })
+    if ((await avisosGasto.count()) !== 1) problemas.push(`tras anotar desde el título hay ${await avisosGasto.count()} avisos «Gasto anotado» (se esperaba 1)`)
+    // Anotar otro desde la lista deja viejo el aviso del título: se quita.
+    const seccion = page.locator('section[aria-labelledby="fin-movimientos"]')
+    await seccion.getByRole('button', { name: 'Agregar gasto' }).click()
+    const dialogo = page.getByRole('dialog', { name: 'Agregar gasto' })
+    await dialogo.getByLabel('Monto (MXN)').fill('40.00')
+    await dialogo.getByLabel('Comercio o concepto').fill('Kiosco Demo')
+    await dialogo.getByLabel('Pagaste con').selectOption('debito-demo')
+    await dialogo.getByLabel('Fecha').fill(ayer)
+    await dialogo.getByRole('button', { name: 'Guardar', exact: true }).click()
+    await dialogo.waitFor({ state: 'hidden', timeout: 5000 })
+    const deLista = await seccion.getByRole('status').filter({ hasText: 'Gasto anotado: $40.00 MXN en Kiosco Demo.' }).waitFor({ timeout: 5000 }).then(() => true, () => false)
+    if (!deLista) problemas.push('tras anotar desde la lista no salió «Gasto anotado: $40.00 MXN en Kiosco Demo.»')
+    if (await page.locator('.finanzas > p[role="status"]').filter({ hasText: /Gasto anotado|Anotaste/ }).count())
+      problemas.push('tras anotar desde la lista sigue el aviso «Gasto anotado» del título')
     console.log(`ok ${archivo} (gasto desde el título de Finanzas)`)
   } catch (e) {
     problemas.push('no se pudo revisar «Agregar gasto» en el título de Finanzas: ' + String(e.message).split('\n')[0])
@@ -1916,6 +2002,7 @@ try {
         if (vista === 'finanzas') await revisarSaldos(page, join(salida, `finanzas-saldos-${tema}-${tam}.png`), problemas)
         if (vista === 'finanzas') await revisarMapa(page, estado, join(salida, `finanzas-mapa-${tema}-${tam}.png`), tam, problemas)
         if (vista === 'finanzas') await revisarSubirRapido(page, estado, problemas)
+        if (vista === 'finanzas') await revisarSalirYVolver(page, estado, problemas)
         if (vista === 'finanzas') await revisarCajita(page, estado, join(salida, `finanzas-cajita-${tema}-${tam}`), problemas)
         if (vista === 'finanzas') await revisarCajitaSinCajitas(page, estado, join(salida, `finanzas-cajita-sin-cajitas-${tema}-${tam}.png`), problemas)
         if (vista === 'finanzas') await revisarGastoManual(page, estado, salida, tema, tam, problemas)

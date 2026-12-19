@@ -14,6 +14,8 @@
 //   guardado con los que siguen pendientes) y el error llega a quien encoló.
 // - Lo que se muestra conserva los objetos que no cambiaron (`conservar`): un
 //   guardado que regresa lo mismo que ya se ve no provoca otro render.
+// - `crearColaCompartida`: una sola cola para todas las instancias de una
+//   vista que se desmonta y se vuelve a montar (Finanzas al cambiar de vista).
 export type Paso<T> = (x: T) => T
 
 export type Cola<T> = {
@@ -66,8 +68,9 @@ export function conservar<T>(antes: T, nuevo: T): T {
 export function crearCola<T>({ leer, mostrar }: { leer: () => T; mostrar: (x: T) => void }): Cola<T> {
   let cadena: Promise<unknown> = Promise.resolve()
   const pendientes: Item<T>[] = []
-  // Lo último guardado que se conoce; al empezar una cola vacía, lo que se ve.
-  let base: T = leer()
+  // Lo último guardado que se conoce; al empezar una cola vacía, lo que se ve
+  // (se lee al encolar, no al crear: una cola compartida se crea sin vista).
+  let base = undefined as T
   const encima = (x: T) => pendientes.reduce((y, it) => (it.optimista ? intentar(it.optimista, y) : y), x)
   const pintar = (x: T) => {
     const antes = leer()
@@ -100,6 +103,28 @@ export function crearCola<T>({ leer, mostrar }: { leer: () => T; mostrar: (x: T)
           throw e
         },
       )
+    },
+  }
+}
+
+export type Vista<T> = { leer: () => T; mostrar: (x: T) => void }
+
+// Una cola que vive más que la vista que la usa. Al montarse, cada instancia
+// se `conecta` (reemplaza a la anterior): sus guardados esperan a los que la
+// instancia vieja dejó en curso, y lo que estos devuelvan se pinta en la vista
+// nueva, no en la copia congelada de la vieja. Al desmontarse no se
+// desconecta: si un guardado vuelve antes de que se monte otra, se avisa a la
+// última (Finanzas: `setSettings` de App, que sigue montada).
+export function crearColaCompartida<T>(): { cola: Cola<T>; conectar: (v: Vista<T>) => void } {
+  let vista: Vista<T> | null = null
+  const actual = () => {
+    if (!vista) throw new Error('Cola sin vista conectada')
+    return vista
+  }
+  return {
+    cola: crearCola<T>({ leer: () => actual().leer(), mostrar: (x) => actual().mostrar(x) }),
+    conectar: (v) => {
+      vista = v
     },
   }
 }

@@ -455,6 +455,12 @@ export function Movimientos({
     setMes(anotados[anotados.length - 1].fecha.slice(0, 7))
     trasCambio()
   })
+  // Un cambio de fuera (el «Agregar gasto» del título de Finanzas, un
+  // pendiente de cajita) deja viejo el aviso de aquí: un solo «Gasto anotado» a la vez.
+  useEffect(() => {
+    if (recarga > 0) agregar.limpiarAviso()
+    // Solo al cambiar la señal: `agregar` es un objeto nuevo en cada render.
+  }, [recarga])
   // Tras corregir o eliminar un gasto a mano: su mes queda a la vista.
   const trasGasto = (a: Aviso | null) => {
     setAbierto(null)

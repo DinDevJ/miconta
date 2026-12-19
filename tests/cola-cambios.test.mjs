@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { conservar, crearCola } from '../src/colaCambios.ts'
+import { conservar, crearCola, crearColaCompartida } from '../src/colaCambios.ts'
 import { moverCuenta } from '../src/mapa.ts'
 import { CuentaBorrada } from '../src/finanzas.ts'
 
@@ -203,4 +203,47 @@ test('un cambio que lanza (cuenta borrada) no cambia la vista y el error llega a
   await assert.rejects(p, CuentaBorrada)
   assert.equal(ids(v.actual), 'deb,a,b,c')
   assert.equal(cola.pendientes(), 0)
+})
+
+test('cola compartida: la vista que se vuelve a montar espera los guardados de la vieja y recibe sus resultados', async () => {
+  const srv = servidor(demo())
+  const { cola, conectar } = crearColaCompartida()
+  // Primera instancia de Finanzas: tres «Subir» con la red lenta.
+  const vieja = vista(demo())
+  conectar(vieja)
+  const p1 = cola.encolar(srv.trabajo(mover('c', 'arriba')), mover('c', 'arriba'))
+  const p2 = cola.encolar(srv.trabajo(mover('c', 'arriba')), mover('c', 'arriba'))
+  const p3 = cola.encolar(srv.trabajo(mover('b', 'arriba')), mover('b', 'arriba'))
+  assert.equal(ids(vieja.actual), 'deb,c,b,a')
+  await tick()
+  srv.esperando.shift().ok()
+  await p1
+  // El dueño va a Inicio y vuelve: la instancia nueva arranca con lo que App
+  // tiene (lo último que pintó la vieja) y se conecta a la misma cola.
+  const nueva = vista(vieja.actual)
+  conectar(nueva)
+  const p4 = cola.encolar(srv.trabajo(mover('a', 'arriba')), mover('a', 'arriba'))
+  assert.equal(ids(nueva.actual), 'deb,c,a,b')
+  // Un solo guardado a la vez: el de la instancia nueva espera a los de la vieja.
+  await tick()
+  assert.equal(srv.esperando.length, 1)
+  srv.esperando.shift().ok()
+  await p2
+  await tick()
+  assert.equal(srv.esperando.length, 1)
+  srv.esperando.shift().ok()
+  await p3
+  await tick()
+  srv.esperando.shift().ok()
+  await p4
+  // Lo guardado al final tiene los cuatro movimientos, en orden.
+  assert.deepEqual(srv.guardados, ['deb,a,c,b', 'deb,c,a,b', 'deb,c,b,a', 'deb,c,a,b'])
+  assert.equal(ids(nueva.actual), 'deb,c,a,b')
+  // La vieja ya no recibe nada tras la conexión de la nueva.
+  assert.deepEqual(vieja.mostrados, ['deb,a,c,b', 'deb,c,a,b', 'deb,c,b,a'])
+})
+
+test('cola compartida: sin vista conectada no se puede encolar', () => {
+  const { cola } = crearColaCompartida()
+  assert.throws(() => cola.encolar(async () => demo()), /sin vista/)
 })

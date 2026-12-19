@@ -24,7 +24,7 @@ import {
 import { BotonAgregarGasto, useAgregarGasto } from './AgregarGasto'
 import { loadSettings, saveFinanzas } from './api'
 import { refreshCierre } from './Cierre'
-import { crearCola } from './colaCambios'
+import { crearColaCompartida } from './colaCambios'
 import { CHIP_ESTADO, cuandoPagar, DeboCard, fechaPago, SIN_AJUSTES, SIN_MONTO, SOLO_MANUAL } from './DeboCard'
 import { PendientesCajita } from './PendientesCajita'
 import { cajitasNu, enSuTope, pendientesCajita } from './cajitas'
@@ -1037,6 +1037,11 @@ const VasParaArribaCard = memo(function VasParaArribaCard({ mes }: { mes: string
   )
 })
 
+// Una sola cola de guardados de Finanzas para toda la sesión de la página: App
+// desmonta Finanzas al cambiar de vista y una cola por instancia dejaría dos
+// cadenas de guardados en paralelo (ver `crearColaCompartida`).
+const colaFinanzas = crearColaCompartida<Settings>()
+
 export function Finanzas({
   settings,
   saved,
@@ -1058,26 +1063,40 @@ export function Finanzas({
     [msiDe, setMsiDe] = useState<string | null>(null),
     [pagoDe, setPagoDe] = useState<string | null>(null),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState('')
+    [error, setError] = useState(''),
+    // El error de un reordenamiento sale junto al mapa de cuentas, donde el
+    // dueño ve la tarjeta regresar a su lugar (en celular, el de arriba no se ve).
+    [errorOrden, setErrorOrden] = useState('')
+  // Si el aviso quedó fuera de la pantalla (una tarjeta abajo en el mapa), se
+  // desplaza lo justo para verlo.
+  const alertaOrden = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (errorOrden) alertaOrden.current?.scrollIntoView({ block: 'nearest' })
+  }, [errorOrden])
   // Los cambios se guardan en cola, uno tras otro (`colaCambios.ts`): al
   // reordenar, la cuenta se mueve en pantalla al instante y el guardado va
   // detrás. `vista` es lo que se ve ahora, por si un clic llega antes de que
-  // React vuelva a pintar.
+  // React vuelva a pintar. La cola es una sola para todas las instancias
+  // (`colaFinanzas`): si el dueño sale y vuelve con guardados en curso, los
+  // nuevos esperan a los viejos y sus resultados se pintan aquí.
   const vista = useRef(settings)
   const guardarVista = useRef(saved)
   useLayoutEffect(() => {
     vista.current = settings
     guardarVista.current = saved
   }, [settings, saved])
-  const [cola] = useState(() =>
-    crearCola<Settings>({
-      leer: () => vista.current,
-      mostrar: (s) => {
-        vista.current = s
-        guardarVista.current(s)
-      },
-    }),
+  useLayoutEffect(
+    () =>
+      colaFinanzas.conectar({
+        leer: () => vista.current,
+        mostrar: (s) => {
+          vista.current = s
+          guardarVista.current(s)
+        },
+      }),
+    [],
   )
+  const cola = colaFinanzas.cola
   const hoy = today()
   // Los cálculos se memorizan por sus entradas: abrir un diálogo o mostrar un
   // error no los repite. Reordenar sí cambia `finanzas` y los repite (unos ms).
@@ -1239,7 +1258,7 @@ export function Finanzas({
   // su lugar, se avisa y se recarga lo guardado.
   async function mover(c: Cuenta, destino: Destino) {
     const paso: Cambio = (f) => moverCuenta(f, c.id, destino)
-    setError('')
+    setErrorOrden('')
     try {
       // Si en pantalla no cambia nada, no hay nada que guardar.
       const f = vista.current.finanzas
@@ -1253,9 +1272,15 @@ export function Finanzas({
         (s) => ({ ...s, finanzas: paso(s.finanzas) }),
       )
     } catch (e) {
-      if (e instanceof CuentaBorrada) await borrada(e.message)
-      else {
-        setError(message(e))
+      if (e instanceof CuentaBorrada) {
+        try {
+          await cola.encolar(loadSettings)
+          setErrorOrden(e.message)
+        } catch (e2) {
+          setErrorOrden('Esta cuenta se borró en otra sesión. No pude actualizar la lista: ' + message(e2))
+        }
+      } else {
+        setErrorOrden('No pude guardar el nuevo orden; la cuenta volvió a su lugar. ' + message(e))
         await cola.encolar(loadSettings).catch(() => undefined)
       }
     }
@@ -1497,15 +1522,25 @@ export function Finanzas({
                 Agregar cuenta
               </button>
             </div>
+            {errorOrden && (
+              <p role="alert" className="error" ref={alertaOrden}>
+                {errorOrden}
+              </p>
+            )}
             <MapaCuentas finanzas={finanzas} busy={busy} tarjeta={fila} mover={mover} />
           </section>
         </div>
       )}
-      {/* A correction also reloads the notices behind Debo, saldos, Sobres, Tarjetas and Gastos. */}
+      {/* A correction also reloads the notices behind Debo, saldos, Sobres, Tarjetas and Gastos.
+          Un cambio en la lista (otro gasto, una corrección, un borrado) deja
+          viejo el «Gasto anotado» del título: se quita. */}
       <Movimientos
         settings={settings}
         saved={saved}
-        cambio={mov.recargar}
+        cambio={() => {
+          mov.recargar()
+          agregar.limpiarAviso()
+        }}
         cuentas={finanzas.cuentas}
         enTope={enTope}
         recarga={contestadas}

@@ -201,6 +201,18 @@ export function textoGastosAnotados(anotados: Aviso[]): string | null {
   return `Anotaste ${anotados.length} gastos. El último: ${texto.replace(/^Gasto anotado: /, '')}`
 }
 
+// El aviso dentro del diálogo tras «Guardar y anotar otro» (`anotados`: los
+// guardados con el diálogo abierto, en orden). Lleva la cuenta, así que cambia
+// en cada guardado aunque el gasto sea idéntico al anterior (un lector de
+// pantalla lo vuelve a anunciar). '' sin ninguno.
+export function textoAnotarOtro(anotados: Aviso[]): string {
+  if (!anotados.length) return ''
+  return (
+    textoGastosAnotados(anotados) ??
+    (anotados.length === 1 ? 'Gasto anotado.' : `Anotaste ${anotados.length} gastos.`)
+  )
+}
+
 // «Agregar gasto» se ofrece solo con alguna tarjeta o cuenta: «Pagaste con»
 // no ofrece apartados.
 export const puedeAnotarGastos = (cuentas: Cuenta[]): boolean =>

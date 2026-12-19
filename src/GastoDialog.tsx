@@ -7,7 +7,7 @@ import {
   formularioDeGasto,
   limiteDelGasto,
   siguienteGasto,
-  textoGastoAnotado,
+  textoAnotarOtro,
   type DatosGasto,
 } from './gastoManual'
 import { Modal } from './ImportDialog'
@@ -52,10 +52,9 @@ export function GastoDialog({
   const [categoriaElegida, setCategoriaElegida] = useState(!!gasto)
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
-    // «Gasto anotado: …» del último guardado con «Guardar y anotar otro», y
-    // cuántos van (el foco vuelve a Monto cada vez).
-    [ultimo, setUltimo] = useState(''),
-    [otros, setOtros] = useState(0)
+    // Los guardados con «Guardar y anotar otro» (el foco vuelve a Monto cada vez).
+    [anotadosAqui, setAnotadosAqui] = useState<Aviso[]>([])
+  const otros = anotadosAqui.length
   const ocupado = useRef(false)
   const montoRef = useRef<HTMLInputElement>(null)
   useEffect(() => {
@@ -89,12 +88,11 @@ export function GastoDialog({
     try {
       const a = await accion()
       if (!otro || !a) return guardado(a)
-      setUltimo(textoGastoAnotado(a) ?? 'Gasto anotado.')
+      setAnotadosAqui((xs) => [...xs, a])
       setD(siguienteGasto)
       setCategoriaElegida(false)
       setId(nuevoIdGasto())
       setBusy(false)
-      setOtros((n) => n + 1)
       anotado?.(a)
     } catch (err) {
       setError(message(err))
@@ -115,6 +113,7 @@ export function GastoDialog({
     })
   }
   const capturado = previo?.capturado ? enMexico(previo.capturado) : null
+  const estadoOtro = error ? '' : textoAnotarOtro(anotadosAqui)
   return (
     <Modal title={gasto ? 'Gasto anotado a mano' : 'Agregar gasto'} close={close} locked={busy}>
       {gasto && (
@@ -218,9 +217,11 @@ export function GastoDialog({
               {error}
             </p>
           )}
-          {ultimo && !error && (
-            <p role="status" className="notice gasto-otro">
-              {ultimo}
+          {/* Siempre montado (vacío al inicio) para que el lector de pantalla
+              anuncie cada «Gasto anotado …»; con un error no se muestra. */}
+          {!gasto && (
+            <p role="status" className={estadoOtro ? 'notice gasto-otro' : 'gasto-otro vacio'}>
+              {estadoOtro}
             </p>
           )}
           <div className="actions">
