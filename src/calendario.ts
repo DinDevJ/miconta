@@ -210,8 +210,10 @@ export function calendario(o: {
   const nivel = nivelesPorCuartil([...gastos.values()].map((g) => g.monto))
   const { marcas, cortes, sinDiaDePago } = marcasTarjetas(o.cuentas, o.hoy, hasta, o.sinPago)
   const sat = new Map((o.sat ? marcasSat(o.sat, o.hoy, hasta, o.hoy) : []).map((s) => [s.fecha, s]))
+  // Lo anotado a mano no es un aviso: no adelanta el inicio de los datos.
   const primerAviso = o.movs.reduce<string | null>(
-    (p, m) => (m.fecha < o.cargadoDesde || m.fecha > o.hoy || (p !== null && p <= m.fecha) ? p : m.fecha),
+    (p, m) =>
+      m.manual || m.fecha < o.cargadoDesde || m.fecha > o.hoy || (p !== null && p <= m.fecha) ? p : m.fecha,
     null,
   )
   const inicioDatos = primerAviso ?? o.hoy
@@ -221,7 +223,8 @@ export function calendario(o: {
       const s = sat.get(fecha)
       return {
         fecha,
-        estado: fecha > o.hoy ? 'futuro' : fecha < inicioDatos ? 'sinDatos' : 'pasado',
+        // Un día antes de los avisos con un gasto (anotado a mano) sí tiene datos.
+        estado: fecha > o.hoy ? 'futuro' : fecha < inicioDatos && !g ? 'sinDatos' : 'pasado',
         hoy: fecha === o.hoy,
         monto: g?.monto ?? 0n,
         gastos: g?.gastos ?? [],

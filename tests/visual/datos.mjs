@@ -258,6 +258,9 @@ const raros = [
   // Como llega de verdad: la frase y el monto en el título, un agradecimiento en el cuerpo.
   [NU, 'Recibimos tu pago por $1,200.00', '¡Muchas gracias! Con tu pago a tiempo cuidas tu historial…'],
 ]
+// Los permisos con que la función Go y el navegador crean las filas del dueño:
+// la app descarta toda fila de `movimientos` sin el delete del dueño (`filaDelDueno`).
+export const permisosDueno = [`read("user:${usuario.$id}")`, `update("user:${usuario.$id}")`, `delete("user:${usuario.$id}")`]
 export function avisos(hoy = new Date()) {
   const [anterior, actual] = mesesRecientes(2, hoy)
   const diaHoy = Math.max(1, hoy.getUTCDate())
@@ -272,6 +275,7 @@ export function avisos(hoy = new Date()) {
     const recibido = `${fecha}T${pad(14 + ((n * 7) % 10))}:${pad((n * 13) % 60)}:00Z`
     filas.push({
       $id: id,
+      $permissions: permisosDueno,
       $createdAt: `${fecha}T12:00:00.000+00:00`,
       $updatedAt: `${fecha}T12:00:00.000+00:00`,
       month: mes,

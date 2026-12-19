@@ -109,6 +109,10 @@ export function estimados(
       agrega(madreDe(cajita, f.cuentas), m, m.fecha, -signo * m.monto)
     }
   }
+  // A propósito, ningún gasto (`tipo` 'gasto') mueve el saldo estimado: ni los
+  // de los avisos del banco ni los anotados a mano con una cuenta de débito
+  // (así no hay asimetría entre unos y otros). Un gasto anotado a mano con una
+  // tarjeta sí cuenta, pero en su deuda (`deudaTarjeta`), no aquí.
   // Cada pago a tarjeta resta una vez de la cuenta que pagó, en la fecha en que
   // salió el dinero (la del lado cuenta, o la del aviso de la tarjeta si solo
   // llegó ese). Sin cuenta deducible no toca ninguna.

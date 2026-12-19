@@ -277,8 +277,23 @@ export function bancoDeFuente(fuente: string): ClaveBanco | null {
   return (Object.keys(BANCOS) as ClaveBanco[]).find((k) => BANCOS[k].aviso === banco) ?? null
 }
 
+// True si el movimiento es de la tarjeta `t`. Un gasto anotado a mano trae
+// `cuentaId`: es de su tarjeta y de ninguna otra, aunque el banco no tenga
+// lector (`bancoTarjeta` null). Sin `cuentaId` (avisos del banco): mismo banco y
+// misma terminación; sin terminación en el aviso, solo si `t` es la única
+// tarjeta de su banco (`unicaDelBanco`). No revisa tipo ni medio: eso lo decide
+// quien la llama. Es la única regla: la usan `aPagarEstimado`, `deudaTarjeta`,
+// `avisosParaMsi` y (por `aPagarEstimado`) `msiSinLigar`.
+export function esDeLaTarjeta(m: Movimiento, t: Cuenta, unicaDelBanco: boolean): boolean {
+  if (m.cuentaId) return m.cuentaId === t.id
+  const banco = bancoTarjeta(t)
+  if (banco === null || m.banco !== banco) return false
+  return m.terminacion ? m.terminacion === t.terminacion : unicaDelBanco
+}
+
 // Suma las compras con tarjeta (`medio` 'tarjeta') del periodo por pagar que son
-// de esta tarjeta: mismo banco y misma terminación. Una compra sin terminación
+// de esta tarjeta (`esDeLaTarjeta`): mismo banco y misma terminación, o la
+// tarjeta elegida en un gasto anotado a mano. Una compra sin terminación
 // solo cuenta si la tarjeta es la única de su banco. Transferencias y pagos
 // desde la cuenta, traspasos, impuestos y por revisar no cuentan. Las compras a
 // meses (`t.msi`) no cuentan completas: su aviso ligado se excluye y se suma la
@@ -305,6 +320,9 @@ export function bancoDeFuente(fuente: string): ClaveBanco | null {
 // Con `periodoDado` calcula ese periodo en lugar del por pagar en `hoy` (para
 // un periodo ya vencido, `pagoVencido`); los pagos se restan igual, después de
 // su corte y hasta `hoy`.
+//
+// `manuales`: cuántos de los gastos sumados (`avisos`) son anotados a mano. Lo
+// anotado para el corte manda sobre ellos igual que sobre los avisos.
 export function aPagarEstimado(
   t: Cuenta,
   movs: Movimiento[],
@@ -321,9 +339,9 @@ export function aPagarEstimado(
   sinLigar: Msi[]
   capturado: PagoCapturado | null
   sinAviso: bigint | null
+  manuales: number
 } {
   const periodo = periodoDado ?? periodoPorPagar(t, hoy)
-  const banco = bancoTarjeta(t)
   const msi = t.msi ?? []
   const ligados = new Set(msi.flatMap((c) => (c.movimientoId ? [c.movimientoId] : [])))
   const mesCorte = periodo.hasta.slice(0, 7)
@@ -335,15 +353,12 @@ export function aPagarEstimado(
       ? { mes: capturado.fecha.slice(0, 7), fecha: capturado.fecha, monto: capturado.monto, capturado: capturado.capturado }
       : null
   // Los gastos de esta tarjeta en el periodo, sumados completos.
-  const delPeriodo: { id: string; monto: bigint; fecha: string; instante?: number }[] = []
+  const delPeriodo: { id: string; monto: bigint; fecha: string; instante?: number; manual?: true }[] = []
   for (const m of movs) {
-    if (m.monto === null || banco === null || m.banco !== banco) continue
-    if (m.tipo === 'gasto' && m.medio === 'tarjeta') {
-      if (m.fecha < periodo.desde || m.fecha > periodo.hasta) continue
-      if (m.terminacion ? m.terminacion !== t.terminacion : !unicaDelBanco) continue
-      if (ligados.has(m.id)) continue
-      delPeriodo.push({ id: m.id, monto: m.monto, fecha: m.fecha, instante: m.instante })
-    }
+    if (m.monto === null || m.tipo !== 'gasto' || m.medio !== 'tarjeta') continue
+    if (m.fecha < periodo.desde || m.fecha > periodo.hasta) continue
+    if (!esDeLaTarjeta(m, t, unicaDelBanco) || ligados.has(m.id)) continue
+    delPeriodo.push({ id: m.id, monto: m.monto, fecha: m.fecha, instante: m.instante, ...(m.manual ? { manual: true as const } : {}) })
   }
   let pagado = 0n
   for (const p of pagosDeTarjeta(movs, cuentas).values()) {
@@ -372,7 +387,7 @@ export function aPagarEstimado(
       for (const k of mensualidades(c)) if (k.mes === mesCorte) meses += k.monto
     }
     const compras = sumados.reduce((s, a) => s + a.monto, 0n)
-    return { compras, meses, sinLigar, avisos: sumados.length }
+    return { compras, meses, sinLigar, avisos: sumados.length, manuales: sumados.filter((a) => a.manual).length }
   }
   const sinNegativo = (v: bigint) => (v > 0n ? v : 0n)
   if (capturado && despuesDelCorte) {
@@ -388,10 +403,11 @@ export function aPagarEstimado(
       sinLigar: [],
       capturado,
       sinAviso: todo.avisos > 0 && resto > 0n ? resto : null,
+      manuales: 0,
     }
   }
   const sumados = llevas ? delPeriodo.filter((a) => avisoDespuesDelSaldo(a, llevas)) : delPeriodo
-  const { compras, meses, sinLigar, avisos } = conAvisos(sumados)
+  const { compras, meses, sinLigar, avisos, manuales } = conAvisos(sumados)
   const inicio = capturado ? units(capturado.monto) : 0n
   return {
     monto: sinNegativo(inicio + compras + meses - pagado),
@@ -402,6 +418,7 @@ export function aPagarEstimado(
     sinLigar,
     capturado,
     sinAviso: null,
+    manuales,
   }
 }
 
@@ -515,7 +532,9 @@ export function ayudaAnotarPago(periodo: Periodo, hoy: string): string {
 // 'estimado'. `capturado` y `sinAviso` vienen de `aPagarEstimado`. `sinDatos`:
 // el banco no avisa de compras con tarjeta (o miconta no lo lee) y no hay nada
 // anotado para el corte del periodo; su monto 0 no quiere decir «ya pagado» ni
-// «sin compras», sino que falta anotarlo.
+// «sin compras», sino que falta anotarlo. Con gastos anotados a mano en el
+// periodo ya no es `sinDatos` sino `soloManual`: el monto es solo lo anotado a
+// mano y puede faltar algo (estado 'estimado').
 export function proximosPagos(
   cuentas: Cuenta[],
   movs: Movimiento[],
@@ -531,6 +550,7 @@ export function proximosPagos(
   capturado: PagoCapturado | null
   sinAviso: bigint | null
   sinDatos: boolean
+  soloManual: boolean
 }[] {
   const tarjetas = conCorte(cuentas)
   return tarjetas
@@ -556,7 +576,7 @@ function pagoDeTarjeta(
 ): PagoProximo {
   const banco = bancoTarjeta(tarjeta)
   const unica = banco !== null && tarjetas.filter((o) => bancoTarjeta(o) === banco).length === 1
-  const { monto, periodo, avisos, pagado, capturado, sinAviso } = aPagarEstimado(
+  const { monto, periodo, avisos, pagado, capturado, sinAviso, manuales } = aPagarEstimado(
     tarjeta,
     movs,
     desde,
@@ -565,6 +585,8 @@ function pagoDeTarjeta(
     periodoDado,
   )
   const exacto = capturado !== null && capturado.fecha > periodo.hasta && pagado === 0n
+  // Sin lector de compras con tarjeta, solo lo anotado (para el corte o a mano) da monto.
+  const sinLector = banco === null || !bancoConComprasTarjeta(banco)
   return {
     tarjeta,
     monto,
@@ -572,7 +594,8 @@ function pagoDeTarjeta(
     estado: exacto ? 'capturado' : 'estimado',
     capturado,
     sinAviso,
-    sinDatos: capturado === null && (banco === null || !bancoConComprasTarjeta(banco)),
+    sinDatos: capturado === null && sinLector && manuales === 0,
+    soloManual: capturado === null && sinLector && manuales > 0,
     fechaCorte: periodo.hasta,
     fechaLimite: periodo.fechaLimite,
     dias: Math.round((utc(periodo.fechaLimite) - utc(hoy)) / MS_DIA),
@@ -641,7 +664,9 @@ export function pagosParaElMes(pagos: PagoProximo[], cuentas: Cuenta[], movs: Mo
 // null, ver `pagosVisibles`) no cuenta. `aproximado`: algún pago con monto del
 // mes no es capturado. `proximosPagos` da solo el siguiente pago de cada
 // tarjeta, así que `despues` no es el total de otro mes: se muestra por
-// tarjeta. null si no queda ningún pago > 0 ni sin datos.
+// tarjeta. null si no queda ningún pago > 0 ni sin datos. `soloManual`: algún
+// pago del mes es solo lo anotado a mano (banco sin lector de compras); su
+// monto sí suma, pero puede faltar algo. No cambia `incompleto`.
 export function porPagarPorMes<
   P extends {
     monto: bigint | null
@@ -650,6 +675,7 @@ export function porPagarPorMes<
     dias: number
     estado: 'capturado' | 'estimado'
     sinDatos?: boolean
+    soloManual?: boolean
   },
 >(
   pagos: P[],
@@ -660,6 +686,7 @@ export function porPagarPorMes<
   aproximado: boolean
   vencido: boolean
   incompleto: boolean
+  soloManual: boolean
   pagos: P[]
   despues: P[]
 } | null {
@@ -676,6 +703,7 @@ export function porPagarPorMes<
     aproximado: conMonto.some((p) => p.estado !== 'capturado'),
     vencido: delMes.some((p) => p.dias < 0),
     incompleto: delMes.some((p) => p.sinDatos === true),
+    soloManual: delMes.some((p) => p.soloManual === true),
     pagos: delMes,
     despues: cuentan.filter((p) => p.fechaCorte.slice(0, 7) > mes),
   }
@@ -702,8 +730,10 @@ export function ayudaTarjetas(cuentas: Cuenta[]): string | null {
 // cuenta de ese banco. Sin coincidencia segura dice solo «Tarjeta» o «Cuenta»;
 // sin `medio` (por revisar, ignorado) no dice nada. Con `pagos`
 // (`pagosDeTarjeta`), un pago de tarjeta con cuenta y tarjeta resueltas dice
-// «cuenta → tarjeta» en cualquiera de sus dos avisos.
+// «cuenta → tarjeta» en cualquiera de sus dos avisos. Un gasto anotado a mano
+// dice el nombre de la cuenta elegida, o «Cuenta borrada».
 export function cuentaDelMovimiento(m: Movimiento, cuentas: Cuenta[], pagos?: Map<string, PagoTarjeta>): string {
+  if (m.cuentaId) return cuentas.find((c) => c.id === m.cuentaId)?.nombre ?? 'Cuenta borrada'
   if (!m.medio) return ''
   if (pagos && m.clase === 'pagoTarjeta') {
     const p = pagos.get(m.id) ?? [...pagos.values()].find((x) => x.ladoTarjeta?.id === m.id)

@@ -12,7 +12,9 @@ export function alertasDelDia(datos: Datos, hoy: string): string[] {
   // Una tarjeta en $0.00 (ya pagada o sin compras) no tiene nada que avisar.
   for (const t of p.tarjetas ?? [])
     if (t.dias <= DIAS_AVISO && t.monto !== MXN(0n))
-      alertas.push(`Tarjeta ${t.nombre}: vence ${diasTexto(t.dias)} (${t.fechaLimite}), a pagar ${t.monto}.`)
+      alertas.push(
+        `Tarjeta ${t.nombre}: vence ${diasTexto(t.dias)} (${t.fechaLimite}), a pagar ${t.monto}${t.soloManual ? ' (solo lo anotado a mano)' : ''}.`,
+      )
   // Un mes ya pagado (acuse con pago, fecha y folio) no tiene nada que avisar.
   const sat = p.pagoSat
   if (sat && sat.total !== null && !sat.pagado) {

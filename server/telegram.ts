@@ -104,7 +104,9 @@ export function textoResumen(d: Datos): string {
 export function textoTarjetas(d: Datos): string {
   const p = panorama(d, d.hoy.slice(0, 7))
   if (!p.tarjetas || p.tarjetas.length === 0) return 'No tienes tarjetas con corte y fecha límite configurados.'
-  return ['Próximos pagos de tarjeta', ...p.tarjetas.map((t) => `- ${t.nombre}: ${t.monto}, vence ${t.fechaLimite} (${t.dias === 0 ? 'hoy' : `en ${t.dias} d`})`)].join('\n')
+  const monto = (t: NonNullable<typeof p.tarjetas>[number]) =>
+    t.sinDatos ? 'sin monto (el banco no avisa compras)' : t.soloManual ? `${t.monto} (solo lo anotado a mano)` : t.monto
+  return ['Próximos pagos de tarjeta', ...p.tarjetas.map((t) => `- ${t.nombre}: ${monto(t)}, vence ${t.fechaLimite} (${t.dias === 0 ? 'hoy' : `en ${t.dias} d`})`)].join('\n')
 }
 
 export function textoRevisar(d: Datos): string {

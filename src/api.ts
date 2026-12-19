@@ -31,8 +31,9 @@ import {
 } from './model'
 import { paymentDefaults, paymentPatch, recoveredPayment } from './cierre'
 import { readSettings, type Settings } from './settings'
-import { prefsConFinanzas, type Finanzas } from './finanzas'
-import { avisoDeFila, compararMovimientos, enMexico, leerPayload, prefsConReglas, type Aviso, type Correccion, type RespuestaCajita, type Regla } from './movimientos'
+import { prefsConFinanzas, type Cuenta, type Finanzas } from './finanzas'
+import { avisoDeFila, compararMovimientos, enMexico, filaDelDueno, leerPayload, prefsConReglas, type Aviso, type Correccion, type RespuestaCajita, type Regla } from './movimientos'
+import { filaGastoManual, type DatosGasto } from './gastoManual'
 import { importZip, zipInvoice, type ZipSummary } from './masivo'
 import { leerPush, prefsConPush, type PushPrefs, type Suscripcion } from './push'
 import {
@@ -59,7 +60,25 @@ const bucketId = 'comprobantes'
 const isCode = (err: unknown, code: number) =>
   err instanceof AppwriteException && err.code === code
 export const sessionMissing = (err: unknown) => isCode(err, 401)
+// El id del usuario con sesión, para los permisos de lo que crea el navegador y
+// para quedarse solo con sus filas (`filaDelDueno`). Se guarda en el módulo;
+// `olvidarUsuario` lo borra al iniciar o cerrar sesión.
+let usuarioActual: Promise<string> | null = null
+export function olvidarUsuario() {
+  usuarioActual = null
+}
+function idUsuario(): Promise<string> {
+  if (!usuarioActual) {
+    const p = account.get().then((u) => u.$id)
+    usuarioActual = p
+    p.catch(() => {
+      if (usuarioActual === p) usuarioActual = null
+    })
+  }
+  return usuarioActual
+}
 export async function signIn(email: string, password: string) {
+  olvidarUsuario()
   await account.createEmailPasswordSession({ email, password })
   return account.get()
 }
@@ -705,12 +724,16 @@ export async function setReceiptPayment(
 const movimientosTable = { databaseId: table.databaseId, tableId: 'movimientos' }
 async function listMovimientosDonde(filtro: string[]): Promise<Aviso[]> {
   const result: Aviso[] = []
+  const userId = await idUsuario()
   let cursor = ''
   for (;;) {
     const queries = [...filtro, Query.orderAsc('$id'), Query.limit(100)]
     if (cursor) queries.push(Query.cursorAfter(cursor))
     const { rows } = await db.listRows({ ...movimientosTable, queries, total: false })
     for (const row of rows) {
+      // Solo las filas del dueño: con `create("users")`, otro usuario podría
+      // crear una con `read("any")` que también se listaría aquí.
+      if (!filaDelDueno(row, userId)) continue
       const aviso = avisoDeFila(row)
       if (aviso) result.push(aviso)
     }
@@ -733,6 +756,67 @@ export const listMovimientosRango = (desde: string, hasta: string): Promise<Avis
 export async function borrarMovimiento(id: string): Promise<void> {
   await db.deleteRow({ ...movimientosTable, rowId: id })
 }
+// ---------------------------------------------------------------- gastos a mano
+
+// El id de un gasto anotado a mano: se pide UNA vez al abrir el diálogo y se
+// reutiliza en cada reintento, para que un doble clic o una respuesta perdida
+// no creen dos filas.
+export const nuevoIdGasto = (): string => ID.unique()
+
+const SIN_PERMISO_CREAR =
+  'No pude guardar: falta dar permiso de crear en la tabla movimientos (ver la guía del paso 5).'
+const sinPermiso = (err: unknown) =>
+  err instanceof AppwriteException && (err.code === 401 || err.type === 'user_unauthorized')
+
+// La fila guardada como aviso; null si no existe (404).
+async function filaGuardada(id: string): Promise<Aviso | null> {
+  try {
+    return avisoDeFila(await db.getRow({ ...movimientosTable, rowId: id }))
+  } catch (err) {
+    if (isCode(err, 404)) return null
+    throw err
+  }
+}
+
+// Crea el gasto anotado a mano `id` (de `nuevoIdGasto`) con los permisos del
+// dueño. Un 409, o un error tras el que la fila sí quedó guardada, cuenta como
+// guardado. Sin permiso de crear en la tabla, lo dice en español.
+export async function crearGastoManual(id: string, d: DatosGasto, cuentas: Cuenta[]): Promise<Aviso> {
+  const data = filaGastoManual(id, d, cuentas, new Date().toISOString())
+  const userId = await idUsuario()
+  try {
+    const row = await db.createRow({ ...movimientosTable, rowId: id, permissions: ownerPermissions(userId), data })
+    const aviso = avisoDeFila(row)
+    if (!aviso) throw new Error('No pude leer el gasto tras guardarlo.')
+    return aviso
+  } catch (err) {
+    if (sinPermiso(err)) throw new Error(SIN_PERMISO_CREAR)
+    // Una respuesta perdida puede seguir a una escritura que sí se hizo.
+    const guardado = await filaGuardada(id).catch(() => null)
+    if (guardado) return guardado
+    throw err
+  }
+}
+
+// Reescribe un gasto anotado a mano: monto, comercio, categoría, cuenta, fecha
+// y nota. Se aplica al contenido guardado (conserva la hora de captura), no a
+// la copia de esta pestaña.
+export async function editarGastoManual(a: Aviso, d: DatosGasto, cuentas: Cuenta[]): Promise<Aviso> {
+  const stored = await db.getRow({ ...movimientosTable, rowId: a.id })
+  const payload = leerPayload(stored.payload)
+  if (!payload)
+    throw new Error('No pude leer este gasto: su contenido guardado está dañado.')
+  const fila = filaGastoManual(a.id, d, cuentas, new Date().toISOString(), payload)
+  const row = await db.updateRow({
+    ...movimientosTable,
+    rowId: a.id,
+    data: { month: fila.month, fecha: fila.fecha, payload: fila.payload },
+  })
+  const aviso = avisoDeFila(row)
+  if (!aviso) throw new Error('No pude leer este gasto tras guardarlo.')
+  return aviso
+}
+
 // Saves (or, with null, removes) the user's correction and marks the notice
 // as reviewed. Applied to the stored payload, not to this tab's copy.
 export async function corregirMovimiento(

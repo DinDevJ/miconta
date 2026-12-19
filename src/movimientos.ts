@@ -31,6 +31,23 @@ export type Regla = { texto: string; tipo?: TipoMov; categoria?: string }
 // Lo que el dueño contestó a un aviso de cajita: cuánto y a qué cajita, o que
 // ya estaba en su saldo capturado. Se guarda en la misma fila del aviso.
 export type RespuestaCajita = { monto: string; cuentaId: string } | { enSaldo: true }
+// Un gasto anotado a mano («Agregar gasto»): una fila de `movimientos` creada
+// desde el navegador con `fuente: 'manual'`. `monto` normalizado (> 0, hasta 2
+// decimales); `banco` y `medio` salen de la cuenta elegida al guardar;
+// `capturado` es el instante (ISO) en que se anotó. Solo se usa como
+// `recibido` si la fecha del gasto es la de la captura en México (ver
+// `filaGastoManual`), para no adelantar una compra de otro día.
+export type GastoManual = {
+  monto: string
+  comercio: string
+  categoria: string
+  cuentaId: string
+  banco: string
+  medio: Medio
+  nota?: string
+  capturado: string
+}
+export const FUENTE_MANUAL = 'manual'
 export type Aviso = {
   id: string
   month: string
@@ -47,6 +64,7 @@ export type Aviso = {
     texto: string
     correccion?: Correccion
     cajita?: RespuestaCajita
+    manual?: GastoManual
   }
 }
 // Tolerant parse of a stored payload: null when it is empty, corrupt or not an
@@ -110,6 +128,23 @@ export type Movimiento = {
   // `fecha`). Ausentes si falta o no se puede leer.
   instante?: number
   hora?: string
+  // Solo en gastos anotados a mano: la cuenta o tarjeta elegida. Con ella el
+  // gasto se atribuye por id exacto (`esDeLaTarjeta`), no por banco.
+  manual?: true
+  cuentaId?: string
+}
+
+// Una fila de gasto anotado a mano (por su fuente o por `payload.manual`).
+export function esManual(a: Aviso): boolean {
+  return a.fuente === FUENTE_MANUAL || a.payload.manual !== undefined
+}
+
+// True si la fila es del dueño: su `$permissions` incluye
+// `delete("user:<userId>")`, como las que crean la función Go y el navegador
+// (`ownerPermissions`). Con `create("users")`, otro usuario del proyecto podría
+// crear una fila legible por todos (`read("any")`); así no entra en sus listas.
+export function filaDelDueno(row: { $id?: string; $permissions?: unknown }, userId: string): boolean {
+  return !!userId && Array.isArray(row.$permissions) && row.$permissions.includes(`delete("user:${userId}")`)
 }
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i
@@ -261,6 +296,47 @@ export function bancoConPagosTarjeta(b: Banco): boolean {
 const CAJITA = /^(agregaste|retiraste) dinero (a|de) tu cajita/
 const MONTO_CAJITA = /^\d{1,15}(\.\d{1,2})?$/
 
+// A balance as typed from the bank app: "$1,000.50", " 1000 " or "1 000"
+// become "1000.50" / "1000". Commas are removed only when they separate
+// thousands ("1,5" stays as is and fails `saldoError`). Vive aquí para que
+// `gastoManualError` la use sin un ciclo de imports; finanzas.ts la reexporta.
+export function normalizarMonto(texto: string): string {
+  const s = texto.replace(/[\s$]/g, '')
+  return /^\d{1,3}(,\d{3})+(\.\d*)?$/.test(s) ? s.replace(/,/g, '') : s
+}
+
+const FECHA = /^(\d{4})-(\d{2})-(\d{2})$/
+const fechaValida = (f: string) => {
+  const m = FECHA.exec(f)
+  if (!m) return false
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]))
+  return d.toISOString().slice(0, 10) === f
+}
+export const MAX_COMERCIO = 60
+export const MAX_NOTA = 200
+
+// Null si lo tecleado en «Agregar gasto» sirve; si no, el motivo. El monto se
+// normaliza (`normalizarMonto`) y sigue la regla de `montoCajitaError`; `hoy`
+// es la fecha de hoy en México.
+export function gastoManualError(d: {
+  monto: string
+  comercio: string
+  cuentaId: string
+  fecha: string
+  hoy: string
+  nota?: string
+}): string | null {
+  const monto = montoCajitaError(normalizarMonto(d.monto))
+  if (monto) return monto
+  const comercio = d.comercio.trim().length
+  if (comercio < 1 || comercio > MAX_COMERCIO) return 'Escribe dónde compraste.'
+  if (!d.cuentaId) return 'Elige con qué pagaste.'
+  if (!fechaValida(d.fecha)) return 'La fecha no es válida.'
+  if (d.fecha > d.hoy) return 'La fecha no puede ser futura.'
+  if (d.nota !== undefined && d.nota.trim().length > MAX_NOTA) return 'La nota puede tener hasta 200 caracteres.'
+  return null
+}
+
 // Null si el monto (ya normalizado) sirve para contestar un aviso de cajita;
 // si no, el motivo. Un monto de 0 no es una respuesta.
 export function montoCajitaError(monto: string): string | null {
@@ -299,7 +375,8 @@ const CLAVES: [RegExp, string][] = [
 ]
 const EFECTIVO = /retiro (en|de) (cajero|efectivo)/
 
-function categoriaDe(comercio: string, texto: string): string {
+// La categoría sugerida por el comercio (y, para el efectivo, por el texto).
+export function categoriaDe(comercio: string, texto = ''): string {
   const c = normalizarTexto(comercio)
   for (const [re, cat] of CLAVES) if (re.test(c)) return cat
   if (EFECTIVO.test(normalizarTexto(texto))) return 'Efectivo'
@@ -308,6 +385,31 @@ function categoriaDe(comercio: string, texto: string): string {
 
 function limpiar(s: string | undefined): string {
   return (s ?? '').trim().replace(/\.+$/, '').trim()
+}
+
+const BANCOS_MOV: readonly string[] = ['Nu', 'BBVA', 'Mercado Pago', 'Banamex', 'Correo', 'Otro']
+const textoNoVacio = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
+
+// El gasto de `payload.manual`, o null si está dañado.
+function leerManual(v: unknown): Pick<
+  Movimiento,
+  'monto' | 'comercio' | 'categoria' | 'banco' | 'medio' | 'nota' | 'cuentaId'
+> | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  const o = v as Record<string, unknown>
+  if (typeof o.monto !== 'string' || montoCajitaError(o.monto) !== null) return null
+  if (!textoNoVacio(o.comercio) || !textoNoVacio(o.cuentaId)) return null
+  if (o.medio !== 'tarjeta' && o.medio !== 'cuenta') return null
+  if (o.categoria !== undefined && typeof o.categoria !== 'string') return null
+  return {
+    monto: units(o.monto),
+    comercio: o.comercio.trim(),
+    categoria: typeof o.categoria === 'string' ? o.categoria : '',
+    banco: typeof o.banco === 'string' && BANCOS_MOV.includes(o.banco) ? (o.banco as Banco) : 'Otro',
+    medio: o.medio,
+    nota: typeof o.nota === 'string' ? o.nota : '',
+    cuentaId: o.cuentaId,
+  }
 }
 
 export function leerAviso(a: Aviso): Movimiento {
@@ -331,6 +433,13 @@ export function leerAviso(a: Aviso): Movimiento {
   if (cuando) {
     base.instante = cuando.instante
     base.hora = cuando.hora
+  }
+  // Gasto anotado a mano: lo dice su payload, no un lector. Siempre una compra
+  // (nunca traspaso ni impuestos, ver `emparejarTraspasos`). Dañado: por revisar.
+  if (esManual(a)) {
+    const g = leerManual(a.payload.manual)
+    if (!g) return { ...base, tipo: 'revisar', monto: null, manual: true }
+    return { ...base, ...g, tipo: 'gasto', clase: 'compra', terminacion: '', texto: '', manual: true }
   }
   // Antes de los retornos de cuerpo vacío/oculto y sin `$`: solo hace falta el título.
   const cajita = banco === 'Nu' ? CAJITA.exec(normalizarTexto(titulo)) : null
@@ -396,6 +505,9 @@ function leerCon(fuente: string, monto: bigint | null, base: Movimiento): Movimi
 // ---------------------------------------------------------------- reglas
 
 export function aplicar(m: Movimiento, a: Aviso, reglas: Regla[]): Movimiento {
+  // Un gasto anotado a mano no pasa por reglas ni correcciones: se edita
+  // reescribiendo `payload.manual`.
+  if (m.manual) return { ...m }
   // Solo el lector produce `cajita`: sin reglas, y de la corrección solo
   // cuentan "ignorado" (no era de mis cajitas) y la nota.
   if (m.clase === 'cajita') {
@@ -493,7 +605,8 @@ const entradaACuenta = (m: Movimiento) =>
 // preferencia un cargo a la cuenta. Nada de lo corregido por el dueño cambia.
 export function emparejarTraspasos(movs: Movimiento[], acuses: Receipt[]): Movimiento[] {
   const out = movs.map((m) => ({ ...m }))
-  const libre = (m: Movimiento) => m.origen !== 'correccion' && m.monto !== null
+  // Un gasto anotado a mano nunca se vuelve traspaso ni impuestos.
+  const libre = (m: Movimiento) => !m.manual && m.origen !== 'correccion' && m.monto !== null
 
   const usados = new Set<string>()
   for (const g of out) {
@@ -592,9 +705,12 @@ export function resumenMovimientos(movs: Movimiento[], mes: string) {
   }
 }
 
+// Lo anotado a mano no es un aviso del banco: no cuenta (si contara, taparía
+// la alerta de que el celular dejó de mandar avisos).
 export function ultimoAvisoPorBanco(avisos: Aviso[]): Map<Banco, string> {
   const out = new Map<Banco, string>()
   for (const a of avisos) {
+    if (esManual(a)) continue
     const b = bancoDe(a.fuente)
     const previo = out.get(b)
     if (!previo || a.fecha > previo) out.set(b, a.fecha)

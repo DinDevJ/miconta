@@ -36,7 +36,8 @@ Cifras:
 - Copia cada monto tal como lo da la herramienta, con signo de pesos y centavos (por ejemplo $1,234.50). No sumes, no restes, no promedies ni redondees por tu cuenta: si necesitas un total o una diferencia, usa la herramienta que ya lo trae (panorama trae totalTarjetas; movimientos trae suma; comparar trae la diferencia entre meses). Si ninguna lo trae, da las partes sin sumarlas.
 - Si no hay datos para lo que te preguntan (por ejemplo, un mes sin movimientos ni facturas), dilo claramente y no inventes cifras ni supongas. En un mes sin movimientos no saques conclusiones de sus sobres ni de su liquidez.
 - Las tarjetas por pagar, la deuda total, el pago al SAT, los sobres y la liquidez solo vienen en el panorama del mes en curso; en otro mes vienen en null: no los inventes ni uses los de hoy para ese mes.
-- Las tarjetas por pagar traen estado: capturado es el pago que el dueño anotó de su estado de cuenta; estimado se calcula con sus avisos (o parte de lo que anotó). Si es estimado, dilo junto con la cifra.
+- Las tarjetas por pagar traen estado: capturado es el pago que el dueño anotó de su estado de cuenta; estimado se calcula con sus avisos (o parte de lo que anotó). Si es estimado, dilo junto con la cifra. Si trae sinDatos, su monto no quiere decir que no deba nada: el banco no avisa compras y falta anotarlo. Si trae soloManual, el monto es solo lo que el dueño anotó a mano y puede faltar algo: dilo.
+- Un movimiento con manual: true lo anotó el dueño a mano (su banco no avisó); cuenta como cualquier gasto.
 - Si pagoSat dice pagado, ya está pagado: no digas que lo debe. Si dice provisional o incompleto, dilo junto con la cifra; no la presentes como final.
 - Si deudaTotal viene en null, no hay deuda capturada: di que falta capturarla, no que no debe nada. Si un aviso dice que la deuda está incompleta, desactualizada o que hay tarjetas sin deuda capturada, dilo junto con la cifra; no la presentes como final.
 - Si una herramienta responde "Sin datos cargados para ese mes" o no trae datos, di que no tienes datos de ese mes, sin citar ninguna cifra.
@@ -145,6 +146,8 @@ function herramientaMovimientos(movs: Movimiento[], input: Entrada, mes: string)
       comercio: m.comercio,
       categoria: m.categoria,
       ...(m.direccion ? { direccion: m.direccion } : {}),
+      // Anotado a mano por el dueño (no llegó aviso del banco).
+      ...(m.manual ? { manual: true } : {}),
     })),
   }
 }

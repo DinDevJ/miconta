@@ -8,7 +8,7 @@ import { units } from './model.ts'
 import { readDate } from './settings.ts'
 import { bancoConComprasTarjeta, type Movimiento } from './movimientos.ts'
 import { estimados, sinAjustesAnteriores } from './rendimiento.ts'
-import { aPagarEstimado, bancoTarjeta, corteQueContiene, mensualidades, pagosDeTarjeta, periodoTarjeta } from './tarjetas.ts'
+import { aPagarEstimado, bancoTarjeta, corteQueContiene, esDeLaTarjeta, mensualidades, pagosDeTarjeta, periodoTarjeta } from './tarjetas.ts'
 
 // `mensualidades` vive en tarjetas.ts (la usa `aPagarEstimado`) para no crear
 // un ciclo de imports entre los dos módulos.
@@ -51,6 +51,8 @@ export type DeudaTarjeta = {
   posibleDebito: boolean
   // Compras a meses del periodo por pagar sin ligar cuyo aviso sí llegó.
   sinLigar: Msi[]
+  // Gastos anotados a mano de esta tarjeta sumados a la deuda.
+  manuales: number
 }
 
 // El último corte cerrado de la tarjeta (AAAA-MM); sin corte o límite, el mes de hoy.
@@ -73,7 +75,10 @@ function porFacturar(t: Cuenta, hoy: string): bigint {
 // tarjeta ("Recibimos tu pago") que no se puede ligar a una sola tarjeta (varias
 // tarjetas del banco y el aviso sin terminación) no se resta: deja
 // desactualizada cada tarjeta de ese banco. Si su banco no tiene lector de compras con
-// tarjeta, queda lo capturado. Con `avisosDesde` (AAAA-MM, primer mes de
+// tarjeta (`sinAvisos`), queda lo capturado más los gastos anotados a mano de
+// esta tarjeta posteriores al saldo y hasta hoy ('estimado' si hubo alguno).
+// Un gasto anotado a mano se atribuye por su `cuentaId` (`esDeLaTarjeta`) y
+// nunca deja `posibleDebito`. Con `avisosDesde` (AAAA-MM, primer mes de
 // avisos cargados), una captura anterior a ellos es al menos "estimado":
 // "estimado sin ajustes anteriores".
 export function deudaTarjeta(
@@ -87,26 +92,39 @@ export function deudaTarjeta(
   const sinAvisos = banco === null || !bancoConComprasTarjeta(banco)
   const aMeses = porFacturar(t, hoy)
   const sinLigar = msiSinLigar(t, cuentas, movs, hoy)
-  const fijo = { tarjeta: t, aMeses, sinAvisos, sinLigar, sinAjustesAnteriores: false, posibleDebito: false }
+  const fijo = { tarjeta: t, aMeses, sinAvisos, sinLigar, sinAjustesAnteriores: false, posibleDebito: false, manuales: 0 }
   const s = ultimoSaldo(t, hoy.slice(0, 7))
   if (!s) return { ...fijo, monto: null, estado: 'sinCaptura' }
   let monto = units(s.monto)
-  if (sinAvisos) return { ...fijo, monto, estado: 'capturado' }
+  const unica = banco !== null && cuentas.filter((c) => c.tipo === 'tarjeta' && bancoTarjeta(c) === banco).length === 1
+  // Las compras con tarjeta de esta tarjeta posteriores al saldo y hasta hoy.
+  const compras = movs.filter(
+    (m): m is Movimiento & { monto: bigint } =>
+      m.tipo === 'gasto' &&
+      m.medio === 'tarjeta' &&
+      m.monto !== null &&
+      m.fecha <= hoy &&
+      avisoDespuesDelSaldo(m, s) &&
+      esDeLaTarjeta(m, t, unica),
+  )
+  if (sinAvisos) {
+    // Sin lector de compras: solo lo anotado a mano (de un aviso no se sabe nada).
+    const manuales = compras.filter((m) => m.manual)
+    for (const m of manuales) monto += m.monto
+    return { ...fijo, monto, estado: manuales.length > 0 ? 'estimado' : 'capturado', manuales: manuales.length }
+  }
 
   const base = fechaBase(s)
   const anteriores = sinAjustesAnteriores(base, avisosDesde)
-  const unica = cuentas.filter((c) => c.tipo === 'tarjeta' && bancoTarjeta(c) === banco).length === 1
-  const deEsta = (m: Movimiento) => (m.terminacion ? m.terminacion === t.terminacion : unica)
   let aplicados = 0
+  let manuales = 0
   let desactualizado = false
   let posibleDebito = false
-  for (const m of movs) {
-    if (!avisoDespuesDelSaldo(m, s) || m.fecha > hoy || m.banco !== banco) continue
-    if (m.tipo === 'gasto' && m.medio === 'tarjeta' && m.monto !== null && deEsta(m)) {
-      monto += m.monto
-      aplicados++
-      if (banco === 'Nu' && !m.terminacion) posibleDebito = true
-    }
+  for (const m of compras) {
+    monto += m.monto
+    aplicados++
+    if (m.manual) manuales++
+    else if (banco === 'Nu' && !m.terminacion) posibleDebito = true
   }
   for (const p of pagosDeTarjeta(movs, cuentas).values()) {
     // Cuando la tarjeta lo recibió: el aviso del lado tarjeta, o el del lado
@@ -131,6 +149,7 @@ export function deudaTarjeta(
     sinAjustesAnteriores: anteriores,
     posibleDebito,
     sinLigar,
+    manuales,
   }
 }
 
@@ -193,9 +212,10 @@ export function encabezado(
 const dias = (a: string, b: string) => Math.abs(Date.parse(a + 'T12:00:00Z') - Date.parse(b + 'T12:00:00Z')) / 86_400_000
 
 // Los avisos que pueden ser la compra a meses de `fecha` y `monto` (tecleados
-// en el formulario): gastos con tarjeta del mismo banco y terminación (sin
-// terminación, solo si es la única tarjeta del banco), a ±3 días de la fecha y
-// con monto a ±1%. `ligados` son los avisos de otras compras a meses.
+// en el formulario): gastos con tarjeta de esta tarjeta (`esDeLaTarjeta`: mismo
+// banco y terminación, sin terminación solo si es la única tarjeta del banco, o
+// un gasto anotado a mano con esta tarjeta), a ±3 días de la fecha y con monto
+// a ±1%. `ligados` son los avisos de otras compras a meses.
 export function avisosParaMsi(
   t: Cuenta,
   cuentas: Cuenta[],
@@ -205,14 +225,14 @@ export function avisosParaMsi(
   ligados: ReadonlySet<string>,
 ): Movimiento[] {
   const banco = bancoTarjeta(t)
-  if (banco === null || !readDate(fecha) || saldoError(normalizarMonto(monto)) !== null) return []
+  if (!readDate(fecha) || saldoError(normalizarMonto(monto)) !== null) return []
   const total = units(normalizarMonto(monto))
   if (total <= 0n) return []
-  const unica = cuentas.filter((c) => c.tipo === 'tarjeta' && bancoTarjeta(c) === banco).length === 1
+  const unica = banco !== null && cuentas.filter((c) => c.tipo === 'tarjeta' && bancoTarjeta(c) === banco).length === 1
   return movs.filter((m) => {
-    if (m.tipo !== 'gasto' || m.medio !== 'tarjeta' || m.banco !== banco || m.monto === null) return false
+    if (m.tipo !== 'gasto' || m.medio !== 'tarjeta' || m.monto === null) return false
     if (ligados.has(m.id) || dias(m.fecha, fecha) > 3) return false
-    if (m.terminacion ? m.terminacion !== t.terminacion : !unica) return false
+    if (!esDeLaTarjeta(m, t, unica)) return false
     const dif = m.monto > total ? m.monto - total : total - m.monto
     return dif * 100n <= total
   })

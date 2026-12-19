@@ -180,6 +180,9 @@ async function simular(page, sesion, { fallarAvisos = false, mesSatPagado = fals
   // `prefs()` deja ver lo último que guardó la página.
   // `quitarCajitas()` borra las cajitas de Nu (apartados de Cuenta Demo) de lo guardado.
   const estado = {
+    // POST .../movimientos/rows (gastos anotados a mano) y el último cuerpo enviado.
+    postsMovimientos: 0,
+    ultimoPost: null,
     patchesMovimientos: 0,
     deletesMovimientos: 0,
     // Con true, DELETE .../movimientos/rows/<id> responde 500.
@@ -245,8 +248,11 @@ async function simular(page, sesion, { fallarAvisos = false, mesSatPagado = fals
       if (metodo === 'GET' && m[1]) return fila ? json(route, 200, fila) : json(route, 404, { message: 'No existe', code: 404 })
       if (metodo === 'POST' && !m[1]) {
         const cuerpo = req.postDataJSON()
-        const nueva = { $id: cuerpo.rowId, $createdAt: ahora, $updatedAt: ahora, ...cuerpo.data }
+        // Como Appwrite: la fila guarda los permisos que mandó el navegador.
+        const nueva = { $id: cuerpo.rowId, $permissions: cuerpo.permissions ?? [], $createdAt: ahora, $updatedAt: ahora, ...cuerpo.data }
         movs.push(nueva)
+        estado.postsMovimientos++
+        estado.ultimoPost = cuerpo
         return json(route, 201, nueva)
       }
       if (metodo === 'PATCH' && fila) {

@@ -53,8 +53,22 @@ export type Panorama = {
   flujoLibre: string | null
   // Tarjetas, pago al SAT, sobres, liquidez y deuda son de hoy: solo en el mes en curso.
   pagoSat: PagoSat | null
-  /** `estado` 'capturado': el monto es el pago que el dueño anotó de su estado de cuenta; 'estimado': calculado con avisos (o partiendo de lo anotado). */
-  tarjetas: { nombre: string; monto: string; fechaLimite: string; dias: number; estado: 'capturado' | 'estimado' }[] | null
+  /**
+   * `estado` 'capturado': el monto es el pago que el dueño anotó de su estado de cuenta; 'estimado': calculado con avisos (o partiendo de lo anotado).
+   * `sinDatos`: el banco no avisa compras y no hay nada anotado: el monto no es «ya pagado», falta el dato.
+   * `soloManual`: el banco no avisa compras y el monto es solo lo que el dueño anotó a mano: puede faltar algo.
+   */
+  tarjetas:
+    | {
+        nombre: string
+        monto: string
+        fechaLimite: string
+        dias: number
+        estado: 'capturado' | 'estimado'
+        sinDatos: boolean
+        soloManual: boolean
+      }[]
+    | null
   sobres: { cuenta: string; debio: string; movido: string }[] | null
   liquidez: { monto: string; tono: Tono } | null
   /** la «Deuda total con compras a meses» de Finanzas (deuda capturada o estimada de las tarjetas). */
@@ -168,7 +182,13 @@ export function panorama(d: Datos, mes: string): Panorama {
       fechaLimite: t.fechaLimite,
       dias: t.dias,
       estado: t.estado,
+      sinDatos: t.sinDatos,
+      soloManual: t.soloManual,
     }))
+    for (const t of tarjetas) {
+      if (t.soloManual) notas.push(`${t.nombre}: solo compras anotadas a mano; puede faltar algo.`)
+      if (t.sinDatos) notas.push(`${t.nombre}: sin monto; el banco no avisa compras y no hay pago anotado.`)
+    }
     // La misma cuenta que la «Deuda total con compras a meses» de Finanzas; un saldo anterior a los avisos
     // cargados no pudo sumar las compras de antes: se dice que está incompleta.
     const enc = encabezado(d.settings.finanzas, movs, d.hoy, d.ventana?.desde)

@@ -108,7 +108,15 @@ test('las cifras del panorama salen de resumenMovimientos, flujoLibre y proximos
   const tarjetas = proximosPagos(d.settings.finanzas.cuentas, movs, d.hoy)
   assert.deepEqual(
     p.tarjetas,
-    tarjetas.map((t) => ({ nombre: t.tarjeta.nombre, monto: money(t.monto), fechaLimite: t.fechaLimite, dias: t.dias, estado: t.estado })),
+    tarjetas.map((t) => ({
+      nombre: t.tarjeta.nombre,
+      monto: money(t.monto),
+      fechaLimite: t.fechaLimite,
+      dias: t.dias,
+      estado: t.estado,
+      sinDatos: false,
+      soloManual: false,
+    })),
   )
   assert.equal(p.tarjetas[0].estado, 'estimado')
   assert.equal(p.revisar, r.revisar)
@@ -122,7 +130,9 @@ test('una tarjeta con su pago anotado del estado de cuenta sale como capturado',
     c.id === 'tc' ? { ...c, pagosCapturados: [{ corte: '2026-12', fecha: '2026-12-15', monto: '450.75' }] } : c,
   )
   const p = panorama(datos({ settings: readSettings({ ...base, finanzas: { ...base.finanzas, cuentas } }) }), '2026-12')
-  assert.deepEqual(p.tarjetas, [{ nombre: 'Nu crédito', monto: '$450.75', fechaLimite: '2027-01-03', dias: 18, estado: 'capturado' }])
+  assert.deepEqual(p.tarjetas, [
+    { nombre: 'Nu crédito', monto: '$450.75', fechaLimite: '2027-01-03', dias: 18, estado: 'capturado', sinDatos: false, soloManual: false },
+  ])
 })
 
 test('top de comercios agrupa por comercio, suma y cuenta las veces', () => {
@@ -230,6 +240,8 @@ const decode = (url) => {
 // Simula la seguridad por fila de Appwrite: con la llave se ven las filas de
 // todos; con el JWT del dueño, solo las suyas.
 const JWT = 'jwt-del-duenio'
+// Los permisos con que la función Go y el navegador crean las filas del dueño u1.
+const DEL_DUENO = ['read("user:u1")', 'update("user:u1")', 'delete("user:u1")']
 function appwriteFalso({ filas = {}, ajenas = {}, prefsDe = prefs(), fallar } = {}) {
   const llamadas = []
   const fetchImpl = async (url, init = {}) => {
@@ -271,8 +283,8 @@ test('cargarDatos pagina con el JWT del dueño y arma los Datos', async () => {
       facturas: Array.from({ length: 101 }, (_, i) => filaFactura(i)),
       acuses: [filaAcuse()],
       movimientos: [
-        { $id: 'm1', month: '2026-12', fecha: '2026-12-03', fuente: NU, estado: 'nuevo', payload: JSON.stringify(avisos[0].payload) },
-        { $id: 'm2', month: '2026-12', fecha: '2026-12-04', fuente: NU, estado: 'nuevo', payload: 'dañado' },
+        { $id: 'm1', $permissions: DEL_DUENO, month: '2026-12', fecha: '2026-12-03', fuente: NU, estado: 'nuevo', payload: JSON.stringify(avisos[0].payload) },
+        { $id: 'm2', $permissions: DEL_DUENO, month: '2026-12', fecha: '2026-12-04', fuente: NU, estado: 'nuevo', payload: 'dañado' },
       ],
     },
   })
@@ -315,17 +327,31 @@ test('F2: las facturas, acuses y avisos de otro usuario no entran en los Datos',
     filas: {
       facturas: [filaFactura(1)],
       acuses: [filaAcuse()],
-      movimientos: [{ $id: 'm1', month: '2026-12', fecha: '2026-12-03', fuente: NU, estado: 'nuevo', payload: JSON.stringify(avisos[0].payload) }],
+      movimientos: [{ $id: 'm1', $permissions: DEL_DUENO, month: '2026-12', fecha: '2026-12-03', fuente: NU, estado: 'nuevo', payload: JSON.stringify(avisos[0].payload) }],
     },
     ajenas: {
       facturas: [filaFactura(2, { $id: 'ajena', payload: JSON.stringify({ ...factura().details, total: '999999' }) })],
       acuses: [filaAcuse({ $id: 'c-ajeno', amount: '777' })],
-      movimientos: [{ $id: 'm-ajeno', month: '2026-12', fecha: '2026-12-03', fuente: NU, estado: 'nuevo', payload: JSON.stringify(avisos[1].payload) }],
+      movimientos: [{ $id: 'm-ajeno', $permissions: ['read("user:otro")', 'delete("user:otro")'], month: '2026-12', fecha: '2026-12-03', fuente: NU, estado: 'nuevo', payload: JSON.stringify(avisos[1].payload) }],
     },
   })
   const d = await cargarDatos(env, '2026-10', '2026-12', '2026-12-16', fetchImpl)
   assert.deepEqual(d.facturas.map((f) => f.id), ['r001'])
   assert.deepEqual(d.acuses.map((a) => a.id), ['c1'])
+  assert.deepEqual(d.avisos.map((a) => a.id), ['m1'])
+})
+
+test('F2: un aviso que otro usuario creó legible por todos (read("any")) tampoco entra', async () => {
+  const { fetchImpl } = appwriteFalso({
+    filas: {
+      movimientos: [
+        { $id: 'm1', $permissions: DEL_DUENO, month: '2026-12', fecha: '2026-12-03', fuente: NU, estado: 'nuevo', payload: JSON.stringify(avisos[0].payload) },
+        // Appwrite se la deja leer al JWT del dueño, pero no es suya.
+        { $id: 'm-any', $permissions: ['read("any")', 'update("user:otro")', 'delete("user:otro")'], month: '2026-12', fecha: '2026-12-03', fuente: NU, estado: 'nuevo', payload: JSON.stringify(avisos[1].payload) },
+      ],
+    },
+  })
+  const d = await cargarDatos(env, '2026-10', '2026-12', '2026-12-16', fetchImpl)
   assert.deepEqual(d.avisos.map((a) => a.id), ['m1'])
 })
 

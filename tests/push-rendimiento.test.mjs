@@ -38,9 +38,10 @@ const prefsDe = (o = {}) => ({
   ...o,
 })
 
-// Fila de `movimientos` como la guarda la función Go.
+// Fila de `movimientos` como la guarda la función Go (con los permisos del dueño).
 const fila = (id, fecha, titulo, extra = {}) => ({
   $id: id,
+  $permissions: ['read("user:u1")', 'update("user:u1")', 'delete("user:u1")'],
   month: fecha.slice(0, 7),
   fecha,
   fuente: NU,

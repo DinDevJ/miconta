@@ -5,7 +5,7 @@
 import type { Receipt } from '../src/api.ts'
 import { readSettings } from '../src/settings.ts'
 import { cleanDetails, type Entry } from '../src/model.ts'
-import { avisoDeFila, type Aviso } from '../src/movimientos.ts'
+import { avisoDeFila, filaDelDueno, type Aviso } from '../src/movimientos.ts'
 import type { Datos } from './panorama.ts'
 
 export type EntornoAppwrite = {
@@ -141,7 +141,8 @@ export async function leerPrefs(
 // Lo que necesita el panorama: preferencias, TODAS las facturas y acuses (el
 // pago al SAT y el flujo dependen de meses anteriores y de anticipos
 // posteriores) y los avisos de los meses `desde`..`hasta` (AAAA-MM), que quedan
-// en `ventana`. Solo las filas que el dueño puede leer. Una fila de factura
+// en `ventana`. Solo las filas que el dueño puede leer; de los avisos, además,
+// solo los suyos (`filaDelDueno`, ver `avisosConJwt`). Una fila de factura
 // dañada rompe la carga; un aviso dañado se descarta.
 export async function cargarDatos(
   env: EntornoAppwrite,
@@ -174,7 +175,12 @@ async function avisosConJwt(
   fetchImpl: FetchImpl,
 ): Promise<Aviso[]> {
   const rows = await filas(env, jwt, 'movimientos', [consulta('between', 'month', [desde, hasta])], consulta('orderAsc', '$id'), fetchImpl)
-  return rows.map(avisoDeFila).filter((a): a is Aviso => a !== null)
+  // Solo las filas del dueño (`filaDelDueno`): con `create("users")` otro
+  // usuario podría crear una fila con `read("any")` que el JWT también lee.
+  return rows
+    .filter((r) => filaDelDueno(r, env.userId))
+    .map(avisoDeFila)
+    .filter((a): a is Aviso => a !== null)
 }
 
 // Solo los avisos de los meses `desde`..`hasta` (AAAA-MM), leídos como el

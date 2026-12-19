@@ -110,6 +110,7 @@ var CATEGORIAS = [
   "Otros"
 ];
 var TIPOS_ELEGIBLES = ["gasto", "ingreso", "traspaso", "impuestos", "ignorado", "revisar"];
+var FUENTE_MANUAL = "manual";
 function leerPayload(raw) {
   if (typeof raw !== "string") return null;
   let v;
@@ -135,6 +136,12 @@ function avisoDeFila(row) {
     estado: row.estado === "revisado" ? "revisado" : "nuevo",
     payload
   };
+}
+function esManual(a) {
+  return a.fuente === FUENTE_MANUAL || a.payload.manual !== void 0;
+}
+function filaDelDueno(row, userId) {
+  return !!userId && Array.isArray(row.$permissions) && row.$permissions.includes(`delete("user:${userId}")`);
 }
 var ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i;
 var MEXICO = -6 * 36e5;
@@ -249,7 +256,7 @@ var CLAVES = [
   [/\b(cfe|telmex|totalplay)\b/, "Servicios"]
 ];
 var EFECTIVO = /retiro (en|de) (cajero|efectivo)/;
-function categoriaDe(comercio, texto2) {
+function categoriaDe(comercio, texto2 = "") {
   const c = normalizarTexto(comercio);
   for (const [re, cat] of CLAVES) if (re.test(c)) return cat;
   if (EFECTIVO.test(normalizarTexto(texto2))) return "Efectivo";
@@ -257,6 +264,25 @@ function categoriaDe(comercio, texto2) {
 }
 function limpiar(s) {
   return (s ?? "").trim().replace(/\.+$/, "").trim();
+}
+var BANCOS_MOV = ["Nu", "BBVA", "Mercado Pago", "Banamex", "Correo", "Otro"];
+var textoNoVacio = (v) => typeof v === "string" && v.trim() !== "";
+function leerManual(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const o = v;
+  if (typeof o.monto !== "string" || montoCajitaError(o.monto) !== null) return null;
+  if (!textoNoVacio(o.comercio) || !textoNoVacio(o.cuentaId)) return null;
+  if (o.medio !== "tarjeta" && o.medio !== "cuenta") return null;
+  if (o.categoria !== void 0 && typeof o.categoria !== "string") return null;
+  return {
+    monto: units(o.monto),
+    comercio: o.comercio.trim(),
+    categoria: typeof o.categoria === "string" ? o.categoria : "",
+    banco: typeof o.banco === "string" && BANCOS_MOV.includes(o.banco) ? o.banco : "Otro",
+    medio: o.medio,
+    nota: typeof o.nota === "string" ? o.nota : "",
+    cuentaId: o.cuentaId
+  };
 }
 function leerAviso(a) {
   const titulo = typeof a.payload.titulo === "string" ? a.payload.titulo : "";
@@ -279,6 +305,11 @@ function leerAviso(a) {
   if (cuando) {
     base.instante = cuando.instante;
     base.hora = cuando.hora;
+  }
+  if (esManual(a)) {
+    const g = leerManual(a.payload.manual);
+    if (!g) return { ...base, tipo: "revisar", monto: null, manual: true };
+    return { ...base, ...g, tipo: "gasto", clase: "compra", terminacion: "", texto: "", manual: true };
   }
   const cajita = banco === "Nu" ? CAJITA.exec(normalizarTexto(titulo)) : null;
   if (cajita) {
@@ -329,6 +360,7 @@ function leerCon(fuente, monto, base) {
   return null;
 }
 function aplicar(m, a, reglas) {
+  if (m.manual) return { ...m };
   if (m.clase === "cajita") {
     const c2 = a.payload.correccion;
     if (!c2) return { ...m };
@@ -387,7 +419,7 @@ var salidaDeCuenta = (m) => m.medio === "cuenta" && (m.clase === "transferencia"
 var entradaACuenta = (m) => m.medio === "cuenta" && m.clase === "transferencia" && m.tipo === "ingreso";
 function emparejarTraspasos(movs, acuses) {
   const out = movs.map((m) => ({ ...m }));
-  const libre = (m) => m.origen !== "correccion" && m.monto !== null;
+  const libre = (m) => !m.manual && m.origen !== "correccion" && m.monto !== null;
   const usados = /* @__PURE__ */ new Set();
   for (const g of out) {
     if (!libre(g) || !salidaDeCuenta(g)) continue;
@@ -1059,7 +1091,7 @@ async function leerPrefs(env, fetchImpl = fetch) {
 }
 async function avisosConJwt(env, jwt, desde, hasta, fetchImpl) {
   const rows = await filas(env, jwt, "movimientos", [consulta("between", "month", [desde, hasta])], consulta("orderAsc", "$id"), fetchImpl);
-  return rows.map(avisoDeFila).filter((a) => a !== null);
+  return rows.filter((r) => filaDelDueno(r, env.userId)).map(avisoDeFila).filter((a) => a !== null);
 }
 async function leerAvisos(env, desde, hasta, fetchImpl = fetch) {
   return avisosConJwt(env, await crearJwt(env, fetchImpl), desde, hasta, fetchImpl);

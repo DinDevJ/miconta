@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import {
   account,
+  olvidarUsuario,
   deleteInvoice,
   download,
   listMonth,
@@ -1534,7 +1535,14 @@ export default function App() {
       </main>
     )
   return user ? (
-    <Ledger key={user.$id} user={user} logout={() => setUser(null)} />
+    <Ledger
+      key={user.$id}
+      user={user}
+      logout={() => {
+        olvidarUsuario()
+        setUser(null)
+      }}
+    />
   ) : (
     <Login done={setUser} token={null} clear={() => setToken(null)} />
   )

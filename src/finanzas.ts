@@ -1,5 +1,5 @@
 import { money, units } from './model.ts'
-import { enMexico } from './movimientos.ts'
+import { enMexico, normalizarMonto } from './movimientos.ts'
 import { readDate } from './settings.ts'
 import { bancoDe, bancoTarjeta, type ClaveBanco } from './tarjetas.ts'
 
@@ -77,13 +77,8 @@ export function saldoError(monto: string): string | null {
   return saldoMonto.test(monto) ? null : 'El saldo debe ser un número sin signo con hasta 2 decimales.'
 }
 
-// A balance as typed from the bank app: "$1,000.50", " 1000 " or "1 000"
-// become "1000.50" / "1000". Commas are removed only when they separate
-// thousands ("1,5" stays as is and fails `saldoError`).
-export function normalizarMonto(texto: string): string {
-  const s = texto.replace(/[\s$]/g, '')
-  return /^\d{1,3}(,\d{3})+(\.\d*)?$/.test(s) ? s.replace(/,/g, '') : s
-}
+// `normalizarMonto` vive en movimientos.ts (la usa `gastoManualError`).
+export { normalizarMonto }
 
 // The error of one typed balance, naming its account; null when it is blank
 // (unchanged) or valid.
