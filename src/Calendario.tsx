@@ -3,7 +3,8 @@
 // clic, toque o Enter fija el día y muestra sus gastos. Flechas para moverse.
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { etiquetaDia, lineasDia, notaAvisos, type Calendario, type Dia } from './calendario'
-import type { Cuenta } from './finanzas'
+import { bancoDeCuenta, type Cuenta } from './finanzas'
+import { InsigniaBanco } from './InsigniaBanco'
 import { money } from './model'
 import { cuentaDelMovimiento } from './tarjetas'
 
@@ -216,14 +217,26 @@ export function CalendarioGastos({ cal, cuentas }: { cal: Calendario; cuentas: C
               <ul className="fin-list cal-gastos">
                 {dia.gastos.map((m) => {
                   const cuenta = cuentaDelMovimiento(m, cuentas)
+                  // Un gasto anotado a mano: la insignia y el nombre de la cuenta elegida.
+                  const elegida = m.manual ? cuentas.find((c) => c.id === m.cuentaId) : undefined
+                  const banco = elegida ? bancoDeCuenta(elegida, cuentas) : null
                   return (
                     <li key={m.id}>
                       <span>
                         <b>{m.comercio || m.categoria || 'Gasto'}</b>
-                        <small>
-                          {m.banco}
-                          {(cuenta || m.terminacion) && ' · ' + (cuenta || m.terminacion)}
-                        </small>
+                        {m.manual ? (
+                          <small className="banco-linea">
+                            <InsigniaBanco banco={banco} />
+                            <span>
+                              {cuenta} (a mano)
+                            </span>
+                          </small>
+                        ) : (
+                          <small>
+                            {m.banco}
+                            {(cuenta || m.terminacion) && ' · ' + (cuenta || m.terminacion)}
+                          </small>
+                        )}
                       </span>
                       <b className="num">{m.monto === null ? '—' : money(m.monto, 'MXN')}</b>
                     </li>

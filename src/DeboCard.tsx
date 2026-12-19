@@ -92,6 +92,7 @@ export function PorPagarMes({
             {p.tarjeta.nombre} · corte {diaMes(p.fechaCorte)} ·{' '}
             {p.dias < 0 ? 'venció el ' + diaMes(p.fechaLimite) : 'límite ' + diaMes(p.fechaLimite)}
             {p.sinDatos && ' · sin monto'}
+            {p.soloManual && ' · solo lo anotado a mano'}
           </li>
         ))}
       </ul>
@@ -99,6 +100,7 @@ export function PorPagarMes({
         Las tarjetas con corte en {nombreMes(r.mes, hoy)}, aunque su fecha límite caiga el mes siguiente.
       </p>
       {r.incompleto && <p className="hint">{SIN_MONTO}</p>}
+      {r.soloManual && <p className="hint">{INCLUYE_MANUAL}</p>}
       {r.despues.length > 0 && (
         <>
           <p className="por-pagar-despues">Después:</p>
@@ -114,7 +116,7 @@ export function PorPagarMes({
                     {mxn(p.monto ?? 0n)}
                   </b>
                 )}{' '}
-                · corte {diaMes(p.fechaCorte)}
+                {p.soloManual && '(solo lo anotado a mano) '}· corte {diaMes(p.fechaCorte)}
               </li>
             ))}
           </ul>
@@ -127,7 +129,14 @@ export function PorPagarMes({
 // Una tarjeta cuyo banco no avisa de compras con tarjeta y sin nada anotado
 // para su corte (`sinDatos`): su pago no se sabe, no es $0.
 export const SIN_MONTO =
-  'Sin monto: tu banco no me avisa de las compras con esa tarjeta. Usa «Anotar lo de mi próximo pago» en Finanzas para completar la cifra.'
+  'Sin monto: tu banco no me avisa de las compras con esa tarjeta. Usa «Anotar lo de mi próximo pago» en Finanzas para completar la cifra, o anota cada compra con «Agregar gasto» en Movimientos.'
+
+// Una tarjeta así con gastos anotados a mano y nada anotado para su corte
+// (`soloManual`): su cifra es solo lo anotado a mano.
+export const SOLO_MANUAL = 'Solo lo que anotaste a mano; puede faltar algo.'
+
+// La nota del total del mes cuando incluye una tarjeta `soloManual`.
+export const INCLUYE_MANUAL = 'Incluye compras anotadas a mano; puede faltar algo.'
 
 // Tras «Pagar ~$X»: «antes del 18 de enero» o, ya vencido, «(venció el 18 de enero)».
 export const cuandoPagar = (p: { fechaLimite: string; dias: number }) =>
@@ -182,7 +191,13 @@ function Fila({
         {d.estado === 'desactualizado' && (
           <small className="help">No sé a qué tarjeta fue un pago reciente: actualiza su saldo</small>
         )}
-        {d.sinAvisos && <small className="help">Sin avisos de compras de esta tarjeta</small>}
+        {d.sinAvisos && (
+          <small className="help">
+            {d.manuales > 0
+              ? 'Tu banco no avisa las compras de esta tarjeta: solo suma lo que anotaste a mano'
+              : 'Tu banco no avisa las compras de esta tarjeta: anótalas con «Agregar gasto» en Movimientos'}
+          </small>
+        )}
         {d.sinAjustesAnteriores && <small className="help">{SIN_AJUSTES}</small>}
         {d.posibleDebito && <small className="help">{POSIBLE_DEBITO}</small>}
         {pago && <span className="fin-line">{fechaPago(pago)}</span>}

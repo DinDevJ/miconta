@@ -16,7 +16,7 @@ import {
   ultimoAvisoPorBanco,
 } from '../src/movimientos.ts'
 import { normalizarMonto } from '../src/finanzas.ts'
-import { formularioDeGasto, filaGastoManual } from '../src/gastoManual.ts'
+import { formularioDeGasto, filaGastoManual, limiteDelGasto } from '../src/gastoManual.ts'
 import {
   aPagarEstimado,
   cuentaDelMovimiento,
@@ -526,4 +526,19 @@ test('cargarDatos: un manual propio entra; una fila ajena con read("any") no', a
   const d = await cargarDatos(env, '2026-10', '2026-12', HOY, fetchImpl)
   assert.deepEqual(d.avisos.map((a) => a.id), ['propio'])
   assert.equal(panorama(d, '2026-12').gastos, '$1,250.00')
+})
+
+test('limiteDelGasto: el pago del periodo que contiene la fecha del gasto', () => {
+  const t = { id: 't', nombre: 'Tarjeta Demo', institucion: 'Mercado Pago', tipo: 'tarjeta', corte: 7, limite: 18, saldos: [] }
+  // Corte 7, límite 18: el 7 es del periodo que cierra ese día; el 8 ya es del siguiente.
+  assert.equal(limiteDelGasto(t, '2026-12-07'), '2026-12-18')
+  assert.equal(limiteDelGasto(t, '2026-12-08'), '2027-01-18')
+  // Corte 13, límite 3: se paga el mes siguiente al corte.
+  assert.equal(limiteDelGasto({ ...t, corte: 13, limite: 3 }, '2026-12-01'), '2027-01-03')
+  // Antes del primer corte de una tarjeta nueva, el pago del primer corte.
+  assert.equal(limiteDelGasto({ ...t, primerCorte: '2027-01' }, '2026-11-20'), '2027-01-18')
+  // Sin corte o límite, una cuenta o una fecha inválida: nada que decir.
+  assert.equal(limiteDelGasto({ ...t, corte: undefined }, '2026-12-01'), null)
+  assert.equal(limiteDelGasto({ ...t, tipo: 'cuenta' }, '2026-12-01'), null)
+  assert.equal(limiteDelGasto(t, ''), null)
 })

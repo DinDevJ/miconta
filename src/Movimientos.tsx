@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type ReactNode } from 'react'
-import { ChevronLeft, ChevronRight, Smartphone, Trash2 } from 'lucide-react'
+import { ChevronLeft, ChevronRight, PenLine, Plus, Smartphone, Trash2 } from 'lucide-react'
 import { borrarMovimiento, corregirMovimiento, saveReglas } from './api'
 import { fullDate } from './inicio'
 import { Modal } from './ImportDialog'
-import { message, money, monthLabel, today } from './model'
+import { message, money, monthLabel, today, units } from './model'
 import {
   CATEGORIAS,
   correccionDe,
   enMexico,
+  esManual,
   filtrarMovimientos,
   normalizarTexto,
   reglaError,
@@ -20,7 +21,9 @@ import {
   type TipoMov,
 } from './movimientos'
 import type { Settings } from './settings'
-import type { Cuenta } from './finanzas'
+import { bancoDeCuenta, normalizarMonto, type Cuenta } from './finanzas'
+import { GastoDialog } from './GastoDialog'
+import type { DatosGasto } from './gastoManual'
 import { cajitasNu } from './cajitas'
 import { RespuestaCajita } from './PendientesCajita'
 import { bancoDeFuente, cuentaDelMovimiento, pagosDeTarjeta } from './tarjetas'
@@ -384,7 +387,10 @@ export function Movimientos({
     // La fila deslizada (solo una a la vez) y el aviso que se está eliminando.
     [deslizada, setDeslizada] = useState<string | null>(null),
     [borrando, setBorrando] = useState<string | null>(null),
-    [errorBorrar, setErrorBorrar] = useState('')
+    [errorBorrar, setErrorBorrar] = useState(''),
+    // «Agregar gasto» abierto y el aviso de lo último que se anotó.
+    [agregando, setAgregando] = useState(false),
+    [anotado, setAnotado] = useState<{ mes: string; texto: string } | null>(null)
   const { state, error, avisos, movimientos, recargar } = useMovimientos(mes, settings)
   // Un error al eliminar deslizando es del mes que se veía.
   useEffect(() => setErrorBorrar(''), [mes])
@@ -444,30 +450,56 @@ export function Movimientos({
   const aviso = avisos.find((a) => a.id === abierto)
   // El banco de cada aviso por la app (o el correo) que lo mandó.
   const bancos = new Map(avisos.map((a) => [a.id, bancoDeFuente(a.fuente)]))
+  // «Pagaste con» ofrece tarjetas y cuentas (los apartados no).
+  const puedeAnotar = cuentas.some((c) => c.tipo === 'tarjeta' || c.tipo === 'cuenta')
+  // Tras anotar o corregir un gasto a mano: su mes queda a la vista.
+  const trasGasto = (d: DatosGasto | null, nuevo: boolean) => {
+    setAgregando(false)
+    setAbierto(null)
+    if (d) setMes(d.fecha.slice(0, 7))
+    trasCambio()
+    // El aviso «Gasto anotado» se ve solo en el mes del gasto.
+    setAnotado(
+      d && nuevo
+        ? { mes: d.fecha.slice(0, 7), texto: `Gasto anotado: ${money(units(normalizarMonto(d.monto)), 'MXN')} en ${d.comercio.trim()}.` }
+        : null,
+    )
+  }
   return (
     <section className="card fin-wide" aria-labelledby="fin-movimientos">
       <div className="fin-head">
         <h2 id="fin-movimientos">
           <Smartphone size={18} /> Movimientos
         </h2>
-        <div className="mov-mes">
-          <button
-            className="icon"
-            aria-label="Mes anterior"
-            onClick={() => setMes(shiftMonth(mes, -1))}
-          >
-            <ChevronLeft size={16} />
+        <div className="mov-head-acciones">
+          <button className="secondary" disabled={!puedeAnotar} onClick={() => setAgregando(true)}>
+            <Plus size={16} aria-hidden="true" /> Agregar gasto
           </button>
-          <b>{monthLabel(mes)}</b>
-          <button
-            className="icon"
-            aria-label="Mes siguiente"
-            onClick={() => setMes(shiftMonth(mes, 1))}
-          >
-            <ChevronRight size={16} />
-          </button>
+          <div className="mov-mes">
+            <button
+              className="icon"
+              aria-label="Mes anterior"
+              onClick={() => setMes(shiftMonth(mes, -1))}
+            >
+              <ChevronLeft size={16} />
+            </button>
+            <b>{monthLabel(mes)}</b>
+            <button
+              className="icon"
+              aria-label="Mes siguiente"
+              onClick={() => setMes(shiftMonth(mes, 1))}
+            >
+              <ChevronRight size={16} />
+            </button>
+          </div>
         </div>
       </div>
+      {!puedeAnotar && <p className="hint">Agrega una cuenta o tarjeta para anotar gastos.</p>}
+      {anotado?.mes === mes && (
+        <p role="status" className="notice">
+          {anotado.texto}
+        </p>
+      )}
       <div className="mov-filtros" role="group" aria-label="Filtrar movimientos">
         {FILTROS.map(([v, texto]) => (
           <button
@@ -496,7 +528,8 @@ export function Movimientos({
         </p>
       ) : movimientos.length === 0 ? (
         <p className="quiet">
-          Aún no llegan avisos del celular. Configúralos en Configuración › Avisos del celular.
+          Aún no llegan avisos del celular. Configúralos en Configuración › Avisos del celular, o anota un gasto con
+          «Agregar gasto».
         </p>
       ) : lista.length === 0 ? (
         <p className="quiet">No hay movimientos con este filtro.</p>
@@ -506,7 +539,9 @@ export function Movimientos({
             const [, etiqueta, tono] = tipoInfo(m.tipo)
             const cuenta = cuentaDelMovimiento(m, cuentas, pagos)
             const titulo = m.comercio || resumenTexto(m)
-            const banco = bancos.get(m.id) ?? null
+            // Un gasto anotado a mano lleva el banco de la cuenta elegida, nunca «Otro».
+            const elegida = m.manual ? cuentas.find((c) => c.id === m.cuentaId) : undefined
+            const banco = m.manual ? (elegida ? bancoDeCuenta(elegida, cuentas) : null) : (bancos.get(m.id) ?? null)
             const contenido = (
               <>
                 <span className="mov-fecha">
@@ -516,14 +551,25 @@ export function Movimientos({
                 <span className="mov-que">
                   <b>{titulo}</b>
                   <small className="banco-linea mov-banco">
-                    {banco ? <InsigniaBanco banco={banco} /> : <span>{m.banco}</span>}
-                    {(cuenta || m.terminacion) && <span>· {cuenta || m.terminacion}</span>}
+                    {banco ? <InsigniaBanco banco={banco} /> : !m.manual && <span>{m.banco}</span>}
+                    {(cuenta || m.terminacion) && (
+                      <span>
+                        {banco || !m.manual ? '· ' : ''}
+                        {cuenta || m.terminacion}
+                      </span>
+                    )}
                   </small>
                   <span className="fin-chips">
                     <span className={'chip ' + tono}>
                       {etiqueta}
                       {m.tipo === 'cajita' && m.monto === null && !m.enSaldo && ' · falta monto'}
                     </span>
+                    {m.manual && (
+                      <span className="chip plain">
+                        <PenLine size={12} aria-hidden="true" />
+                        Anotado a mano
+                      </span>
+                    )}
                     {m.categoria && <span className="chip plain">{m.categoria}</span>}
                   </span>
                 </span>
@@ -555,7 +601,18 @@ export function Movimientos({
           })}
         </ul>
       )}
-      {actual && aviso && (
+      {agregando && (
+        <GastoDialog cuentas={cuentas} close={() => setAgregando(false)} guardado={(d) => trasGasto(d, true)} />
+      )}
+      {actual && aviso && esManual(aviso) && (
+        <GastoDialog
+          cuentas={cuentas}
+          gasto={aviso}
+          close={() => setAbierto(null)}
+          guardado={(d) => trasGasto(d, false)}
+        />
+      )}
+      {actual && aviso && !esManual(aviso) && (
         <MovimientoDialog
           m={actual}
           aviso={aviso}

@@ -3581,6 +3581,13 @@ dialog .modal-head h2 {
   align-items: center;
   gap: 6px;
 }
+/* «Agregar gasto» junto a la navegación de mes; en angosto baja de renglón. */
+.mov-head-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 .mov-filtros {
   display: flex;
   flex-wrap: wrap;
@@ -4002,4 +4009,7 @@ i.cal-cel {
 }
 .cal-gastos small {
   color: var(--ink-2);
+}
+.cal-gastos li > .num {
+  white-space: nowrap;
 }

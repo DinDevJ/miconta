@@ -1,0 +1,200 @@
+import { useRef, useState, type FormEvent } from 'react'
+import { borrarMovimiento, crearGastoManual, editarGastoManual, nuevoIdGasto } from './api'
+import type { Cuenta } from './finanzas'
+import { formularioDeGasto, limiteDelGasto, type DatosGasto } from './gastoManual'
+import { Modal } from './ImportDialog'
+import { fullDate } from './inicio'
+import { message, today } from './model'
+import { CATEGORIAS, categoriaDe, enMexico, MAX_COMERCIO, MAX_NOTA, type Aviso } from './movimientos'
+
+const opcion = (c: Cuenta) => c.nombre + (c.terminacion ? ' · ••' + c.terminacion : '')
+
+// «Agregar gasto»: anota a mano un gasto del que el banco no avisó (Mercado
+// Pago no avisa sus compras con tarjeta, por ejemplo). Con `gasto`, es el
+// detalle de uno ya anotado: se corrige o se elimina. `guardado` recibe lo que
+// quedó guardado (null si se eliminó). El id de la fila se pide una vez al
+// abrir: un reintento o un doble clic no crean dos filas.
+export function GastoDialog({
+  cuentas,
+  gasto,
+  close,
+  guardado,
+}: {
+  cuentas: Cuenta[]
+  gasto?: Aviso
+  close: () => void
+  guardado: (d: DatosGasto | null) => void
+}) {
+  const [id] = useState(() => gasto?.id ?? nuevoIdGasto())
+  const [hoy] = useState(() => enMexico(new Date().toISOString())?.fecha ?? today())
+  const previo = gasto ? formularioDeGasto(gasto) : null
+  const [d, setD] = useState<Required<DatosGasto>>(() =>
+    previo
+      ? { monto: previo.monto, comercio: previo.comercio, categoria: previo.categoria, cuentaId: previo.cuentaId, fecha: previo.fecha, nota: previo.nota }
+      : { monto: '', comercio: '', categoria: '', cuentaId: '', fecha: hoy, nota: '' },
+  )
+  // Al agregar, la categoría sigue al comercio hasta que el dueño la elige.
+  const [categoriaElegida, setCategoriaElegida] = useState(!!gasto)
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState('')
+  const ocupado = useRef(false)
+  const cambiar = (patch: Partial<DatosGasto>) => {
+    setD((x) => {
+      const nuevo = { ...x, ...patch }
+      if (!categoriaElegida && patch.comercio !== undefined)
+        nuevo.categoria = patch.comercio.trim() ? categoriaDe(patch.comercio) : ''
+      return nuevo
+    })
+    setError('')
+  }
+  const tarjetas = cuentas.filter((c) => c.tipo === 'tarjeta')
+  const deDebito = cuentas.filter((c) => c.tipo === 'cuenta')
+  const borrada = d.cuentaId !== '' && !cuentas.some((c) => c.id === d.cuentaId)
+  const elegida = cuentas.find((c) => c.id === d.cuentaId)
+  const limite = elegida ? limiteDelGasto(elegida, d.fecha) : null
+
+  async function correr(accion: () => Promise<DatosGasto | null>) {
+    if (ocupado.current) return
+    ocupado.current = true
+    setBusy(true)
+    setError('')
+    try {
+      guardado(await accion())
+    } catch (err) {
+      setError(message(err))
+      setBusy(false)
+    } finally {
+      ocupado.current = false
+    }
+  }
+  function guardar(e: FormEvent) {
+    e.preventDefault()
+    void correr(async () => {
+      if (gasto) await editarGastoManual(gasto, d, cuentas)
+      else await crearGastoManual(id, d, cuentas)
+      return d
+    })
+  }
+  function eliminar() {
+    if (!gasto || !confirm('¿Eliminar este gasto anotado a mano? No se puede deshacer.')) return
+    void correr(async () => {
+      await borrarMovimiento(gasto.id)
+      return null
+    })
+  }
+  const capturado = previo?.capturado ? enMexico(previo.capturado) : null
+  return (
+    <Modal title={gasto ? 'Gasto anotado a mano' : 'Agregar gasto'} close={close} locked={busy}>
+      {gasto && (
+        <dl className="mov-datos">
+          <dt>Anotado</dt>
+          <dd>{capturado ? `${fullDate(capturado.fecha)}, ${capturado.hora}` : '—'}</dd>
+        </dl>
+      )}
+      <form onSubmit={guardar}>
+        <fieldset disabled={busy} className="fin-form">
+          <p className="hint">
+            Para un gasto del que tu banco no avisó. Cuenta como cualquier gasto: en el calendario, las categorías, los
+            sobres y lo que debes de la tarjeta.
+          </p>
+          <label>
+            Monto (MXN)
+            <input
+              inputMode="decimal"
+              placeholder="1,250.00"
+              autoComplete="off"
+              value={d.monto}
+              onChange={(e) => cambiar({ monto: e.target.value })}
+            />
+          </label>
+          <label>
+            Comercio o concepto
+            <input
+              maxLength={MAX_COMERCIO}
+              placeholder="Mercado Libre"
+              autoComplete="off"
+              value={d.comercio}
+              onChange={(e) => cambiar({ comercio: e.target.value })}
+            />
+          </label>
+          <label>
+            Pagaste con
+            <select value={d.cuentaId} onChange={(e) => cambiar({ cuentaId: e.target.value })}>
+              <option value="">Elige…</option>
+              {borrada && (
+                <option value={d.cuentaId} disabled>
+                  Cuenta borrada
+                </option>
+              )}
+              {tarjetas.length > 0 && (
+                <optgroup label="Tarjetas">
+                  {tarjetas.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {opcion(c)}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {deDebito.length > 0 && (
+                <optgroup label="Cuentas">
+                  {deDebito.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {opcion(c)}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+            {limite && <small className="help">Entra en lo que pagas el {fullDate(limite)}.</small>}
+            {borrada && <small className="help">Esa cuenta ya no está en Finanzas; elige otra o déjala así.</small>}
+          </label>
+          <div className="two">
+            <label>
+              Fecha
+              <input type="date" max={hoy} value={d.fecha} onChange={(e) => cambiar({ fecha: e.target.value })} />
+            </label>
+            <label>
+              Categoría
+              <select
+                value={d.categoria}
+                onChange={(e) => {
+                  setCategoriaElegida(true)
+                  cambiar({ categoria: e.target.value })
+                }}
+              >
+                <option value="">Sin categoría</option>
+                {CATEGORIAS.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <label>
+            Nota (opcional)
+            <input maxLength={MAX_NOTA} value={d.nota} onChange={(e) => cambiar({ nota: e.target.value })} />
+          </label>
+          {error && (
+            <p role="alert" className="error field-error">
+              {error}
+            </p>
+          )}
+          <div className="actions">
+            {gasto && (
+              <button type="button" className="secondary danger" onClick={eliminar}>
+                Eliminar gasto
+              </button>
+            )}
+            <button type="button" className="secondary" onClick={close}>
+              Cancelar
+            </button>
+            <button type="submit" className="primary">
+              Guardar
+            </button>
+          </div>
+        </fieldset>
+      </form>
+    </Modal>
+  )
+}

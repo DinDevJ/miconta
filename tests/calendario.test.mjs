@@ -367,9 +367,9 @@ test('calendario: etiquetas de mes por columna', () => {
 test('notaAvisos: desde el primer aviso', () => {
   assert.equal(
     notaAvisos('2026-03-02'),
-    'Cuenta los gastos que llegan por avisos del celular desde el 2 de marzo de 2026. Lo que no avisa tu banco no aparece.',
+    'Cuenta los gastos que llegan por avisos del celular desde el 2 de marzo de 2026. Lo que no avisa tu banco no aparece, salvo lo que anotes con «Agregar gasto».',
   )
-  assert.equal(notaAvisos(null), 'Cuenta los gastos que llegan por avisos del celular. Lo que no avisa tu banco no aparece.')
+  assert.equal(notaAvisos(null), 'Cuenta los gastos que llegan por avisos del celular. Lo que no avisa tu banco no aparece, salvo lo que anotes con «Agregar gasto».')
 })
 
 test('calendario: sin avisos, todo lo anterior a hoy es sin datos', () => {

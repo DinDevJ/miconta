@@ -308,6 +308,43 @@ export function avisos(hoy = new Date()) {
   }
   cajita(actual, Math.max(2, diaHoy), 'Agregaste dinero a tu cajita', null)
   cajita(anterior, 8, 'Retiraste dinero de tu cajita', { monto: '300.00', cuentaId: 'cajita-demo' })
+  // Un gasto anotado a mano («Agregar gasto») con la tarjeta de Mercado Pago
+  // Demo, que no avisa sus compras: el día anterior a hoy (o hoy, si es el 1 o
+  // el 2), anotado hoy. Como la fecha no es la de la captura, no lleva hora
+  // (`recibido` vacío). Lo crea el navegador con los permisos del dueño.
+  {
+    const dia = Math.min(diaHoy, Math.max(2, diaHoy - 1))
+    const fecha = `${actual}-${pad(dia)}`
+    const capturado = `${actual}-${pad(diaHoy)}T18:30:00.000Z`
+    filas.push({
+      $id: 'gasto-manual-demo',
+      $permissions: permisosDueno,
+      $createdAt: capturado,
+      $updatedAt: capturado,
+      month: actual,
+      fecha,
+      fuente: 'manual',
+      estado: 'revisado',
+      payload: JSON.stringify({
+        eventId: 'gasto-manual-demo',
+        tipoMensaje: 'manual',
+        fuente: 'manual',
+        fuenteNombre: 'Anotado a mano',
+        recibido: dia === diaHoy ? capturado : '',
+        titulo: '',
+        texto: '',
+        manual: {
+          monto: '640.00',
+          comercio: 'Tienda en línea Demo',
+          categoria: 'Compras en línea',
+          cuentaId: 'tarjeta-mp-demo',
+          banco: 'Mercado Pago',
+          medio: 'tarjeta',
+          capturado,
+        },
+      }),
+    })
+  }
   // Gastos de 3 a 12 meses atrás para el calendario de Finanzas: días y montos
   // variados (todos los niveles). Son anteriores a cualquier saldo capturado y
   // a los periodos de las tarjetas, así que no mueven ninguna otra cifra.

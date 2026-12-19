@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 import { loadSettings, saveFinanzas } from './api'
 import { refreshCierre } from './Cierre'
-import { CHIP_ESTADO, cuandoPagar, DeboCard, fechaPago, SIN_AJUSTES, SIN_MONTO } from './DeboCard'
+import { CHIP_ESTADO, cuandoPagar, DeboCard, fechaPago, SIN_AJUSTES, SIN_MONTO, SOLO_MANUAL } from './DeboCard'
 import { PendientesCajita } from './PendientesCajita'
 import { cajitasNu, enSuTope, pendientesCajita } from './cajitas'
 import { encabezado } from './deuda'
@@ -623,6 +623,16 @@ export function TarjetasLista({ pagos, anotar }: { pagos: Pago[]; anotar?: (tarj
                   {p.estado === 'estimado' && (
                     <small className="help">Partiendo de lo que anotaste el {diaMes(p.capturado.fecha)}.</small>
                   )}
+                </>
+              ) : p.soloManual ? (
+                <>
+                  <span className="fin-line pago-monto">
+                    <span>
+                      Pagar <b className="num">~{mxn(p.monto)}</b> {cuandoPagar(p)}
+                    </span>
+                    <span className={'chip ' + CHIP_ESTADO.estimado}>estimado</span>
+                  </span>
+                  <small className="help">{SOLO_MANUAL}</small>
                 </>
               ) : (
                 <>

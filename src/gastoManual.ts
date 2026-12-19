@@ -13,7 +13,7 @@ import {
   type Banco,
   type GastoManual,
 } from './movimientos.ts'
-import { BANCOS } from './tarjetas.ts'
+import { BANCOS, corteQueContiene, fechaPrimerCorte, limiteDelCorte } from './tarjetas.ts'
 
 // Lo que se teclea en el diálogo. `categoria` '' es «Sin categoría».
 export type DatosGasto = {
@@ -118,4 +118,18 @@ export function formularioDeGasto(a: Aviso): (Required<DatosGasto> & { capturado
     nota: texto(g.nota),
     capturado: esInstante(g.capturado) ? g.capturado : '',
   }
+}
+
+const FECHA = /^\d{4}-\d{2}-\d{2}$/
+
+// La fecha límite del pago en que entra un gasto del día `fecha` con la tarjeta
+// `t` (para «Entra en lo que pagas el …» del diálogo): la del periodo que
+// contiene esa fecha; antes del primer corte de una tarjeta nueva, la del
+// primer corte. null si no es tarjeta, le falta día de corte o de pago, o la
+// fecha no es AAAA-MM-DD.
+export function limiteDelGasto(t: Cuenta, fecha: string): string | null {
+  if (t.tipo !== 'tarjeta' || t.corte === undefined || t.limite === undefined || !FECHA.test(fecha)) return null
+  const primero = fechaPrimerCorte(t)
+  const corte = corteQueContiene(t.corte, fecha)
+  return limiteDelCorte(t, primero !== null && corte < primero ? primero : corte)
 }

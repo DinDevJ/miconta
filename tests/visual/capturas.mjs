@@ -152,7 +152,9 @@ const idPendiente = deCajita.find(({ p }) => !p.cajita)?.id
 const idRespondido = deCajita.find(({ p }) => p.cajita)?.id
 if (!idPendiente || !idRespondido) throw new Error('datos.mjs no trae un aviso de cajita pendiente y uno respondido')
 
-function consulta(url, tabla) {
+// `porCursor`: pagina como Appwrite (orden por $id y cursorAfter), como piden
+// los avisos; sin él, una consulta con cursorAfter da la página vacía.
+function consulta(url, tabla, porCursor = false) {
   // El SDK manda queries[0], queries[1]…
   const qs = [...new URL(url).searchParams]
     .filter(([k]) => /^queries\[\d*\]$/.test(k))
@@ -163,8 +165,13 @@ function consulta(url, tabla) {
     if (q.method === 'equal') rows = rows.filter((r) => q.values.includes(r.month))
     if (q.method === 'between') rows = rows.filter((r) => r.month >= q.values[0] && r.month <= q.values[1])
   }
-  if (qs.some((q) => q.method === 'cursorAfter')) rows = []
-  return rows
+  if (!porCursor) {
+    if (qs.some((q) => q.method === 'cursorAfter')) rows = []
+    return rows
+  }
+  if (qs.some((q) => q.method === 'orderAsc' && q.attribute === '$id')) rows = [...rows].sort((a, b) => (a.$id < b.$id ? -1 : a.$id > b.$id ? 1 : 0))
+  const tras = qs.find((q) => q.method === 'cursorAfter')?.values[0]
+  return tras === undefined ? rows : rows.filter((r) => r.$id > tras)
 }
 
 const FALLA_AVISOS = 'Falla simulada de avisos.'
@@ -238,7 +245,9 @@ async function simular(page, sesion, { fallarAvisos = false, mesSatPagado = fals
       if (metodo === 'GET' && !m[1] && fallarAvisos) return json(route, 500, { message: FALLA_AVISOS, code: 500, type: 'general_unknown' })
       if (metodo === 'GET' && !m[1]) {
         const qs = [...url.searchParams].filter(([k]) => /^queries\[\d*\]$/.test(k)).map(([, q]) => JSON.parse(q))
-        let rows = consulta(req.url(), movs)
+        // Páginas de 100 por $id: una fila recién creada (al final de `movs`)
+        // también se lista aunque el rango traiga más de 100.
+        let rows = consulta(req.url(), movs, true)
         const limite = qs.find((q) => q.method === 'limit')?.values[0]
         const desde = qs.find((q) => q.method === 'offset')?.values[0] ?? 0
         rows = rows.slice(desde, limite === undefined ? undefined : desde + limite)
@@ -843,12 +852,20 @@ async function separacionDatos(dialogo) {
   })
 }
 
+// Las filas de un gasto que llegó por aviso: sin los anotados a mano.
+const avisoDeGasto = (page) =>
+  page
+    .locator('.mov-row')
+    .filter({ has: page.locator('.chip', { hasText: /^Gasto$/ }) })
+    .filter({ hasNot: page.locator('.chip', { hasText: 'Anotado a mano' }) })
+
 // Corregir un movimiento guarda con PATCH sobre la tabla movimientos.
 async function revisarCorreccion(page, estado, problemas) {
   const antes = estado.patchesMovimientos
   try {
-    // El aviso de cajita no tiene categoría: se corrige el primer gasto.
-    await page.locator('.mov-row').filter({ has: page.locator('.chip', { hasText: /^Gasto$/ }) }).first().click({ timeout: 5000 })
+    // El aviso de cajita no tiene categoría: se corrige el primer gasto de un
+    // aviso (uno anotado a mano abre otro diálogo, sin «Tipo»).
+    await avisoDeGasto(page).first().click({ timeout: 5000 })
     const dialogo = page.getByRole('dialog', { name: 'Movimiento' })
     await dialogo.waitFor({ timeout: 5000 })
     // «Tipo»/«Categoría» no van pegados a los datos del aviso (antes, 14 px).
@@ -869,7 +886,7 @@ async function revisarCorreccion(page, estado, problemas) {
   const entro = page.locator('section[aria-labelledby="fin-sobres"] .sobres-resumen > div').first().locator('dd')
   try {
     const previo = (await entro.innerText({ timeout: 5000 })).trim()
-    await page.locator('.mov-row').filter({ has: page.locator('.chip', { hasText: /^Gasto$/ }) }).first().click({ timeout: 5000 })
+    await avisoDeGasto(page).first().click({ timeout: 5000 })
     const dialogo = page.getByRole('dialog', { name: 'Movimiento' })
     await dialogo.waitFor({ timeout: 5000 })
     await dialogo.locator('label', { hasText: /^Tipo/ }).locator('select').selectOption({ label: 'Ingreso' }, { timeout: 4000 })
@@ -973,6 +990,143 @@ async function revisarCajitaSinCajitas(page, estado, archivo, problemas) {
   }
 }
 
+// «Agregar gasto» en Movimientos: la fila manual sembrada (Mercado Pago Demo)
+// lleva el chip «Anotado a mano», la insignia MP y el nombre de la tarjeta,
+// nunca «Otro». El diálogo marca un monto inválido, sugiere la categoría por el
+// comercio, dice en qué pago entra y crea la fila (POST con los permisos del
+// dueño); el detalle corrige (PATCH) y elimina (DELETE). Sin lo anotado para
+// el corte, Mercado Pago Demo dice que su cifra es solo lo anotado a mano.
+// Capturas `finanzas-gasto-<tema>-<tam>.png` (diálogo) y `finanzas-gasto-{fila,calendario,editar,mp}-<tema>-<tam>.png`.
+async function revisarGastoManual(page, estado, salida, tema, tam, problemas) {
+  const captura = (que) => join(salida, `finanzas-gasto${que ? '-' + que : ''}-${tema}-${tam}.png`)
+  const seccion = page.locator('section[aria-labelledby="fin-movimientos"]')
+  const conChip = (texto) =>
+    seccion.locator('.mov-row').filter({ hasText: texto }).filter({ has: page.locator('.chip', { hasText: 'Anotado a mano' }) })
+  try {
+    await abrir(page, 'finanzas')
+    const sembrada = conChip('Tienda en línea Demo').first()
+    await sembrada.waitFor({ timeout: 8000 })
+    const fila = (await sembrada.innerText()).replace(/\s+/g, ' ')
+    if (!fila.includes('Mercado Pago Demo')) problemas.push('la fila del gasto anotado a mano no dice la tarjeta elegida: ' + fila)
+    if (/\bOtro\b/.test(fila)) problemas.push('la fila del gasto anotado a mano dice «Otro»: ' + fila)
+    if (!(await sembrada.locator('.banco-insignia[data-banco="mp"]').count())) problemas.push('la fila del gasto anotado a mano no lleva la insignia de Mercado Pago')
+    if (await sembrada.locator('.mov-hora').count()) problemas.push('el gasto anotado otro día muestra la hora de captura')
+    await sembrada.scrollIntoViewIfNeeded()
+    await sembrada.screenshot({ path: captura('fila') })
+
+    // En el calendario, su día lista el gasto con la tarjeta elegida y «(a mano)».
+    const fechaSembrada = avisos(hoy).find((r) => r.$id === 'gasto-manual-demo').fecha
+    const etiqueta = new Date(fechaSembrada + 'T12:00:00Z').toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+    const cal = page.locator('section[aria-labelledby="fin-calendario"]')
+    await cal.locator(`td[role="gridcell"][aria-label*="${etiqueta}"]`).first().click({ timeout: 5000 })
+    const gastoCal = cal.locator('.cal-gastos li').filter({ hasText: 'Tienda en línea Demo' })
+    if (!(await gastoCal.waitFor({ timeout: 5000 }).then(() => true, () => false))) problemas.push('el calendario no lista el gasto anotado a mano en su día')
+    else {
+      const t = (await gastoCal.innerText()).replace(/\s+/g, ' ')
+      if (!t.includes('Mercado Pago Demo (a mano)')) problemas.push('el calendario no dice la tarjeta y «(a mano)» del gasto anotado: ' + t)
+      if (!(await gastoCal.locator('.banco-insignia[data-banco="mp"]').count())) problemas.push('el calendario no lleva la insignia de Mercado Pago en el gasto anotado')
+      await cal.locator('.cal-detalle').scrollIntoViewIfNeeded()
+      await page.mouse.move(0, 0)
+      await page.waitForTimeout(200)
+      await cal.locator('.cal-detalle').screenshot({ path: captura('calendario') })
+    }
+    const nota = await cal.innerText()
+    if (!nota.includes('salvo lo que anotes con «Agregar gasto»')) problemas.push('la nota del calendario no menciona «Agregar gasto»')
+
+    // Agregar: primero un monto inválido, luego uno bueno.
+    const agregar = seccion.getByRole('button', { name: 'Agregar gasto' })
+    if (await agregar.isDisabled()) throw new Error('«Agregar gasto» está deshabilitado con cuentas y tarjetas')
+    await agregar.click({ timeout: 5000 })
+    const dialogo = page.getByRole('dialog', { name: 'Agregar gasto' })
+    await dialogo.waitFor({ timeout: 5000 })
+    const hoyMx = new Date(Date.now() - 6 * 3600_000).toISOString().slice(0, 10)
+    const fecha = await dialogo.getByLabel('Fecha').inputValue()
+    if (fecha !== hoyMx) problemas.push(`la fecha del gasto no es hoy por omisión: ${fecha} (hoy ${hoyMx})`)
+    if ((await dialogo.getByLabel('Fecha').getAttribute('max')) !== hoyMx) problemas.push('la fecha del gasto permite días futuros')
+    if (!(await dialogo.innerText()).includes('Para un gasto del que tu banco no avisó.')) problemas.push('el diálogo «Agregar gasto» no explica para qué es')
+    await dialogo.getByLabel('Monto (MXN)').fill('1,5')
+    await dialogo.getByLabel('Comercio o concepto').fill('Mercado Libre Demo')
+    const categoria = await dialogo.getByLabel('Categoría').inputValue()
+    if (categoria !== 'Compras en línea') problemas.push(`la categoría no se sugirió por el comercio: «${categoria}»`)
+    await dialogo.getByLabel('Pagaste con').selectOption('tarjeta-mp-demo')
+    const ayuda = (await dialogo.innerText()).replace(/\s+/g, ' ')
+    if (!/Entra en lo que pagas el \d{1,2} de [a-z]+ de \d{4}\./.test(ayuda)) problemas.push('el diálogo no dice en qué pago de la tarjeta entra el gasto: ' + ayuda)
+    await page.waitForTimeout(200)
+    await page.screenshot({ path: captura('') })
+    const antes = estado.postsMovimientos
+    await dialogo.getByRole('button', { name: 'Guardar' }).click()
+    const alerta = await dialogo.getByRole('alert').innerText({ timeout: 3000 }).catch(() => '')
+    if (!alerta) problemas.push('un monto inválido no se marcó en «Agregar gasto»')
+    if (estado.postsMovimientos !== antes) problemas.push('un monto inválido llegó a guardarse')
+    await dialogo.getByLabel('Monto (MXN)').fill('1,250.00')
+    await dialogo.getByRole('button', { name: 'Guardar' }).click()
+    await dialogo.waitFor({ state: 'hidden', timeout: 5000 })
+    if (estado.postsMovimientos !== antes + 1) problemas.push(`«Agregar gasto» hizo ${estado.postsMovimientos - antes} POST (se esperaba 1)`)
+    const post = estado.ultimoPost
+    for (const p of ['read("user:usuario-demo")', 'update("user:usuario-demo")', 'delete("user:usuario-demo")'])
+      if (!post?.permissions?.includes(p)) problemas.push(`el gasto anotado se creó sin ${p}: ${JSON.stringify(post?.permissions)}`)
+    if (post?.data?.fuente !== 'manual' || post?.data?.fecha !== hoyMx) problemas.push('la fila del gasto anotado no trae fuente «manual» y la fecha: ' + JSON.stringify(post?.data))
+    const aviso = await seccion.getByRole('status').filter({ hasText: 'Gasto anotado: $1,250.00 MXN en Mercado Libre Demo.' }).waitFor({ timeout: 5000 }).then(() => true, () => false)
+    if (!aviso) problemas.push('tras anotar el gasto no salió «Gasto anotado: $1,250.00 MXN en Mercado Libre Demo.»')
+    const nueva = conChip('Mercado Libre Demo').first()
+    await nueva.waitFor({ timeout: 5000 })
+    if (!(await nueva.innerText()).includes('$1,250.00')) problemas.push('la fila nueva no muestra $1,250.00')
+
+    // Corregir desde el detalle.
+    await nueva.click()
+    const detalle = page.getByRole('dialog', { name: 'Gasto anotado a mano' })
+    await detalle.waitFor({ timeout: 5000 })
+    if (!/Anotado/.test(await detalle.locator('dl.mov-datos').innerText())) problemas.push('el detalle del gasto anotado no dice cuándo se anotó')
+    if ((await detalle.getByLabel('Monto (MXN)').inputValue()) !== '1250.00') problemas.push('el detalle no trae el monto anotado')
+    if ((await detalle.getByLabel('Pagaste con').inputValue()) !== 'tarjeta-mp-demo') problemas.push('el detalle no trae la tarjeta elegida')
+    await page.waitForTimeout(200)
+    await page.screenshot({ path: captura('editar') })
+    const parches = estado.patchesMovimientos
+    await detalle.getByLabel('Monto (MXN)').fill('1,300.00')
+    await detalle.getByRole('button', { name: 'Guardar' }).click()
+    await detalle.waitFor({ state: 'hidden', timeout: 5000 })
+    if (estado.patchesMovimientos !== parches + 1) problemas.push('corregir el gasto anotado no llamó a PATCH .../movimientos/rows')
+    await conChip('Mercado Libre Demo').filter({ hasText: '$1,300.00' }).first().waitFor({ timeout: 5000 })
+
+    // Sin lo anotado para el corte, la cifra de Mercado Pago Demo es solo lo anotado a mano.
+    const tarjetas = page.locator('section[aria-labelledby="fin-tarjetas"]').first()
+    const mp = tarjetas.locator('li').filter({ hasText: 'Mercado Pago Demo' }).first()
+    await mp.getByRole('button', { name: 'Anotar lo de mi próximo pago de Mercado Pago Demo' }).click({ timeout: 5000 })
+    const pago = page.getByRole('dialog', { name: 'Próximo pago · Mercado Pago Demo' })
+    await pago.waitFor({ timeout: 5000 })
+    page.once('dialog', (d) => void d.accept())
+    await pago.getByRole('button', { name: 'Quitar lo anotado' }).click()
+    await pago.waitFor({ state: 'hidden', timeout: 5000 })
+    // El periodo del primer corte empieza el día 8 del mes: antes, los gastos de hoy aún no entran.
+    if (+hoyMx.slice(8, 10) >= 8) {
+      const ok = await mp.filter({ hasText: 'Solo lo que anotaste a mano; puede faltar algo.' }).waitFor({ timeout: 5000 }).then(() => true, () => false)
+      const texto = (await mp.innerText()).replace(/\s+/g, ' ')
+      if (!ok) problemas.push('sin lo anotado, Mercado Pago Demo no dice «Solo lo que anotaste a mano»: ' + texto)
+      // El sembrado ($640.00) y el recién anotado ($1,300.00), ambos del periodo.
+      if (!texto.includes('Pagar ~$1,940.00')) problemas.push('Mercado Pago Demo no suma sus gastos anotados a mano ($1,940.00): ' + texto)
+      if (!(await mp.locator('.chip', { hasText: /^estimado$/ }).count())) problemas.push('Mercado Pago Demo con gastos a mano no lleva el chip «estimado»')
+      if (texto.includes('Sin monto:')) problemas.push('Mercado Pago Demo con gastos a mano sigue diciendo «Sin monto»')
+    }
+    await mp.scrollIntoViewIfNeeded()
+    await page.waitForTimeout(200)
+    await mp.screenshot({ path: captura('mp') })
+
+    // Eliminar desde el detalle, con confirmación.
+    await conChip('Mercado Libre Demo').first().click()
+    await detalle.waitFor({ timeout: 5000 })
+    const borrados = estado.deletesMovimientos
+    page.once('dialog', (d) => void d.accept())
+    await detalle.getByRole('button', { name: 'Eliminar gasto' }).click()
+    await detalle.waitFor({ state: 'hidden', timeout: 5000 })
+    if (estado.deletesMovimientos !== borrados + 1) problemas.push('«Eliminar gasto» no llamó a DELETE .../movimientos/rows')
+    const fuera = await conChip('Mercado Libre Demo').first().waitFor({ state: 'detached', timeout: 5000 }).then(() => true, () => false)
+    if (!fuera) problemas.push('tras eliminarlo, el gasto anotado sigue en la lista')
+    console.log(`ok ${captura('')} (gasto anotado a mano)`)
+  } catch (e) {
+    problemas.push('no se pudo revisar «Agregar gasto»: ' + String(e.message).split('\n')[0])
+  }
+}
+
 // Un dedo de `desde` a `hasta` (px de la ventana) con eventos táctiles reales
 // de Chromium (CDP): el navegador los convierte en pointer events `touch` y
 // respeta `touch-action`.
@@ -1030,7 +1184,11 @@ async function revisarDeslizar() {
       const abierta = () => ignorado.evaluate((li) => li.classList.contains('abierta'))
 
       // Solo los ignorados se deslizan: ningún gasto tiene botón ni clase.
-      const gasto = seccion.locator('li').filter({ has: page.locator('.chip', { hasText: /^Gasto$/ }) }).first()
+      const gasto = seccion
+        .locator('li')
+        .filter({ has: page.locator('.chip', { hasText: /^Gasto$/ }) })
+        .filter({ hasNot: page.locator('.chip', { hasText: 'Anotado a mano' }) })
+        .first()
       if (await gasto.locator('.mov-borrar').count()) problemas.push('una fila de gasto tiene botón «Eliminar» para deslizar')
       const g = await caja(gasto)
       await dedo(cdp, g, { x: g.x - 150, y: g.y })
@@ -1523,6 +1681,7 @@ try {
         if (vista === 'finanzas') await revisarMapa(page, estado, join(salida, `finanzas-mapa-${tema}-${tam}.png`), tam, problemas)
         if (vista === 'finanzas') await revisarCajita(page, estado, join(salida, `finanzas-cajita-${tema}-${tam}`), problemas)
         if (vista === 'finanzas') await revisarCajitaSinCajitas(page, estado, join(salida, `finanzas-cajita-sin-cajitas-${tema}-${tam}.png`), problemas)
+        if (vista === 'finanzas') await revisarGastoManual(page, estado, salida, tema, tam, problemas)
         // Gráficas del mes: en móvil están plegadas; hay que abrirlas y esperar a Recharts.
         if (vista === 'mensual') {
           const ver = page.getByRole('button', { name: 'Ver gráficas del mes' })

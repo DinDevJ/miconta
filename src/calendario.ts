@@ -295,6 +295,6 @@ export function notaAvisos(primerAviso: string | null): string {
   return (
     'Cuenta los gastos que llegan por avisos del celular' +
     (primerAviso ? ' desde el ' + fullDate(primerAviso) : '') +
-    '. Lo que no avisa tu banco no aparece.'
+    '. Lo que no avisa tu banco no aparece, salvo lo que anotes con «Agregar gasto».'
   )
 }
