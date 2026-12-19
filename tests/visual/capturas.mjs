@@ -23,6 +23,9 @@
 // saludo, el diálogo tras «Guardar y anotar otro» y el aviso tras anotar dos.
 // Finanzas guarda igual `finanzas-titulo-*` y `finanzas-gasto-titulo-{otro,anotado}-*`
 // con el «Agregar gasto» del título.
+// Gasto a meses: `finanzas-{gasto-meses,debo-intereses,msi-intereses,gasto-meses-editar}-*`,
+// `finanzas-fue-a-meses-*` y, en Inicio,
+// `inicio-gasto-meses-reintentar-*` (PATCH de las prefs fallando y su reintento).
 // `movimientos` (solo móvil, 390 px, táctil): desliza con el dedo un aviso
 // ignorado en Movimientos, captura la fila abierta con «Eliminar», revisa que
 // un gasto no se desliza y elimina el aviso (también con el borrado fallando).
