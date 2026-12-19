@@ -19,9 +19,13 @@ import { normalizarMonto } from '../src/finanzas.ts'
 import {
   antesDelPrimerCorte,
   AYUDA_ANTES_DEL_PRIMER_CORTE,
+  crearGasto,
   formularioDeGasto,
   filaGastoManual,
   limiteDelGasto,
+  reescrituraTrasReintento,
+  SIN_PERMISO_CREAR,
+  textoGastoAnotado,
 } from '../src/gastoManual.ts'
 import {
   aPagarEstimado,
@@ -452,6 +456,109 @@ test('filaGastoManual al editar conserva la hora de captura y lo demás del payl
   const borrada = filaGastoManual('g-e', { ...d, cuentaId: 'mp' }, [], '2026-12-20T18:00:00.000Z', previo)
   assert.deepEqual(JSON.parse(borrada.payload).manual.banco, 'Mercado Pago')
   assert.throws(() => filaGastoManual('g-e', { ...d, cuentaId: 'otra' }, [], '2026-12-20T18:00:00.000Z', previo), /Elige con qué pagaste/)
+})
+
+// Una fila de Appwrite falsa (como la que devuelve createRow/getRow) leída como aviso.
+const avisoDe = (id, fila) => ({ id, month: fila.month, fecha: fila.fecha, fuente: fila.fuente, estado: fila.estado, payload: JSON.parse(fila.payload) })
+
+// Un Appwrite falso en memoria para `crearGasto`: `perdida` hace que la primera
+// escritura se guarde pero su respuesta se pierda; `offline` hace fallar la lectura.
+function appwriteFalso({ perdida = 0, offline = 0 } = {}) {
+  const filas = new Map()
+  const llamadas = []
+  return {
+    filas,
+    llamadas,
+    pasos: (id) => ({
+      crear: async (fila) => {
+        llamadas.push('crear')
+        if (filas.has(id)) throw Object.assign(new Error('Document already exists'), { code: 409 })
+        filas.set(id, avisoDe(id, fila))
+        if (perdida-- > 0) throw new Error('Network request failed')
+        return filas.get(id)
+      },
+      leer: async () => {
+        llamadas.push('leer')
+        if (offline-- > 0) throw new Error('Network request failed')
+        return filas.get(id) ?? null
+      },
+      reescribir: async (cambio) => {
+        llamadas.push('reescribir')
+        const previa = filas.get(id)
+        filas.set(id, { ...previa, month: cambio.month, fecha: cambio.fecha, payload: JSON.parse(cambio.payload) })
+        return filas.get(id)
+      },
+      sinPermiso: (err) => err?.code === 401,
+    }),
+  }
+}
+
+test('crearGasto: un reintento con otros datos reescribe lo guardado y el aviso dice lo guardado', async () => {
+  const cuentas = [mp()]
+  const primero = { monto: '1,250.00', comercio: 'Tienda Demo', categoria: '', cuentaId: 'mp', fecha: '2026-12-18' }
+  const falso = appwriteFalso({ perdida: 1, offline: 1 })
+  // 1. Se escribe, pero la respuesta y la lectura se pierden: el diálogo muestra el error.
+  await assert.rejects(crearGasto('g-r', primero, cuentas, CAPTURADO, falso.pasos('g-r')), /Network request failed/)
+  assert.equal(falso.filas.get('g-r').payload.manual.monto, '1250.00')
+  // 2. El dueño corrige el monto y reintenta: 409, la fila guardada es la vieja y se reescribe.
+  const corregido = { ...primero, monto: '1,520.00', fecha: '2026-12-17', nota: 'Corregido' }
+  const otraHora = '2026-12-18T19:30:00.000Z'
+  const guardado = await crearGasto('g-r', corregido, cuentas, otraHora, falso.pasos('g-r'))
+  assert.deepEqual(falso.llamadas, ['crear', 'leer', 'crear', 'leer', 'reescribir'])
+  const fila = falso.filas.get('g-r')
+  assert.equal(fila.payload.manual.monto, '1520.00')
+  assert.equal(fila.payload.manual.nota, 'Corregido')
+  assert.deepEqual([fila.fecha, fila.month], ['2026-12-17', '2026-12'])
+  // Conserva la hora de captura del primer intento; otra fecha: sin recibido.
+  assert.equal(fila.payload.manual.capturado, CAPTURADO)
+  assert.equal(fila.payload.recibido, '')
+  assert.deepEqual(guardado, fila)
+  assert.equal(leerAviso(guardado).monto, 1520000000n)
+  assert.equal(textoGastoAnotado(guardado), 'Gasto anotado: $1,520.00 MXN en Tienda Demo.')
+})
+
+test('crearGasto: un reintento con los mismos datos no reescribe', async () => {
+  const cuentas = [mp()]
+  const d = { monto: '$1,250.00', comercio: ' Tienda Demo ', categoria: 'Compras en línea', cuentaId: 'mp', fecha: '2026-12-18', nota: 'N' }
+  const falso = appwriteFalso({ perdida: 1 })
+  // Respuesta perdida, pero la lectura la encuentra: cuenta como guardado, sin reescribir.
+  const guardado = await crearGasto('g-s', d, cuentas, CAPTURADO, falso.pasos('g-s'))
+  assert.deepEqual(falso.llamadas, ['crear', 'leer'])
+  assert.equal(guardado.payload.manual.monto, '1250.00')
+  // Un 409 con los mismos datos (aunque el formato del monto o la hora cambien) tampoco reescribe.
+  const otra = await crearGasto('g-s', { ...d, monto: '1250.00' }, cuentas, '2026-12-18T20:00:00.000Z', falso.pasos('g-s'))
+  assert.deepEqual(falso.llamadas, ['crear', 'leer', 'crear', 'leer'])
+  assert.deepEqual(otra, guardado)
+  assert.equal(reescrituraTrasReintento(guardado, d, cuentas, '2026-12-18T20:00:00.000Z'), null)
+  // Cambia solo la cuenta o la categoría: también se reescribe.
+  const cambio = reescrituraTrasReintento(guardado, { ...d, categoria: 'Comida' }, cuentas, CAPTURADO)
+  assert.equal(JSON.parse(cambio.payload).manual.categoria, 'Comida')
+})
+
+test('crearGasto: sin permiso lo dice; sin fila guardada devuelve el error original', async () => {
+  const cuentas = [mp()]
+  const d = { monto: '10', comercio: 'X', categoria: '', cuentaId: 'mp', fecha: '2026-12-18' }
+  const base = appwriteFalso().pasos('g-p')
+  await assert.rejects(
+    crearGasto('g-p', d, cuentas, CAPTURADO, { ...base, crear: async () => { throw Object.assign(new Error('x'), { code: 401 }) } }),
+    (e) => e.message === SIN_PERMISO_CREAR,
+  )
+  await assert.rejects(
+    crearGasto('g-p', d, cuentas, CAPTURADO, { ...base, crear: async () => { throw new Error('Sin red') } }),
+    /Sin red/,
+  )
+  // Un dato inválido no llega a escribir.
+  const falso = appwriteFalso()
+  await assert.rejects(crearGasto('g-p', { ...d, monto: '0' }, cuentas, CAPTURADO, falso.pasos('g-p')), /mayor que 0/)
+  assert.deepEqual(falso.llamadas, [])
+})
+
+test('textoGastoAnotado: con lo guardado; null si no es un gasto a mano legible', () => {
+  assert.equal(textoGastoAnotado(avisoManual({})), 'Gasto anotado: $1,250.00 MXN en Tienda Demo.')
+  const danado = avisoManual({})
+  danado.payload.manual.monto = 'mucho'
+  assert.equal(textoGastoAnotado(danado), null)
+  assert.equal(textoGastoAnotado({ ...avisoManual({}), fuente: 'nu', payload: { ...avisoManual({}).payload, manual: undefined } }), null)
 })
 
 test('formularioDeGasto: lo guardado para prellenar el diálogo', () => {

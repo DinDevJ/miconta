@@ -11,8 +11,8 @@ const opcion = (c: Cuenta) => c.nombre + (c.terminacion ? ' · ••' + c.termi
 
 // «Agregar gasto»: anota a mano un gasto del que el banco no avisó (Mercado
 // Pago no avisa sus compras con tarjeta, por ejemplo). Con `gasto`, es el
-// detalle de uno ya anotado: se corrige o se elimina. `guardado` recibe lo que
-// quedó guardado (null si se eliminó). El id de la fila se pide una vez al
+// detalle de uno ya anotado: se corrige o se elimina. `guardado` recibe la fila
+// como quedó guardada (null si se eliminó). El id de la fila se pide una vez al
 // abrir: un reintento o un doble clic no crean dos filas.
 export function GastoDialog({
   cuentas,
@@ -23,7 +23,7 @@ export function GastoDialog({
   cuentas: Cuenta[]
   gasto?: Aviso
   close: () => void
-  guardado: (d: DatosGasto | null) => void
+  guardado: (a: Aviso | null) => void
 }) {
   const [id] = useState(() => gasto?.id ?? nuevoIdGasto())
   const [hoy] = useState(() => enMexico(new Date().toISOString())?.fecha ?? today())
@@ -54,7 +54,7 @@ export function GastoDialog({
   const limite = elegida ? limiteDelGasto(elegida, d.fecha) : null
   const antes = elegida ? antesDelPrimerCorte(elegida, d.fecha) : false
 
-  async function correr(accion: () => Promise<DatosGasto | null>) {
+  async function correr(accion: () => Promise<Aviso | null>) {
     if (ocupado.current) return
     ocupado.current = true
     setBusy(true)
@@ -70,11 +70,7 @@ export function GastoDialog({
   }
   function guardar(e: FormEvent) {
     e.preventDefault()
-    void correr(async () => {
-      if (gasto) await editarGastoManual(gasto, d, cuentas)
-      else await crearGastoManual(id, d, cuentas)
-      return d
-    })
+    void correr(() => (gasto ? editarGastoManual(gasto, d, cuentas) : crearGastoManual(id, d, cuentas)))
   }
   function eliminar() {
     if (!gasto || !confirm('¿Eliminar este gasto anotado a mano? No se puede deshacer.')) return

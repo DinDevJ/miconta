@@ -2,6 +2,7 @@
 // o reescribe el navegador. Puro y probado; la escritura vive en api.ts
 // (`crearGastoManual`, `editarGastoManual`).
 import { bancoDeCuenta, type Cuenta } from './finanzas.ts'
+import { money, units } from './model.ts'
 import {
   CATEGORIAS,
   enMexico,
@@ -100,6 +101,93 @@ export function filaGastoManual(
     estado: 'revisado',
     payload: JSON.stringify({ ...base, recibido, manual }),
   }
+}
+
+// Las columnas que se reescriben de un gasto ya guardado.
+export type CambioGasto = Pick<FilaGasto, 'month' | 'fecha' | 'payload'>
+
+// JSON con las llaves ordenadas, para comparar payloads sin depender del orden.
+function canonico(v: unknown): string {
+  if (Array.isArray(v)) return '[' + v.map(canonico).join(',') + ']'
+  if (v && typeof v === 'object')
+    return (
+      '{' +
+      Object.keys(v)
+        .sort()
+        .map((k) => JSON.stringify(k) + ':' + canonico((v as Record<string, unknown>)[k]))
+        .join(',') +
+      '}'
+    )
+  return JSON.stringify(v) ?? 'null'
+}
+
+// Tras un reintento de crear (409, o la fila hallada después de un error), lo
+// guardado puede ser de un intento anterior con otros datos: el dueño pudo
+// corregir el formulario después de un error ambiguo. Devuelve las columnas a
+// reescribir con `d` (conserva la hora de captura guardada), o null si lo
+// guardado ya es `d`.
+export function reescrituraTrasReintento(
+  guardado: Aviso,
+  d: DatosGasto,
+  cuentas: Cuenta[],
+  ahora: string,
+): CambioGasto | null {
+  const fila = filaGastoManual(guardado.id, d, cuentas, ahora, guardado.payload)
+  const igual =
+    fila.month === guardado.month &&
+    fila.fecha === guardado.fecha &&
+    canonico(JSON.parse(fila.payload)) === canonico(guardado.payload)
+  return igual ? null : { month: fila.month, fecha: fila.fecha, payload: fila.payload }
+}
+
+// La entrada y salida de `crearGasto` (en api.ts, Appwrite).
+export type PasosGasto = {
+  // Crea la fila con los permisos del dueño.
+  crear: (fila: FilaGasto) => Promise<Aviso>
+  // La fila guardada con ese id, o null si no existe.
+  leer: () => Promise<Aviso | null>
+  // Reescribe month, fecha y payload de la fila guardada.
+  reescribir: (cambio: CambioGasto) => Promise<Aviso>
+  // El error es por falta de permiso de crear en la tabla.
+  sinPermiso: (err: unknown) => boolean
+}
+
+export const SIN_PERMISO_CREAR =
+  'No pude guardar: falta dar permiso de crear en la tabla movimientos (ver la guía del paso 5).'
+
+// Crea el gasto anotado a mano `id` con `d`. Un error tras el que la fila sí
+// quedó guardada (409 o respuesta perdida) cuenta como guardado, pero si lo
+// guardado es de un intento anterior con otros datos, se reescribe con `d`:
+// lo que se devuelve es siempre lo que quedó guardado. Sin permiso de crear en
+// la tabla, lo dice en español.
+export async function crearGasto(
+  id: string,
+  d: DatosGasto,
+  cuentas: Cuenta[],
+  ahora: string,
+  pasos: PasosGasto,
+): Promise<Aviso> {
+  const fila = filaGastoManual(id, d, cuentas, ahora)
+  try {
+    return await pasos.crear(fila)
+  } catch (err) {
+    if (pasos.sinPermiso(err)) throw new Error(SIN_PERMISO_CREAR)
+    // Una respuesta perdida puede seguir a una escritura que sí se hizo.
+    const guardado = await pasos.leer().catch(() => null)
+    if (!guardado) throw err
+    const cambio = reescrituraTrasReintento(guardado, d, cuentas, ahora)
+    return cambio ? pasos.reescribir(cambio) : guardado
+  }
+}
+
+// El aviso «Gasto anotado: $X MXN en <comercio>.» con lo que quedó guardado.
+// null si el aviso no trae un gasto a mano legible.
+export function textoGastoAnotado(a: Aviso): string | null {
+  const g = esManual(a) ? a.payload.manual : undefined
+  if (!g || typeof g !== 'object' || typeof g.monto !== 'string' || typeof g.comercio !== 'string') return null
+  const monto = normalizarMonto(g.monto)
+  if (!/^\d+(\.\d{1,2})?$/.test(monto)) return null
+  return `Gasto anotado: ${money(units(monto), 'MXN')} en ${g.comercio.trim()}.`
 }
 
 // Lo guardado de un gasto anotado a mano, para prellenar el diálogo al editar

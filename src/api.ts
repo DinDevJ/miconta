@@ -33,7 +33,7 @@ import { paymentDefaults, paymentPatch, recoveredPayment } from './cierre'
 import { readSettings, type Settings } from './settings'
 import { prefsConFinanzas, type Cuenta, type Finanzas } from './finanzas'
 import { avisoDeFila, compararMovimientos, enMexico, filaDelDueno, leerPayload, prefsConReglas, type Aviso, type Correccion, type RespuestaCajita, type Regla } from './movimientos'
-import { filaGastoManual, type DatosGasto } from './gastoManual'
+import { crearGasto, filaGastoManual, type DatosGasto } from './gastoManual'
 import { importZip, zipInvoice, type ZipSummary } from './masivo'
 import { leerPush, prefsConPush, type PushPrefs, type Suscripcion } from './push'
 import {
@@ -763,8 +763,6 @@ export async function borrarMovimiento(id: string): Promise<void> {
 // no creen dos filas.
 export const nuevoIdGasto = (): string => ID.unique()
 
-const SIN_PERMISO_CREAR =
-  'No pude guardar: falta dar permiso de crear en la tabla movimientos (ver la guía del paso 5).'
 const sinPermiso = (err: unknown) =>
   err instanceof AppwriteException && (err.code === 401 || err.type === 'user_unauthorized')
 
@@ -778,24 +776,26 @@ async function filaGuardada(id: string): Promise<Aviso | null> {
   }
 }
 
+const avisoGuardado = (row: Parameters<typeof avisoDeFila>[0]): Aviso => {
+  const aviso = avisoDeFila(row)
+  if (!aviso) throw new Error('No pude leer el gasto tras guardarlo.')
+  return aviso
+}
+
 // Crea el gasto anotado a mano `id` (de `nuevoIdGasto`) con los permisos del
-// dueño. Un 409, o un error tras el que la fila sí quedó guardada, cuenta como
-// guardado. Sin permiso de crear en la tabla, lo dice en español.
+// dueño (`crearGasto`): un 409, o un error tras el que la fila sí quedó
+// guardada, cuenta como guardado, y si lo guardado es de un intento anterior
+// con otros datos se reescribe con `d`. Devuelve lo que quedó guardado.
 export async function crearGastoManual(id: string, d: DatosGasto, cuentas: Cuenta[]): Promise<Aviso> {
-  const data = filaGastoManual(id, d, cuentas, new Date().toISOString())
-  const userId = await idUsuario()
-  try {
-    const row = await db.createRow({ ...movimientosTable, rowId: id, permissions: ownerPermissions(userId), data })
-    const aviso = avisoDeFila(row)
-    if (!aviso) throw new Error('No pude leer el gasto tras guardarlo.')
-    return aviso
-  } catch (err) {
-    if (sinPermiso(err)) throw new Error(SIN_PERMISO_CREAR)
-    // Una respuesta perdida puede seguir a una escritura que sí se hizo.
-    const guardado = await filaGuardada(id).catch(() => null)
-    if (guardado) return guardado
-    throw err
-  }
+  return crearGasto(id, d, cuentas, new Date().toISOString(), {
+    crear: async (data) => {
+      const userId = await idUsuario()
+      return avisoGuardado(await db.createRow({ ...movimientosTable, rowId: id, permissions: ownerPermissions(userId), data }))
+    },
+    leer: () => filaGuardada(id),
+    reescribir: async (data) => avisoGuardado(await db.updateRow({ ...movimientosTable, rowId: id, data })),
+    sinPermiso,
+  })
 }
 
 // Reescribe un gasto anotado a mano: monto, comercio, categoría, cuenta, fecha

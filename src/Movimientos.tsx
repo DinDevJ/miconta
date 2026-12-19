@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, PenLine, Plus, Smartphone, Trash2 } from 'lu
 import { borrarMovimiento, corregirMovimiento, saveReglas } from './api'
 import { fullDate } from './inicio'
 import { Modal } from './ImportDialog'
-import { message, money, monthLabel, today, units } from './model'
+import { message, money, monthLabel, today } from './model'
 import {
   CATEGORIAS,
   correccionDe,
@@ -21,9 +21,9 @@ import {
   type TipoMov,
 } from './movimientos'
 import type { Settings } from './settings'
-import { bancoDeCuenta, normalizarMonto, type Cuenta } from './finanzas'
+import { bancoDeCuenta, type Cuenta } from './finanzas'
 import { GastoDialog } from './GastoDialog'
-import type { DatosGasto } from './gastoManual'
+import { textoGastoAnotado } from './gastoManual'
 import { cajitasNu } from './cajitas'
 import { RespuestaCajita } from './PendientesCajita'
 import { bancoDeFuente, cuentaDelMovimiento, pagosDeTarjeta } from './tarjetas'
@@ -453,17 +453,15 @@ export function Movimientos({
   // «Pagaste con» ofrece tarjetas y cuentas (los apartados no).
   const puedeAnotar = cuentas.some((c) => c.tipo === 'tarjeta' || c.tipo === 'cuenta')
   // Tras anotar o corregir un gasto a mano: su mes queda a la vista.
-  const trasGasto = (d: DatosGasto | null, nuevo: boolean) => {
+  // El aviso «Gasto anotado» sale de la fila guardada, no del formulario.
+  const trasGasto = (a: Aviso | null, nuevo: boolean) => {
     setAgregando(false)
     setAbierto(null)
-    if (d) setMes(d.fecha.slice(0, 7))
+    if (a) setMes(a.fecha.slice(0, 7))
     trasCambio()
     // El aviso «Gasto anotado» se ve solo en el mes del gasto.
-    setAnotado(
-      d && nuevo
-        ? { mes: d.fecha.slice(0, 7), texto: `Gasto anotado: ${money(units(normalizarMonto(d.monto)), 'MXN')} en ${d.comercio.trim()}.` }
-        : null,
-    )
+    const texto = a && nuevo ? textoGastoAnotado(a) : null
+    setAnotado(a && texto ? { mes: a.fecha.slice(0, 7), texto } : null)
   }
   return (
     <section className="card fin-wide" aria-labelledby="fin-movimientos">
