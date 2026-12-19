@@ -32,6 +32,7 @@ import { createRequire } from 'node:module'
 import { acuses, avisos, filas, preferencias, usuario } from './datos.mjs'
 import { SEMANAS_PASADAS, semanasFuturas } from '../../src/calendario.ts'
 import { dueMonth } from '../../src/inicio.ts'
+import { antesDelPrimerCorte, AYUDA_ANTES_DEL_PRIMER_CORTE, limiteDelGasto } from '../../src/gastoManual.ts'
 
 // Playwright viene preinstalado (NODE_PATH); ESM no lo resuelve, CommonJS sí.
 const { chromium } = createRequire(import.meta.url)('playwright')
@@ -1003,6 +1004,14 @@ async function revisarGastoManual(page, estado, salida, tema, tam, problemas) {
   const conChip = (texto) =>
     seccion.locator('.mov-row').filter({ hasText: texto }).filter({ has: page.locator('.chip', { hasText: 'Anotado a mano' }) })
   try {
+    // Lo que se espera sale de la fila sembrada y de la tarjeta, no del día del
+    // calendario: lleva hora solo si se anotó el mismo día (en México) que su
+    // fecha, y «Por pagar» la suma solo si es del primer periodo de la tarjeta.
+    const enMx = (ms) => new Date(ms - 6 * 3600_000).toISOString().slice(0, 10)
+    const filaSembrada = avisos(hoy).find((r) => r.$id === 'gasto-manual-demo')
+    const fechaSembrada = filaSembrada.fecha
+    const conHora = enMx(Date.parse(JSON.parse(filaSembrada.payload).manual.capturado)) === fechaSembrada
+    const mpDemo = preferencias(hoy).finanzas.cuentas.find((c) => c.id === 'tarjeta-mp-demo')
     await abrir(page, 'finanzas')
     const sembrada = conChip('Tienda en línea Demo').first()
     await sembrada.waitFor({ timeout: 8000 })
@@ -1010,12 +1019,13 @@ async function revisarGastoManual(page, estado, salida, tema, tam, problemas) {
     if (!fila.includes('Mercado Pago Demo')) problemas.push('la fila del gasto anotado a mano no dice la tarjeta elegida: ' + fila)
     if (/\bOtro\b/.test(fila)) problemas.push('la fila del gasto anotado a mano dice «Otro»: ' + fila)
     if (!(await sembrada.locator('.banco-insignia[data-banco="mp"]').count())) problemas.push('la fila del gasto anotado a mano no lleva la insignia de Mercado Pago')
-    if (await sembrada.locator('.mov-hora').count()) problemas.push('el gasto anotado otro día muestra la hora de captura')
+    const horas = await sembrada.locator('.mov-hora').count()
+    if (!conHora && horas) problemas.push('el gasto anotado otro día muestra la hora de captura')
+    if (conHora && !horas) problemas.push('el gasto anotado el mismo día no muestra la hora de captura')
     await sembrada.scrollIntoViewIfNeeded()
     await sembrada.screenshot({ path: captura('fila') })
 
     // En el calendario, su día lista el gasto con la tarjeta elegida y «(a mano)».
-    const fechaSembrada = avisos(hoy).find((r) => r.$id === 'gasto-manual-demo').fecha
     const etiqueta = new Date(fechaSembrada + 'T12:00:00Z').toLocaleDateString('es-MX', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
     const cal = page.locator('section[aria-labelledby="fin-calendario"]')
     await cal.locator(`td[role="gridcell"][aria-label*="${etiqueta}"]`).first().click({ timeout: 5000 })
@@ -1050,7 +1060,12 @@ async function revisarGastoManual(page, estado, salida, tema, tam, problemas) {
     if (categoria !== 'Compras en línea') problemas.push(`la categoría no se sugirió por el comercio: «${categoria}»`)
     await dialogo.getByLabel('Pagaste con').selectOption('tarjeta-mp-demo')
     const ayuda = (await dialogo.innerText()).replace(/\s+/g, ' ')
-    if (!/Entra en lo que pagas el \d{1,2} de [a-z]+ de \d{4}\./.test(ayuda)) problemas.push('el diálogo no dice en qué pago de la tarjeta entra el gasto: ' + ayuda)
+    // Antes del día 8, un gasto de hoy es de antes del primer corte de Mercado Pago Demo.
+    if (antesDelPrimerCorte(mpDemo, hoyMx)) {
+      if (!ayuda.includes(AYUDA_ANTES_DEL_PRIMER_CORTE)) problemas.push('el diálogo no dice que el gasto es de antes del primer corte: ' + ayuda)
+      if (ayuda.includes('Entra en lo que pagas el')) problemas.push('el diálogo promete un pago que no suma el gasto: ' + ayuda)
+    } else if (!/Entra en lo que pagas el \d{1,2} de [a-z]+ de \d{4}\./.test(ayuda) || limiteDelGasto(mpDemo, hoyMx) === null)
+      problemas.push('el diálogo no dice en qué pago de la tarjeta entra el gasto: ' + ayuda)
     await page.waitForTimeout(200)
     await page.screenshot({ path: captura('') })
     const antes = estado.postsMovimientos
@@ -1098,12 +1113,14 @@ async function revisarGastoManual(page, estado, salida, tema, tam, problemas) {
     await pago.getByRole('button', { name: 'Quitar lo anotado' }).click()
     await pago.waitFor({ state: 'hidden', timeout: 5000 })
     // El periodo del primer corte empieza el día 8 del mes: antes, los gastos de hoy aún no entran.
-    if (+hoyMx.slice(8, 10) >= 8) {
+    if (!antesDelPrimerCorte(mpDemo, hoyMx)) {
       const ok = await mp.filter({ hasText: 'Solo lo que anotaste a mano; puede faltar algo.' }).waitFor({ timeout: 5000 }).then(() => true, () => false)
       const texto = (await mp.innerText()).replace(/\s+/g, ' ')
       if (!ok) problemas.push('sin lo anotado, Mercado Pago Demo no dice «Solo lo que anotaste a mano»: ' + texto)
-      // El sembrado ($640.00) y el recién anotado ($1,300.00), ambos del periodo.
-      if (!texto.includes('Pagar ~$1,940.00')) problemas.push('Mercado Pago Demo no suma sus gastos anotados a mano ($1,940.00): ' + texto)
+      // El recién anotado ($1,300.00) y el sembrado ($640.00) si es del periodo
+      // (desde el día 8; el día 8 el sembrado es del 7 y no entra).
+      const esperado = antesDelPrimerCorte(mpDemo, fechaSembrada) ? '$1,300.00' : '$1,940.00'
+      if (!texto.includes('Pagar ~' + esperado)) problemas.push(`Mercado Pago Demo no suma sus gastos anotados a mano (${esperado}): ` + texto)
       if (!(await mp.locator('.chip', { hasText: /^estimado$/ }).count())) problemas.push('Mercado Pago Demo con gastos a mano no lleva el chip «estimado»')
       if (texto.includes('Sin monto:')) problemas.push('Mercado Pago Demo con gastos a mano sigue diciendo «Sin monto»')
     }

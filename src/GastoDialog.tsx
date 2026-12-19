@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { borrarMovimiento, crearGastoManual, editarGastoManual, nuevoIdGasto } from './api'
 import type { Cuenta } from './finanzas'
-import { formularioDeGasto, limiteDelGasto, type DatosGasto } from './gastoManual'
+import { antesDelPrimerCorte, AYUDA_ANTES_DEL_PRIMER_CORTE, formularioDeGasto, limiteDelGasto, type DatosGasto } from './gastoManual'
 import { Modal } from './ImportDialog'
 import { fullDate } from './inicio'
 import { message, today } from './model'
@@ -52,6 +52,7 @@ export function GastoDialog({
   const borrada = d.cuentaId !== '' && !cuentas.some((c) => c.id === d.cuentaId)
   const elegida = cuentas.find((c) => c.id === d.cuentaId)
   const limite = elegida ? limiteDelGasto(elegida, d.fecha) : null
+  const antes = elegida ? antesDelPrimerCorte(elegida, d.fecha) : false
 
   async function correr(accion: () => Promise<DatosGasto | null>) {
     if (ocupado.current) return
@@ -146,6 +147,7 @@ export function GastoDialog({
               )}
             </select>
             {limite && <small className="help">Entra en lo que pagas el {fullDate(limite)}.</small>}
+            {antes && <small className="help">{AYUDA_ANTES_DEL_PRIMER_CORTE}</small>}
             {borrada && <small className="help">Esa cuenta ya no está en Finanzas; elige otra o déjala así.</small>}
           </label>
           <div className="two">

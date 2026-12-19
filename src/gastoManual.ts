@@ -124,12 +124,25 @@ const FECHA = /^\d{4}-\d{2}-\d{2}$/
 
 // La fecha límite del pago en que entra un gasto del día `fecha` con la tarjeta
 // `t` (para «Entra en lo que pagas el …» del diálogo): la del periodo que
-// contiene esa fecha; antes del primer corte de una tarjeta nueva, la del
-// primer corte. null si no es tarjeta, le falta día de corte o de pago, o la
-// fecha no es AAAA-MM-DD.
+// contiene esa fecha, el mismo que suman `aPagarEstimado`/`proximosPagos`.
+// null si no es tarjeta, le falta día de corte o de pago, la fecha no es
+// AAAA-MM-DD o el gasto es de antes del primer corte de una tarjeta nueva
+// (`antesDelPrimerCorte`): ese periodo no se paga en miconta.
 export function limiteDelGasto(t: Cuenta, fecha: string): string | null {
-  if (t.tipo !== 'tarjeta' || t.corte === undefined || t.limite === undefined || !FECHA.test(fecha)) return null
-  const primero = fechaPrimerCorte(t)
-  const corte = corteQueContiene(t.corte, fecha)
-  return limiteDelCorte(t, primero !== null && corte < primero ? primero : corte)
+  if (!conCorte(t, fecha) || antesDelPrimerCorte(t, fecha)) return null
+  return limiteDelCorte(t, corteQueContiene(t.corte!, fecha))
 }
+
+// Un gasto de una tarjeta nueva cuyo periodo cierra antes de su primer corte
+// (`primerCorte`): `periodoPorPagar` empieza en el periodo del primer corte, así
+// que ningún «Por pagar» lo suma. false si no es tarjeta con corte y límite.
+export function antesDelPrimerCorte(t: Cuenta, fecha: string): boolean {
+  if (!conCorte(t, fecha)) return false
+  const primero = fechaPrimerCorte(t)
+  return primero !== null && corteQueContiene(t.corte!, fecha) < primero
+}
+
+export const AYUDA_ANTES_DEL_PRIMER_CORTE = 'Es de antes de tu primer corte: no entra en los pagos que sigo.'
+
+const conCorte = (t: Cuenta, fecha: string) =>
+  t.tipo === 'tarjeta' && t.corte !== undefined && t.limite !== undefined && FECHA.test(fecha)

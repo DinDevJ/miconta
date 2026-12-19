@@ -309,13 +309,17 @@ export function avisos(hoy = new Date()) {
   cajita(actual, Math.max(2, diaHoy), 'Agregaste dinero a tu cajita', null)
   cajita(anterior, 8, 'Retiraste dinero de tu cajita', { monto: '300.00', cuentaId: 'cajita-demo' })
   // Un gasto anotado a mano («Agregar gasto») con la tarjeta de Mercado Pago
-  // Demo, que no avisa sus compras: el día anterior a hoy (o hoy, si es el 1 o
-  // el 2), anotado hoy. Como la fecha no es la de la captura, no lleva hora
-  // (`recibido` vacío). Lo crea el navegador con los permisos del dueño.
+  // Demo, que no avisa sus compras. Se anota ahora; las fechas van en hora de
+  // México (UTC−6), como la app. Su fecha es ayer, así que no lleva hora
+  // (`recibido` vacío); el día 1 no hay «ayer» en el mes y cae hoy, con hora.
+  // capturas.mjs deduce de la fila qué esperar (hora y si entra en el primer
+  // periodo de la tarjeta). Lo crea el navegador con los permisos del dueño.
   {
-    const dia = Math.min(diaHoy, Math.max(2, diaHoy - 1))
-    const fecha = `${actual}-${pad(dia)}`
-    const capturado = `${actual}-${pad(diaHoy)}T18:30:00.000Z`
+    const enMx = (ms) => new Date(ms - 6 * 3600_000).toISOString().slice(0, 10)
+    const hoyMx = enMx(hoy.getTime())
+    const ayerMx = enMx(hoy.getTime() - 86_400_000)
+    const fecha = ayerMx.startsWith(actual) ? ayerMx : hoyMx.startsWith(actual) ? hoyMx : `${actual}-01`
+    const capturado = hoy.toISOString()
     filas.push({
       $id: 'gasto-manual-demo',
       $permissions: permisosDueno,
@@ -330,7 +334,7 @@ export function avisos(hoy = new Date()) {
         tipoMensaje: 'manual',
         fuente: 'manual',
         fuenteNombre: 'Anotado a mano',
-        recibido: dia === diaHoy ? capturado : '',
+        recibido: fecha === hoyMx ? capturado : '',
         titulo: '',
         texto: '',
         manual: {

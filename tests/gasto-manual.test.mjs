@@ -16,9 +16,16 @@ import {
   ultimoAvisoPorBanco,
 } from '../src/movimientos.ts'
 import { normalizarMonto } from '../src/finanzas.ts'
-import { formularioDeGasto, filaGastoManual, limiteDelGasto } from '../src/gastoManual.ts'
+import {
+  antesDelPrimerCorte,
+  AYUDA_ANTES_DEL_PRIMER_CORTE,
+  formularioDeGasto,
+  filaGastoManual,
+  limiteDelGasto,
+} from '../src/gastoManual.ts'
 import {
   aPagarEstimado,
+  corteQueContiene,
   cuentaDelMovimiento,
   esDeLaTarjeta,
   porPagarPorMes,
@@ -535,10 +542,80 @@ test('limiteDelGasto: el pago del periodo que contiene la fecha del gasto', () =
   assert.equal(limiteDelGasto(t, '2026-12-08'), '2027-01-18')
   // Corte 13, límite 3: se paga el mes siguiente al corte.
   assert.equal(limiteDelGasto({ ...t, corte: 13, limite: 3 }, '2026-12-01'), '2027-01-03')
-  // Antes del primer corte de una tarjeta nueva, el pago del primer corte.
-  assert.equal(limiteDelGasto({ ...t, primerCorte: '2027-01' }, '2026-11-20'), '2027-01-18')
+  // Tarjeta nueva (primer corte el 7 de enero): su primer periodo va del 8 de
+  // diciembre al 7 de enero; lo de antes no entra en ningún pago.
+  const nueva = { ...t, primerCorte: '2027-01' }
+  assert.equal(limiteDelGasto(nueva, '2026-11-20'), null)
+  assert.equal(limiteDelGasto(nueva, '2026-12-07'), null)
+  assert.equal(limiteDelGasto(nueva, '2026-12-08'), '2027-01-18')
+  assert.equal(limiteDelGasto(nueva, '2027-01-07'), '2027-01-18')
+  assert.equal(antesDelPrimerCorte(nueva, '2026-12-07'), true)
+  assert.equal(antesDelPrimerCorte(nueva, '2026-12-08'), false)
+  assert.equal(antesDelPrimerCorte(t, '2026-11-20'), false)
   // Sin corte o límite, una cuenta o una fecha inválida: nada que decir.
   assert.equal(limiteDelGasto({ ...t, corte: undefined }, '2026-12-01'), null)
   assert.equal(limiteDelGasto({ ...t, tipo: 'cuenta' }, '2026-12-01'), null)
   assert.equal(limiteDelGasto(t, ''), null)
+  assert.equal(antesDelPrimerCorte({ ...nueva, corte: undefined }, '2026-11-20'), false)
+  assert.equal(antesDelPrimerCorte({ ...nueva, tipo: 'cuenta' }, '2026-11-20'), false)
+})
+
+test('limiteDelGasto dice el mismo pago que suma «Por pagar»; antes del primer corte, ninguno', () => {
+  // Mercado Pago nueva: corte 7, límite 18, primer corte en enero de 2027.
+  const t = mp({ primerCorte: '2027-01' })
+  // El caso de la revisión: hoy 5 de diciembre, gasto de hoy.
+  const hoy = '2026-12-05'
+  const g = manual({ fecha: hoy })
+  assert.equal(limiteDelGasto(t, hoy), null)
+  assert.equal(antesDelPrimerCorte(t, hoy), true)
+  assert.equal(aPagarEstimado(t, [g], hoy, true).manuales, 0)
+  const [p] = proximosPagos([t], [g], hoy)
+  assert.equal(p.soloManual, false)
+  assert.match(AYUDA_ANTES_DEL_PRIMER_CORTE, /antes de tu primer corte/)
+  // Cada día de noviembre a febrero: si el diálogo nombra un pago, el día de
+  // ese corte «Por pagar» es ese pago y suma el gasto; si no, nunca lo suma.
+  for (let d = Date.UTC(2026, 10, 1); d <= Date.UTC(2027, 1, 28); d += 86_400_000) {
+    const fecha = new Date(d).toISOString().slice(0, 10)
+    const gasto = manual({ fecha })
+    const limite = limiteDelGasto(t, fecha)
+    assert.equal(limite === null, antesDelPrimerCorte(t, fecha), fecha)
+    if (limite !== null) {
+      const r = aPagarEstimado(t, [gasto], corteQueContiene(7, fecha), true)
+      assert.equal(r.periodo.fechaLimite, limite, fecha)
+      assert.equal(r.manuales, 1, fecha)
+      assert.equal(r.monto, 1250n * M, fecha)
+    } else {
+      for (const dia of [fecha, '2027-01-07', '2027-01-18'])
+        assert.equal(aPagarEstimado(t, [gasto], dia < fecha ? fecha : dia, true).manuales, 0, fecha + ' ' + dia)
+    }
+  }
+})
+
+test('arnés visual: el gasto sembrado no lleva hora salvo el día 1 y «Por pagar» de Mercado Pago Demo es el que revisa capturas.mjs', async () => {
+  const { avisos, preferencias } = await import('./visual/datos.mjs')
+  const enMx = (ms) => new Date(ms - 6 * 3600_000).toISOString().slice(0, 10)
+  // Cada día de un año, de madrugada (UTC, aún el día anterior en México) y a mediodía.
+  for (let d = Date.UTC(2026, 11, 1); d < Date.UTC(2027, 11, 1); d += 86_400_000) {
+    for (const hora of [3, 12]) {
+      const hoy = new Date(d + hora * 3600_000)
+      const hoyMx = enMx(hoy.getTime())
+      const r = avisos(hoy).find((x) => x.$id === 'gasto-manual-demo')
+      const pl = JSON.parse(r.payload)
+      const caso = `${hoy.toISOString()} → ${r.fecha}`
+      // Lleva hora solo si se anotó el día de su fecha (en México), y eso solo el día 1.
+      const conHora = enMx(Date.parse(pl.manual.capturado)) === r.fecha
+      assert.equal(pl.recibido !== '', conHora, caso)
+      if (hoyMx.slice(0, 7) === r.month) assert.equal(conHora, hoyMx.endsWith('-01'), caso)
+      assert.ok(r.fecha.startsWith(r.month), caso)
+      // La cuenta de capturas.mjs: sin lo anotado para el corte, lo recién
+      // anotado hoy ($1,300.00) y el sembrado ($640.00) si es del periodo.
+      const mpDemo = preferencias(hoy).finanzas.cuentas.find((c) => c.id === 'tarjeta-mp-demo')
+      if (hoyMx.slice(0, 7) !== r.month || antesDelPrimerCorte(mpDemo, hoyMx)) continue
+      const { pagosCapturados: _, ...sinAnotado } = mpDemo
+      const nuevo = { ...r, id: 'nuevo', fecha: hoyMx, payload: { ...pl, recibido: '', manual: { ...pl.manual, monto: '1300.00' } } }
+      const movs = [leerAviso({ ...r, id: r.$id, payload: pl }), leerAviso(nuevo)]
+      const esperado = antesDelPrimerCorte(mpDemo, r.fecha) ? 1300n * M : 1940n * M
+      assert.equal(aPagarEstimado(sinAnotado, movs, hoyMx, true).monto, esperado, caso)
+    }
+  }
 })
