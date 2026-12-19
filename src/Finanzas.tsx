@@ -1,4 +1,15 @@
-import { lazy, Suspense, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import {
+  lazy,
+  memo,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react'
 import {
   CreditCard,
   Landmark,
@@ -13,6 +24,7 @@ import {
 import { BotonAgregarGasto, useAgregarGasto } from './AgregarGasto'
 import { loadSettings, saveFinanzas } from './api'
 import { refreshCierre } from './Cierre'
+import { crearCola } from './colaCambios'
 import { CHIP_ESTADO, cuandoPagar, DeboCard, fechaPago, SIN_AJUSTES, SIN_MONTO, SOLO_MANUAL } from './DeboCard'
 import { PendientesCajita } from './PendientesCajita'
 import { cajitasNu, enSuTope, pendientesCajita } from './cajitas'
@@ -970,9 +982,24 @@ function CalendarioCard({
 // «¿Vas para arriba?»: el flujo libre del negocio de los últimos 12 meses con
 // su tendencia. Usa las filas de `useFlujo` directamente, sin `conLibro`:
 // Finanzas no tiene las filas del libro.
-function VasParaArribaCard({ mes }: { mes: string }) {
+// `memo`: su único dato es `mes`; reordenar cuentas no la vuelve a calcular.
+const VasParaArribaCard = memo(function VasParaArribaCard({ mes }: { mes: string }) {
   const flujo = useFlujo(mes, 0)
-  const v = flujo.state === 'listo' ? vasParaArriba(flujo.rows, flujo.receipts, mes) : null
+  const listoFlujo = flujo.state === 'listo'
+  const v = useMemo(
+    () => (listoFlujo ? vasParaArriba(flujo.rows, flujo.receipts, mes) : null),
+    [listoFlujo, flujo.rows, flujo.receipts, mes],
+  )
+  const datos = useMemo(
+    () =>
+      v?.puntos.map((p) => ({
+        mes: p.mes,
+        libre: pesos(p.libre),
+        enCurso: p.enCurso,
+        tendencia: p.tendencia === null ? null : pesos(p.tendencia),
+      })) ?? [],
+    [v],
+  )
   const nota = v ? notaExcluidas(v.excluded) : null
   return (
     <section className="card fin-wide" aria-labelledby="fin-tendencia">
@@ -1000,14 +1027,7 @@ function VasParaArribaCard({ mes }: { mes: string }) {
             <p className="quiet">Con 3 meses cerrados verás hacia dónde va tu flujo libre.</p>
           )}
           <Suspense fallback={<div className="g-skel tall" />}>
-            <FlujoTendencia
-              data={v.puntos.map((p) => ({
-                mes: p.mes,
-                libre: pesos(p.libre),
-                enCurso: p.enCurso,
-                tendencia: p.tendencia === null ? null : pesos(p.tendencia),
-              }))}
-            />
+            <FlujoTendencia data={datos} />
           </Suspense>
           <p className="hint">La tendencia solo usa meses cerrados; el mes en curso no entra.</p>
           {nota && <p className="hint">{nota}</p>}
@@ -1015,7 +1035,7 @@ function VasParaArribaCard({ mes }: { mes: string }) {
       )}
     </section>
   )
-}
+})
 
 export function Finanzas({
   settings,
@@ -1039,8 +1059,29 @@ export function Finanzas({
     [pagoDe, setPagoDe] = useState<string | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
-  const r = resumen(finanzas, mes)
+  // Los cambios se guardan en cola, uno tras otro (`colaCambios.ts`): al
+  // reordenar, la cuenta se mueve en pantalla al instante y el guardado va
+  // detrás. `vista` es lo que se ve ahora, por si un clic llega antes de que
+  // React vuelva a pintar.
+  const vista = useRef(settings)
+  const guardarVista = useRef(saved)
+  useLayoutEffect(() => {
+    vista.current = settings
+    guardarVista.current = saved
+  }, [settings, saved])
+  const [cola] = useState(() =>
+    crearCola<Settings>({
+      leer: () => vista.current,
+      mostrar: (s) => {
+        vista.current = s
+        guardarVista.current(s)
+      },
+    }),
+  )
   const hoy = today()
+  // Los cálculos se memorizan por sus entradas: abrir un diálogo o mostrar un
+  // error no los repite. Reordenar sí cambia `finanzas` y los repite (unos ms).
+  const r = useMemo(() => resumen(finanzas, mes), [finanzas, mes])
   // Una sola fuente de avisos (13 meses, o 14 si la primera semana del
   // calendario empieza un mes antes) para tarjetas, sobres, gastos, calendario,
   // deuda y saldos estimados: el emparejamiento es el mismo en todas partes.
@@ -1056,15 +1097,23 @@ export function Finanzas({
     setContestadas((n) => n + 1)
   })
   const listo = mov.state === 'listo'
-  const enc = encabezado(finanzas, mov.movimientos, hoy, desde)
-  const est = estimados(finanzas, mov.movimientos, hoy, desde)
+  const movs = mov.movimientos
+  const enc = useMemo(() => encabezado(finanzas, movs, hoy, desde), [finanzas, movs, hoy, desde])
+  const est = useMemo(() => estimados(finanzas, movs, hoy, desde), [finanzas, movs, hoy, desde])
   // Las cuentas cuyo saldo estimado ya alcanzó su tope de rendimiento.
-  const enTope = enSuTope(finanzas.cuentas, est)
+  const enTope = useMemo(() => enSuTope(finanzas.cuentas, est), [finanzas.cuentas, est])
   // Los avisos de cajita sin contestar, y la última cajita que el dueño usó.
-  const pendientes = listo ? pendientesCajita(mov.movimientos, finanzas, hoy) : []
-  const ultimaCajita = mov.movimientos
-    .filter((m) => m.clase === 'cajita' && m.cajita)
-    .sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : 0))[0]?.cajita
+  const pendientes = useMemo(
+    () => (listo ? pendientesCajita(movs, finanzas, hoy) : []),
+    [listo, movs, finanzas, hoy],
+  )
+  const ultimaCajita = useMemo(
+    () =>
+      movs
+        .filter((m) => m.clase === 'cajita' && m.cajita)
+        .sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : 0))[0]?.cajita,
+    [movs],
+  )
   // El enlace se atiende cuando los avisos ya cargaron: se enfoca el
   // formulario del pendiente o se avisa que ya está registrado.
   const [destacado, setDestacado] = useState<string | null>(null),
@@ -1087,51 +1136,81 @@ export function Finanzas({
     finanzas.cuentas.find(
       (c) => c.id === pagoDe && c.tipo === 'tarjeta' && c.corte !== undefined && c.limite !== undefined,
     ) ?? null
-  const deudas = new Map(enc.tarjetas.map((d) => [d.tarjeta.id, d]))
+  const deudas = useMemo(() => new Map(enc.tarjetas.map((d) => [d.tarjeta.id, d])), [enc])
   const impuestosDesactualizado =
     listo && finanzas.cuentas.some((c) => c.impuestos && est.get(c.id)?.estado === 'desactualizado')
   const pago = useProximoPago(settings)
-  const sobres = sobresDelMes({
-    cuentas: finanzas.cuentas,
-    reparto: finanzas.reparto,
-    movs: mov.movimientos,
-    mes,
-    hoy,
-    impuestos: pago.summary.total,
-  })
+  const impuestos = pago.summary.total
+  const sobres = useMemo(
+    () =>
+      sobresDelMes({
+        cuentas: finanzas.cuentas,
+        reparto: finanzas.reparto,
+        movs,
+        mes,
+        hoy,
+        impuestos,
+      }),
+    [finanzas.cuentas, finanzas.reparto, movs, mes, hoy, impuestos],
+  )
   // Las filas de cada tarjeta y «Por pagar en <mes>»: una tarjeta vencida sin
   // pagar sigue con su pago vencido (`pagosAlDia`).
-  const tarjetasAlDia = pagosAlDia(sobres.tarjetas, finanzas.cuentas, mov.movimientos, hoy)
+  const tarjetasAlDia = useMemo(
+    () => pagosAlDia(sobres.tarjetas, finanzas.cuentas, movs, hoy),
+    [sobres.tarjetas, finanzas.cuentas, movs, hoy],
+  )
+  const porPagar = useMemo(
+    () => pagosParaElMes(tarjetasAlDia, finanzas.cuentas, movs, hoy),
+    [tarjetasAlDia, finanzas.cuentas, movs, hoy],
+  )
   const cargaDeSobres = cargaSobres(mov, pago)
   const cargaDeGastos = cargaSobres(mov, { state: 'listo', error: '' })
-  const gastos = resumenMovimientos(mov.movimientos, mes).porCategoria.map((c) => ({
-    categoria: c.categoria,
-    monto: pesos(c.monto),
-  }))
-  const serie = evolucion(finanzas, desdePrimerSaldo(finanzas, lastMonths(mes, 12)))
+  const gastos = useMemo(
+    () =>
+      resumenMovimientos(movs, mes).porCategoria.map((c) => ({
+        categoria: c.categoria,
+        monto: pesos(c.monto),
+      })),
+    [movs, mes],
+  )
+  const serie = useMemo(
+    () =>
+      evolucion(finanzas, desdePrimerSaldo(finanzas, lastMonths(mes, 12))).map((s) => ({
+        mes: s.mes,
+        total: pesos(s.total),
+      })),
+    [finanzas, mes],
+  )
   // Las marcas del SAT esperan a que se sepa si su acuse ya está pagado. Un
   // periodo de tarjeta ya pagado o sin compras (monto 0, el mismo criterio que
   // «Por pagar en <mes>») no se marca.
-  const cal = calendario({
-    hoy,
-    movs: mov.movimientos,
-    cargadoDesde: desde + '-01',
-    cuentas: finanzas.cuentas,
-    sinPago: periodosSinPago(sobres.tarjetas),
-    sat:
-      pago.state === 'listo'
-        ? {
-            month: pago.month,
-            receipt: pago.receipt,
-            fechaAlta: settings.fechaAlta,
-            total: pago.summary.total,
-            motivo: pago.reason,
-          }
-        : null,
-  })
-  // Each change is applied to the finanzas stored now (see `saveFinanzas`).
+  const fechaAlta = settings.fechaAlta
+  const { state: pagoState, month: pagoMes, receipt: pagoAcuse, reason: pagoMotivo } = pago
+  const cal = useMemo(
+    () =>
+      calendario({
+        hoy,
+        movs,
+        cargadoDesde: desde + '-01',
+        cuentas: finanzas.cuentas,
+        sinPago: periodosSinPago(sobres.tarjetas),
+        sat:
+          pagoState === 'listo'
+            ? {
+                month: pagoMes,
+                receipt: pagoAcuse,
+                fechaAlta,
+                total: impuestos,
+                motivo: pagoMotivo,
+              }
+            : null,
+      }),
+    [hoy, movs, desde, finanzas.cuentas, sobres.tarjetas, pagoState, pagoMes, pagoAcuse, fechaAlta, impuestos, pagoMotivo],
+  )
+  // Each change is applied to the finanzas stored now (see `saveFinanzas`),
+  // after the ones already in the queue; the queue shows what was saved.
   async function store(cambio: Cambio) {
-    saved(await saveFinanzas(cambio))
+    await cola.encolar(() => saveFinanzas(cambio))
   }
   // The account was deleted in another session: close the form, reload the
   // list and say so.
@@ -1139,7 +1218,7 @@ export function Finanzas({
     setEditing(null)
     setError('')
     try {
-      saved(await loadSettings())
+      await cola.encolar(loadSettings)
       setError(aviso)
     } catch (e) {
       setError('Esta cuenta se borró en otra sesión. No pude actualizar la lista: ' + message(e))
@@ -1153,22 +1232,39 @@ export function Finanzas({
     setPagoDe(null)
     await borrada(aviso)
   }
-  // Reordena dentro del grupo sobre lo guardado; si la cuenta se borró en otra
-  // sesión, recarga y avisa como al editar.
+  // Reordena dentro del grupo: la cuenta se mueve en pantalla al instante y el
+  // guardado (sobre lo guardado, en cola) va detrás, sin `busy`: se puede
+  // seguir moviendo mientras guarda. Si la cuenta se borró en otra sesión,
+  // recarga y avisa como al editar; si el guardado falla, la cuenta vuelve a
+  // su lugar, se avisa y se recarga lo guardado.
   async function mover(c: Cuenta, destino: Destino) {
-    setBusy(true)
+    const paso: Cambio = (f) => moverCuenta(f, c.id, destino)
     setError('')
     try {
-      await store((f) => moverCuenta(f, c.id, destino))
+      // Si en pantalla no cambia nada, no hay nada que guardar.
+      const f = vista.current.finanzas
+      if (paso(f) === f) return
+    } catch {
+      // La cuenta ya no está en pantalla: el guardado lo dirá.
+    }
+    try {
+      await cola.encolar(
+        () => saveFinanzas(paso),
+        (s) => ({ ...s, finanzas: paso(s.finanzas) }),
+      )
     } catch (e) {
       if (e instanceof CuentaBorrada) await borrada(e.message)
-      else setError(message(e))
-    } finally {
-      setBusy(false)
+      else {
+        setError(message(e))
+        await cola.encolar(loadSettings).catch(() => undefined)
+      }
     }
   }
   // La fecha de pago de cada tarjeta solo depende de su corte y su límite.
-  const pagos = new Map(proximosPagos(finanzas.cuentas, [], hoy).map((p) => [p.tarjeta.id, p]))
+  const pagos = useMemo(
+    () => new Map(proximosPagos(finanzas.cuentas, [], hoy).map((p) => [p.tarjeta.id, p])),
+    [finanzas.cuentas, hoy],
+  )
   async function borrar(c: Cuenta, apartados: number) {
     if (
       !window.confirm(avisoBorrar(finanzas, c, apartados))
@@ -1360,7 +1456,7 @@ export function Finanzas({
           <DeboCard
             datos={enc}
             pagos={tarjetasAlDia}
-            porPagar={pagosParaElMes(tarjetasAlDia, finanzas.cuentas, mov.movimientos, hoy)}
+            porPagar={porPagar}
             carga={{ state: mov.state, error: mov.error }}
             abrirMsi={setMsiDe}
             vsMesPasado={textoNetoVsMesPasado(netoVsMesPasado(finanzas, mes))}
@@ -1387,7 +1483,7 @@ export function Finanzas({
             <p className="sub">Hasta 12 meses; en un mes sin saldo se usa el último de cada cuenta</p>
             {serie.length ? (
               <Suspense fallback={<div className="g-skel tall" />}>
-                <Evolucion data={serie.map((s) => ({ mes: s.mes, total: pesos(s.total) }))} />
+                <Evolucion data={serie} />
               </Suspense>
             ) : (
               <p className="quiet">Aún no hay saldos. Usa «Actualizar saldos».</p>

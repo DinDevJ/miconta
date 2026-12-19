@@ -1,0 +1,206 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { conservar, crearCola } from '../src/colaCambios.ts'
+import { moverCuenta } from '../src/mapa.ts'
+import { CuentaBorrada } from '../src/finanzas.ts'
+
+// Datos falsos: tres tarjetas y una cuenta, como en el mapa de cuentas.
+const cuenta = (id, tipo) => ({ id, nombre: 'Demo ' + id, institucion: 'Banco Demo', tipo, saldos: [] })
+const demo = () => ({
+  rfc: 'XAXX010101000',
+  reglas: [{ id: 'r1', texto: 'cafe', tipo: 'gasto', categoria: 'Comida' }],
+  finanzas: { cuentas: [cuenta('deb', 'cuenta'), cuenta('a', 'tarjeta'), cuenta('b', 'tarjeta'), cuenta('c', 'tarjeta')] },
+})
+const ids = (s) => s.finanzas.cuentas.map((c) => c.id).join(',')
+const mover = (id, destino) => (s) => ({ ...s, finanzas: moverCuenta(s.finanzas, id, destino) })
+
+// Un servidor falso: guarda una copia (como JSON) y responde cuando se le pide.
+function servidor(inicial) {
+  let guardado = structuredClone(inicial)
+  const esperando = []
+  const guardados = []
+  return {
+    leer: () => structuredClone(guardado),
+    // Como `saveFinanzas`: aplica el cambio a lo guardado al momento de correr.
+    trabajo: (paso) => () =>
+      new Promise((ok, mal) => {
+        esperando.push({
+          ok: () => {
+            guardado = structuredClone(paso(structuredClone(guardado)))
+            guardados.push(ids(guardado))
+            ok(structuredClone(guardado))
+          },
+          mal,
+        })
+      }),
+    esperando,
+    guardados,
+    get guardado() {
+      return guardado
+    },
+  }
+}
+
+const tick = () => new Promise((r) => setImmediate(r))
+
+function vista(inicial) {
+  let actual = inicial
+  const mostrados = []
+  return {
+    leer: () => actual,
+    mostrar: (x) => {
+      actual = x
+      mostrados.push(ids(x))
+    },
+    get actual() {
+      return actual
+    },
+    mostrados,
+  }
+}
+
+test('conservar: lo que vale lo mismo conserva su identidad', () => {
+  const antes = demo()
+  const igual = structuredClone(antes)
+  assert.equal(conservar(antes, igual), antes)
+  const cambiado = structuredClone(antes)
+  cambiado.finanzas.cuentas[1].nombre = 'Otra'
+  const r = conservar(antes, cambiado)
+  assert.notEqual(r, antes)
+  assert.deepEqual(r, cambiado)
+  assert.equal(r.reglas, antes.reglas)
+  assert.equal(r.finanzas.cuentas[0], antes.finanzas.cuentas[0])
+  assert.notEqual(r.finanzas.cuentas[1], antes.finanzas.cuentas[1])
+  assert.equal(r.finanzas.cuentas[1].saldos, antes.finanzas.cuentas[1].saldos)
+})
+
+test('conservar: llaves nuevas o quitadas, arreglos de otro largo, bigint y null', () => {
+  assert.deepEqual(conservar({ a: 1 }, { a: 1, b: 2 }), { a: 1, b: 2 })
+  assert.deepEqual(conservar({ a: 1, b: 2 }, { a: 1 }), { a: 1 })
+  const sinB = conservar({ a: 1, b: undefined }, { a: 1 })
+  assert.equal('b' in sinB, false)
+  assert.deepEqual(conservar([1, 2], [1, 2, 3]), [1, 2, 3])
+  assert.deepEqual(conservar([1, 2, 3], [1, 2]), [1, 2])
+  const big = { m: 5n }
+  assert.equal(conservar(big, { m: 5n }), big)
+  assert.equal(conservar({ x: null }, { x: null }).x, null)
+  assert.deepEqual(conservar({ x: null }, { x: { y: 1 } }), { x: { y: 1 } })
+  // Algo que no es JSON plano se compara por identidad.
+  const fecha = new Date(0)
+  assert.notEqual(conservar(fecha, new Date(0)), fecha)
+})
+
+test('tres «Subir» seguidos: la vista cambia al instante y lo guardado queda en el orden final', async () => {
+  const srv = servidor(demo())
+  const v = vista(demo())
+  const cola = crearCola(v)
+  const p1 = cola.encolar(srv.trabajo(mover('c', 'arriba')), mover('c', 'arriba'))
+  assert.equal(ids(v.actual), 'deb,a,c,b')
+  const p2 = cola.encolar(srv.trabajo(mover('c', 'arriba')), mover('c', 'arriba'))
+  assert.equal(ids(v.actual), 'deb,c,a,b')
+  const p3 = cola.encolar(srv.trabajo(mover('b', 'arriba')), mover('b', 'arriba'))
+  assert.equal(ids(v.actual), 'deb,c,b,a')
+  assert.equal(cola.pendientes(), 3)
+  // Solo un guardado a la vez, en orden.
+  await tick()
+  assert.equal(srv.esperando.length, 1)
+  srv.esperando.shift().ok()
+  await p1
+  // El resultado intermedio no deshace en pantalla los movimientos siguientes.
+  assert.equal(ids(v.actual), 'deb,c,b,a')
+  await tick()
+  assert.equal(srv.esperando.length, 1)
+  srv.esperando.shift().ok()
+  await p2
+  assert.equal(ids(v.actual), 'deb,c,b,a')
+  await tick()
+  srv.esperando.shift().ok()
+  await p3
+  assert.deepEqual(srv.guardados, ['deb,a,c,b', 'deb,c,a,b', 'deb,c,b,a'])
+  assert.equal(ids(v.actual), 'deb,c,b,a')
+  assert.equal(cola.pendientes(), 0)
+  // Solo se pintó al pulsar: los guardados que regresan lo mismo no repintan.
+  assert.deepEqual(v.mostrados, ['deb,a,c,b', 'deb,c,a,b', 'deb,c,b,a'])
+})
+
+test('lo guardado se aplica sobre lo que hay en el servidor, no sobre la copia de la pestaña', async () => {
+  // Otra sesión agregó una tarjeta: el guardado la conserva y la vista la muestra.
+  const otra = demo()
+  otra.finanzas.cuentas.push(cuenta('d', 'tarjeta'))
+  const srv = servidor(otra)
+  const v = vista(demo())
+  const cola = crearCola(v)
+  const p = cola.encolar(srv.trabajo(mover('c', 'arriba')), mover('c', 'arriba'))
+  assert.equal(ids(v.actual), 'deb,a,c,b')
+  await tick()
+  srv.esperando.shift().ok()
+  await p
+  assert.equal(ids(v.actual), 'deb,a,c,b,d')
+  assert.equal(ids(srv.guardado), 'deb,a,c,b,d')
+})
+
+test('un guardado que falla quita su cambio, deja los demás y no detiene la cola', async () => {
+  const srv = servidor(demo())
+  const v = vista(demo())
+  const cola = crearCola(v)
+  const p1 = cola.encolar(srv.trabajo(mover('c', 'arriba')), mover('c', 'arriba'))
+  const p2 = cola.encolar(srv.trabajo(mover('a', 'abajo')), mover('a', 'abajo'))
+  assert.equal(ids(v.actual), 'deb,c,a,b')
+  await tick()
+  srv.esperando.shift().mal(new Error('Sin conexión'))
+  await assert.rejects(p1, /Sin conexión/)
+  // Se ve lo guardado (sin mover c) con el cambio que sigue pendiente.
+  assert.equal(ids(v.actual), 'deb,b,a,c')
+  await tick()
+  assert.equal(srv.esperando.length, 1)
+  srv.esperando.shift().ok()
+  await p2
+  assert.equal(ids(v.actual), 'deb,b,a,c')
+  assert.deepEqual(srv.guardados, ['deb,b,a,c'])
+})
+
+test('sin cambio optimista (un formulario) se muestra lo guardado al volver', async () => {
+  const srv = servidor(demo())
+  const v = vista(demo())
+  const cola = crearCola(v)
+  const renombrar = (s) => ({
+    ...s,
+    finanzas: { ...s.finanzas, cuentas: s.finanzas.cuentas.map((c) => (c.id === 'a' ? { ...c, nombre: 'Nueva' } : c)) },
+  })
+  const p1 = cola.encolar(srv.trabajo(renombrar))
+  assert.equal(v.mostrados.length, 0)
+  // Un «Subir» mientras el formulario guarda: se ve al instante y se guarda después.
+  const p2 = cola.encolar(srv.trabajo(mover('b', 'arriba')), mover('b', 'arriba'))
+  assert.equal(ids(v.actual), 'deb,b,a,c')
+  await tick()
+  srv.esperando.shift().ok()
+  await p1
+  assert.equal(v.actual.finanzas.cuentas.find((c) => c.id === 'a').nombre, 'Nueva')
+  assert.equal(ids(v.actual), 'deb,b,a,c')
+  await tick()
+  srv.esperando.shift().ok()
+  await p2
+  assert.equal(ids(v.actual), 'deb,b,a,c')
+  assert.equal(ids(srv.guardado), 'deb,b,a,c')
+  assert.equal(srv.guardado.finanzas.cuentas.find((c) => c.id === 'a').nombre, 'Nueva')
+})
+
+test('un cambio que lanza (cuenta borrada) no cambia la vista y el error llega a quien encoló', async () => {
+  const srv = servidor(demo())
+  const v = vista(demo())
+  const cola = crearCola(v)
+  const p = cola.encolar(srv.trabajo(mover('zz', 'arriba')), mover('zz', 'arriba'))
+  assert.equal(v.mostrados.length, 0)
+  await tick()
+  // El servidor también lo rechaza: `saveFinanzas` lanza `CuentaBorrada`.
+  assert.throws(() => moverCuenta(srv.guardado.finanzas, 'zz', 'arriba'), CuentaBorrada)
+  const espera = srv.esperando.shift()
+  try {
+    espera.ok()
+  } catch (e) {
+    espera.mal(e)
+  }
+  await assert.rejects(p, CuentaBorrada)
+  assert.equal(ids(v.actual), 'deb,a,b,c')
+  assert.equal(cola.pendientes(), 0)
+})

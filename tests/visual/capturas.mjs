@@ -182,6 +182,7 @@ function consulta(url, tabla, porCursor = false) {
 
 const FALLA_AVISOS = 'Falla simulada de avisos.'
 const FALLA_BORRADO = 'Falla simulada al eliminar el aviso.'
+const FALLA_PREFS = 'Falla simulada al guardar las preferencias.'
 
 // `fallarAvisos`: la lista de avisos (GET .../movimientos/rows) responde 500.
 // `mesSatPagado`: el mes del pago al SAT de Inicio trae su acuse pagado.
@@ -202,6 +203,12 @@ async function simular(page, sesion, { fallarAvisos = false, mesSatPagado = fals
     deletesMovimientos: 0,
     // Con true, DELETE .../movimientos/rows/<id> responde 500.
     fallarBorrado: false,
+    // Milisegundos de espera de GET y PATCH /account/prefs (red lenta).
+    latenciaPrefs: 0,
+    // Con true, PATCH /account/prefs responde 500 y no guarda.
+    fallarPrefs: false,
+    // El orden de las tarjetas en cada PATCH /account/prefs, en orden de llegada.
+    ordenesTarjetas: [],
     prefs: () => prefs,
     quitarCajitas: () => {
       prefs = { ...prefs, finanzas: { ...prefs.finanzas, cuentas: prefs.finanzas.cuentas.filter((c) => !(c.tipo === 'apartado' && c.madre === 'cuenta-demo')) } }
@@ -214,7 +221,7 @@ async function simular(page, sesion, { fallarAvisos = false, mesSatPagado = fals
       headers: { 'access-control-allow-origin': origen, 'access-control-allow-credentials': 'true' },
       body: JSON.stringify(body),
     })
-  await page.route('https://*.cloud.appwrite.io/**', (route) => {
+  await page.route('https://*.cloud.appwrite.io/**', async (route) => {
     const req = route.request()
     const url = new URL(req.url())
     const ruta = url.pathname.replace(/^\/v1/, '')
@@ -230,15 +237,19 @@ async function simular(page, sesion, { fallarAvisos = false, mesSatPagado = fals
       })
     if (ruta === '/account' && req.method() === 'GET')
       return sesion ? json(route, 200, { ...usuario, prefs }) : json(route, 401, { message: 'No hay sesión', code: 401, type: 'general_unauthorized_scope' })
+    if (ruta.startsWith('/account/prefs') && estado.latenciaPrefs) await new Promise((r) => setTimeout(r, estado.latenciaPrefs))
     if (ruta === '/account/prefs' && req.method() === 'GET') return json(route, 200, prefs)
     // Iniciar sesión con cualquier correo y contraseña falsos.
     if (ruta === '/account/sessions/email' && req.method() === 'POST') {
       sesion = true
       return json(route, 201, { $id: 'sesion-demo', userId: usuario.$id })
     }
+    if (ruta === '/account/prefs' && req.method() === 'PATCH' && estado.fallarPrefs)
+      return json(route, 500, { message: FALLA_PREFS, code: 500, type: 'general_unknown' })
     if (ruta === '/account/prefs' && req.method() === 'PATCH') {
       prefs = structuredClone(req.postDataJSON().prefs)
       guardados++
+      estado.ordenesTarjetas.push((prefs.finanzas?.cuentas ?? []).filter((c) => c.tipo === 'tarjeta').map((c) => c.nombre))
       return json(route, 200, { ...usuario, prefs })
     }
     let m = ruta.match(/^\/tablesdb\/miconta\/tables\/(facturas|acuses)\/rows$/)
@@ -408,6 +419,80 @@ async function revisarMapa(page, estado, archivo, tam, problemas) {
     console.log(`ok ${archivo} (orden guardado)`)
   } catch (e) {
     problemas.push('no se pudo revisar el mapa de cuentas: ' + String(e.message).split('\n')[0])
+  }
+}
+
+// Reordenar sin esperar a la red: con GET y PATCH /account/prefs lentos
+// (400 ms cada uno), tres «Subir» seguidos a la última tarjeta la mueven en
+// pantalla al instante (antes de que termine el primer guardado), los botones
+// de orden no se deshabilitan, los guardados van uno tras otro y el último
+// PATCH lleva el orden final.
+async function revisarSubirRapido(page, estado, problemas) {
+  const mapa = page.locator('.mapa')
+  const tarjetas = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('ul[aria-labelledby="mapa-tarjetas"] > li .fin-name .banco-linea > b')].map((b) => b.textContent),
+    )
+  try {
+    await mapa.waitFor({ timeout: 5000 })
+    const antes = await tarjetas()
+    if (antes.length < 4) {
+      problemas.push('para «Subir» rápido se necesitan 4 tarjetas; hay ' + antes.length)
+      return
+    }
+    const ultima = antes[antes.length - 1]
+    const esperado = [...antes.slice(0, antes.length - 4), ultima, ...antes.slice(antes.length - 4, antes.length - 1)]
+    const guardadosAntes = guardados
+    const ordenesAntes = estado.ordenesTarjetas.length
+    const problemasAntes = problemas.length
+    estado.latenciaPrefs = 400
+    const t0 = Date.now()
+    const subir = mapa.getByRole('button', { name: 'Subir ' + ultima })
+    for (let i = 0; i < 3; i++) await subir.click({ timeout: 2000 })
+    const ahora = await tarjetas()
+    const tardo = Date.now() - t0
+    if (JSON.stringify(ahora) !== JSON.stringify(esperado))
+      problemas.push(`tras tres «Subir» rápidos se ve ${ahora.join(', ')}; se esperaba ${esperado.join(', ')}`)
+    if (guardados !== guardadosAntes)
+      problemas.push(`la vista esperó a la red: ya había ${guardados - guardadosAntes} PATCH al terminar los clics (${tardo} ms)`)
+    // Los guardados terminan solos, uno tras otro.
+    const limite = Date.now() + 15000
+    while (guardados < guardadosAntes + 3 && Date.now() < limite) await page.waitForTimeout(100)
+    await page.waitForTimeout(300)
+    const ordenes = estado.ordenesTarjetas.slice(ordenesAntes)
+    if (ordenes.length !== 3) problemas.push(`tres «Subir» hicieron ${ordenes.length} PATCH /account/prefs`)
+    const final = ordenes[ordenes.length - 1] ?? []
+    if (JSON.stringify(final) !== JSON.stringify(esperado))
+      problemas.push(`el último PATCH guardó ${final.join(', ')}; se esperaba ${esperado.join(', ')}`)
+    const guardadas = estado.prefs().finanzas.cuentas.filter((c) => c.tipo === 'tarjeta').map((c) => c.nombre)
+    if (JSON.stringify(guardadas) !== JSON.stringify(esperado)) problemas.push(`quedó guardado ${guardadas.join(', ')}`)
+    const alFinal = await tarjetas()
+    if (JSON.stringify(alFinal) !== JSON.stringify(esperado))
+      problemas.push(`al terminar de guardar la vista cambió a ${alFinal.join(', ')}`)
+    // Arriba del todo, «Subir» se deshabilita y el foco pasa a «Bajar».
+    const foco = await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? '')
+    if (foco !== 'Bajar ' + ultima) problemas.push(`tras subirla hasta arriba el foco quedó en «${foco}»`)
+    // Si el guardado falla, la tarjeta se mueve al instante, vuelve a su lugar y se avisa.
+    estado.fallarPrefs = true
+    await mapa.getByRole('button', { name: 'Bajar ' + ultima }).click({ timeout: 2000 })
+    const movida = await tarjetas()
+    if (movida[1] !== ultima) problemas.push(`«Bajar» con la red lenta no movió la tarjeta al instante: ${movida.join(', ')}`)
+    await page.getByRole('alert').filter({ hasText: FALLA_PREFS }).waitFor({ timeout: 5000 })
+      .catch(() => problemas.push('un guardado fallido del orden no mostró el error'))
+    await page.waitForTimeout(1200)
+    const devuelta = await tarjetas()
+    if (JSON.stringify(devuelta) !== JSON.stringify(esperado))
+      problemas.push(`tras fallar el guardado la vista quedó ${devuelta.join(', ')}; se esperaba ${esperado.join(', ')}`)
+    estado.fallarPrefs = false
+    // El 500 simulado se registra como error de red: es esperado (uno solo).
+    const i500 = problemas.findIndex((p, i) => i >= problemasAntes && /^console\.error: .*status of 500/.test(p))
+    if (i500 >= 0) problemas.splice(i500, 1)
+    if (problemas.length === problemasAntes) console.log(`ok «Subir» rápido (${tardo} ms para tres clics con la red lenta; ${ordenes.length} guardados en orden)`)
+  } catch (e) {
+    problemas.push('no se pudo revisar «Subir» rápido: ' + String(e.message).split('\n')[0])
+  } finally {
+    estado.latenciaPrefs = 0
+    estado.fallarPrefs = false
   }
 }
 
@@ -1830,6 +1915,7 @@ try {
         if (vista === 'finanzas') await revisarMsiMensualidad(page, join(salida, `finanzas-msi-${tema}-${tam}.png`), problemas)
         if (vista === 'finanzas') await revisarSaldos(page, join(salida, `finanzas-saldos-${tema}-${tam}.png`), problemas)
         if (vista === 'finanzas') await revisarMapa(page, estado, join(salida, `finanzas-mapa-${tema}-${tam}.png`), tam, problemas)
+        if (vista === 'finanzas') await revisarSubirRapido(page, estado, problemas)
         if (vista === 'finanzas') await revisarCajita(page, estado, join(salida, `finanzas-cajita-${tema}-${tam}`), problemas)
         if (vista === 'finanzas') await revisarCajitaSinCajitas(page, estado, join(salida, `finanzas-cajita-sin-cajitas-${tema}-${tam}.png`), problemas)
         if (vista === 'finanzas') await revisarGastoManual(page, estado, salida, tema, tam, problemas)

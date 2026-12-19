@@ -1,6 +1,6 @@
 // Recharts charts, loaded with React.lazy so recharts stays in its own chunk.
 // Colors come from the tokens: ventas --s1, compras --s2, third series --s3.
-import { useState, type ReactNode } from 'react'
+import { memo, useState, type ReactNode } from 'react'
 import {
   Area,
   AreaChart,
@@ -19,6 +19,11 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
+
+// Las gráficas de Finanzas se vuelven a dibujar solo si sus datos cambian de
+// valor: reordenar cuentas o abrir un diálogo crea arreglos nuevos con lo mismo.
+const mismosDatos = <T,>(a: { data: T }, b: { data: T }) =>
+  a.data === b.data || JSON.stringify(a.data) === JSON.stringify(b.data)
 
 const pesos = new Intl.NumberFormat('es-MX', {
   style: 'currency',
@@ -401,7 +406,7 @@ const TENDENCIA = 'var(--ink)'
 // tendencia de los meses cerrados. El mes en curso va marcado (fondo, borde
 // punteado y el texto «en curso») y fuera de la línea. Sin etiquetas en las
 // barras: 12 no caben en 390 px; el tooltip da cada cifra.
-export function FlujoTendencia({ data }: { data: PuntoTendencia[] }) {
+export const FlujoTendencia = memo(function FlujoTendencia({ data }: { data: PuntoTendencia[] }) {
   const [narrow, setNarrow] = useState(false)
   const zeros = data.some((d) => d.libre === 0)
   const allZero = data.every((d) => d.libre === 0)
@@ -509,7 +514,7 @@ export function FlujoTendencia({ data }: { data: PuntoTendencia[] }) {
       </ResponsiveContainer>
     </div>
   )
-}
+}, mismosDatos)
 
 type LineaData = { linea: string; ingresos: number; gastos: number }
 const shortName = (s: string) => (s.length > 16 ? s.slice(0, 15) + '…' : s)
@@ -568,7 +573,7 @@ export function Lineas({ data }: { data: LineaData[] }) {
 type Total = { mes: string; total: number }
 
 // Total money in the accounts at the end of each month (Finanzas).
-export function Evolucion({ data }: { data: Total[] }) {
+export const Evolucion = memo(function Evolucion({ data }: { data: Total[] }) {
   return (
     <div className="g-plot">
       <Leyenda items={[{ name: 'Total', color: 'var(--brand)' }]} />
@@ -608,13 +613,13 @@ export function Evolucion({ data }: { data: Total[] }) {
       </ResponsiveContainer>
     </div>
   )
-}
+}, mismosDatos)
 
 type Categoria = { categoria: string; monto: number }
 
 // Gastos del mes por categoría, de los avisos del celular (horizontal: los
 // nombres pueden ser largos).
-export function GastosCategoria({ data }: { data: Categoria[] }) {
+export const GastosCategoria = memo(function GastosCategoria({ data }: { data: Categoria[] }) {
   return (
     <div className="g-plot">
       <Leyenda items={[{ name: 'Gastos', color: 'var(--s2)' }]} />
@@ -643,9 +648,16 @@ export function GastosCategoria({ data }: { data: Categoria[] }) {
               )
             }}
           />
-          <Bar dataKey="monto" name="Gastos" fill="var(--s2)" radius={[0, 4, 4, 0]} maxBarSize={18} />
+          <Bar
+            dataKey="monto"
+            name="Gastos"
+            fill="var(--s2)"
+            radius={[0, 4, 4, 0]}
+            maxBarSize={18}
+            isAnimationActive={false}
+          />
         </BarChart>
       </ResponsiveContainer>
     </div>
   )
-}
+}, mismosDatos)

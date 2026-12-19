@@ -71,9 +71,14 @@ export function useMovimientosRango(desde: string, hasta: string, settings: Sett
     }
   }, [desde, hasta, key, attempt])
   const current = load.key === key ? load : loading(key)
+  // Las reglas se comparan por valor (son pocas, máx. 200): cada guardado de
+  // las preferencias (p. ej. reordenar cuentas) crea un arreglo nuevo con las
+  // mismas reglas y no debe rehacer `movimientosDe`.
+  const reglasKey = JSON.stringify(settings.reglas)
+  const reglas = useMemo(() => settings.reglas, [reglasKey])
   const movimientos = useMemo(
-    () => movimientosDe(current.avisos, settings.reglas, current.acuses),
-    [current.avisos, current.acuses, settings.reglas],
+    () => movimientosDe(current.avisos, reglas, current.acuses),
+    [current.avisos, current.acuses, reglas],
   )
   return {
     state: current.state,
