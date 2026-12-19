@@ -768,7 +768,7 @@ var conCorte = (cuentas) => cuentas.filter((c) => c.tipo === "tarjeta" && c.cort
 function pagoDeTarjeta(tarjeta, tarjetas, cuentas, movs, desde, hoy, periodoDado) {
   const banco = bancoTarjeta(tarjeta);
   const unica = banco !== null && tarjetas.filter((o) => bancoTarjeta(o) === banco).length === 1;
-  const { monto, periodo, avisos, pagado, capturado, sinAviso, manuales } = aPagarEstimado(
+  const { monto, periodo, avisos, pagado, capturado, sinAviso, manuales, meses } = aPagarEstimado(
     tarjeta,
     movs,
     desde,
@@ -778,6 +778,7 @@ function pagoDeTarjeta(tarjeta, tarjetas, cuentas, movs, desde, hoy, periodoDado
   );
   const exacto = capturado !== null && capturado.fecha > periodo.hasta && pagado === 0n;
   const sinLector = banco === null || !bancoConComprasTarjeta(banco);
+  const anotado = manuales > 0 || meses > 0n;
   return {
     tarjeta,
     monto,
@@ -785,8 +786,8 @@ function pagoDeTarjeta(tarjeta, tarjetas, cuentas, movs, desde, hoy, periodoDado
     estado: exacto ? "capturado" : "estimado",
     capturado,
     sinAviso,
-    sinDatos: capturado === null && sinLector && manuales === 0,
-    soloManual: capturado === null && sinLector && manuales > 0,
+    sinDatos: capturado === null && sinLector && !anotado,
+    soloManual: capturado === null && sinLector && anotado,
     fechaCorte: periodo.hasta,
     fechaLimite: periodo.fechaLimite,
     dias: Math.round((utc(periodo.fechaLimite) - utc(hoy)) / MS_DIA)

@@ -544,8 +544,9 @@ export function ayudaAnotarPago(periodo: Periodo, hoy: string): string {
 // el banco no avisa de compras con tarjeta (o miconta no lo lee) y no hay nada
 // anotado para el corte del periodo; su monto 0 no quiere decir «ya pagado» ni
 // «sin compras», sino que falta anotarlo. Con gastos anotados a mano en el
-// periodo ya no es `sinDatos` sino `soloManual`: el monto es solo lo anotado a
-// mano y puede faltar algo (estado 'estimado').
+// periodo, o una mensualidad de una compra a meses en su corte, ya no es
+// `sinDatos` sino `soloManual`: el monto es solo lo anotado a mano y puede
+// faltar algo (estado 'estimado').
 export function proximosPagos(
   cuentas: Cuenta[],
   movs: Movimiento[],
@@ -587,7 +588,7 @@ function pagoDeTarjeta(
 ): PagoProximo {
   const banco = bancoTarjeta(tarjeta)
   const unica = banco !== null && tarjetas.filter((o) => bancoTarjeta(o) === banco).length === 1
-  const { monto, periodo, avisos, pagado, capturado, sinAviso, manuales } = aPagarEstimado(
+  const { monto, periodo, avisos, pagado, capturado, sinAviso, manuales, meses } = aPagarEstimado(
     tarjeta,
     movs,
     desde,
@@ -597,7 +598,10 @@ function pagoDeTarjeta(
   )
   const exacto = capturado !== null && capturado.fecha > periodo.hasta && pagado === 0n
   // Sin lector de compras con tarjeta, solo lo anotado (para el corte o a mano) da monto.
+  // Una mensualidad del corte también es algo anotado a mano (una compra a
+  // meses, ligada o no a un gasto: el gasto ligado ya no suma completo).
   const sinLector = banco === null || !bancoConComprasTarjeta(banco)
+  const anotado = manuales > 0 || meses > 0n
   return {
     tarjeta,
     monto,
@@ -605,8 +609,8 @@ function pagoDeTarjeta(
     estado: exacto ? 'capturado' : 'estimado',
     capturado,
     sinAviso,
-    sinDatos: capturado === null && sinLector && manuales === 0,
-    soloManual: capturado === null && sinLector && manuales > 0,
+    sinDatos: capturado === null && sinLector && !anotado,
+    soloManual: capturado === null && sinLector && anotado,
     fechaCorte: periodo.hasta,
     fechaLimite: periodo.fechaLimite,
     dias: Math.round((utc(periodo.fechaLimite) - utc(hoy)) / MS_DIA),

@@ -7,7 +7,7 @@ import {
   resumenPlan, tarjetasDelGasto, textoAMeses, textoPrimerCorte, errorCompraMeses,
 } from '../src/gastoMeses.ts'
 import { CuentaBorrada, readFinanzas } from '../src/finanzas.ts'
-import { aPagarEstimado } from '../src/tarjetas.ts'
+import { aPagarEstimado, porPagarPorMes, proximosPagos } from '../src/tarjetas.ts'
 import { units } from '../src/model.ts'
 
 const tarjeta = (id, o = {}) => ({ id, nombre: 'Tarjeta ' + id, institucion: 'Mercado Pago', tipo: 'tarjeta', corte: 13, limite: 4, saldos: [], ...o })
@@ -170,4 +170,28 @@ test('tarjetasDelGasto: la del gasto a mano; por banco y terminación la de un a
   assert.equal(puedeSerAMeses(mov({ medio: 'cuenta' })), false)
   assert.equal(puedeSerAMeses(mov({ tipo: 'traspaso' })), false)
   assert.equal(puedeSerAMeses(mov({ monto: null })), false)
+})
+
+test('banco sin lector de compras: un gasto anotado a mano y puesto a meses da su mensualidad, no «sin monto»', () => {
+  // Mercado Pago no avisa compras: solo lo anotado da monto.
+  const t = tarjeta('mp', { corte: 15, limite: 5 })
+  const g = { id: 'g1', fecha: '2026-12-10', monto: units('1200'), tipo: 'gasto', medio: 'tarjeta', clase: 'compra', cuentaId: 'mp', manual: true, banco: null, terminacion: '', comercio: 'Tienda Demo', texto: '' }
+  const hoy = '2026-12-12'
+  const deContado = proximosPagos([t], [g], hoy)[0]
+  assert.deepEqual([deContado.monto, deContado.sinDatos, deContado.soloManual], [units('1200'), false, true])
+  for (const p of [plan({ meses: '3' }), plan({ tipo: 'con', meses: '3', mensualidad: '450' })]) {
+    const f = conMsiDeGasto({ cuentas: [t] }, 'g1', { tarjetaId: 'mp', plan: p, gasto: gasto({ monto: '1,200.00', fecha: '2026-12-10' }) }, 'm1')
+    const pago = proximosPagos(f.cuentas, [g], hoy)[0]
+    const cada = p.tipo === 'con' ? units('450') : units('400')
+    assert.deepEqual([pago.monto, pago.sinDatos, pago.soloManual], [cada, false, true], p.tipo)
+    const mes = porPagarPorMes([pago], hoy)
+    assert.deepEqual([mes.total, mes.incompleto, mes.soloManual], [cada, false, true], p.tipo)
+  }
+  // La mensualidad de un mes posterior (el gasto ya no está en el periodo) también es dato.
+  const f = conMsiDeGasto({ cuentas: [t] }, 'g1', { tarjetaId: 'mp', plan: plan({ meses: '3' }), gasto: gasto({ monto: '1,200.00', fecha: '2026-12-10' }) }, 'm1')
+  const enero = proximosPagos(f.cuentas, [g], '2027-01-10')[0]
+  assert.deepEqual([enero.monto, enero.sinDatos, enero.soloManual], [units('400'), false, true])
+  // Sin nada anotado sigue siendo «sin monto».
+  const vacio = proximosPagos([t], [], hoy)[0]
+  assert.deepEqual([vacio.sinDatos, vacio.soloManual], [true, false])
 })
