@@ -187,5 +187,7 @@ export function tarjetasDelGasto(cuentas: Cuenta[], m: Movimiento): Cuenta[] {
   })
 }
 
-// Si el gasto `m` puede ser una compra a meses: un gasto con tarjeta con monto.
-export const puedeSerAMeses = (m: Movimiento): boolean => m.tipo === 'gasto' && m.medio === 'tarjeta' && m.monto !== null
+// Si el gasto `m` puede ser una compra a meses: un gasto con tarjeta con
+// monto, y no de débito (BBVA «Compra con TDD» sale de la cuenta).
+export const puedeSerAMeses = (m: Movimiento): boolean =>
+  m.tipo === 'gasto' && m.medio === 'tarjeta' && m.monto !== null && !m.debito

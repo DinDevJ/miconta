@@ -217,7 +217,7 @@ var LECTORES = [
   { banco: "Nu", texto: /^El pago de \$\s?[\d,.]+ a (?<c>.+?) fue exitoso/i, tipo: "gasto", medio: "cuenta", clase: "pago" },
   // BBVA
   { banco: "BBVA", texto: /^COMPRA TDC EN (?<c>.+?) \$/i, tipo: "gasto", medio: "tarjeta", clase: "compra" },
-  { banco: "BBVA", texto: /^Compra con TDD (?<t>\d{4}) en (?<c>.+?) \$/i, tipo: "gasto", medio: "tarjeta", clase: "compra" },
+  { banco: "BBVA", texto: /^Compra con TDD (?<t>\d{4}) en (?<c>.+?) \$/i, tipo: "gasto", medio: "tarjeta", clase: "compra", debito: true },
   { banco: "BBVA", texto: /abono a tu cuenta \*?(?<t>\d{4}) de \$/i, tipo: "ingreso", medio: "cuenta", clase: "transferencia" },
   // En BBVA el dueño solo tiene la tarjeta: lo que deposita en la cuenta sale
   // para pagarla (traspaso) o para el SAT (lo marca el acuse). Un traspaso a
@@ -348,7 +348,7 @@ function leerCon(fuente, monto, base) {
     if (!m) continue;
     const comercio = limpiar(m.groups?.c);
     const terminacion = m.groups?.t ?? "";
-    const lectura = { ...base, comercio, terminacion, medio: l.medio, clase: l.clase };
+    const lectura = { ...base, comercio, terminacion, medio: l.medio, clase: l.clase, ...l.debito ? { debito: true } : {} };
     if (monto === null) return { ...lectura, tipo: "revisar" };
     return {
       ...lectura,

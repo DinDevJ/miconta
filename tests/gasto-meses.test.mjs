@@ -195,3 +195,16 @@ test('banco sin lector de compras: un gasto anotado a mano y puesto a meses da s
   const vacio = proximosPagos([t], [], hoy)[0]
   assert.deepEqual([vacio.sinDatos, vacio.soloManual], [true, false])
 })
+
+test('puedeSerAMeses: una compra con tarjeta de débito (BBVA «Compra con TDD») no ofrece «Fue a meses»', async () => {
+  const { leerAviso } = await import('../src/movimientos.ts')
+  const aviso = (id, texto) => ({
+    id, month: '2026-12', fecha: '2026-12-15', fuente: 'com.bancomer.mbanking', estado: 'nuevo',
+    payload: { eventId: id, tipoMensaje: 'notificacion', recibido: '2026-12-15T12:00:00-06:00', fuente: 'com.bancomer.mbanking', titulo: 'BBVA', texto },
+  })
+  const tdd = leerAviso(aviso('d1', 'Compra con TDD 1234 en TIENDA DEMO $3,000.00'))
+  assert.equal(tdd.tipo, 'gasto')
+  assert.equal(puedeSerAMeses(tdd), false)
+  const tdc = leerAviso(aviso('c1', 'COMPRA TDC EN TIENDA DEMO $3,000.00'))
+  assert.equal(puedeSerAMeses(tdc), true)
+})
