@@ -29,7 +29,7 @@ APPWRITE_API_KEY=<TU_LLAVE_DE_ADMIN> \
 node infra/setup.mjs
 ```
 
-Crea la tabla `movimientos` desde `infra/resources.json` y vuelve a desplegar `leer-cfdi` (con la ruta `/api/v1/movimientos`) y `gestionar-usuarios`. Necesitas `tar`. La tabla `movimientos` no da permiso de crear a nadie (`"permissions": []`): solo la función crea sus filas, con su llave, y cada fila es del dueño. Si ya la habías creado con `create("users")`, `setup.mjs` se detiene; quita ese permiso en la consola (Databases, `miconta`, `movimientos`, Settings, Permissions) y vuelve a correrlo.
+Crea la tabla `movimientos` desde `infra/resources.json` y vuelve a desplegar `leer-cfdi` (con la ruta `/api/v1/movimientos`) y `gestionar-usuarios`. Necesitas `tar`. La tabla `movimientos` da permiso de crear a los usuarios con sesión (`create("users")`), igual que `facturas` y `acuses`, para anotar gastos a mano con «Agregar gasto» en Finanzas; la función crea los avisos con su llave. La seguridad por fila deja cada fila solo a su dueño (lectura, cambio y borrado), y la app y el consejero además descartan cualquier fila que no tenga el permiso de borrar del dueño. Si ya habías creado la tabla sin ese permiso, `setup.mjs` se detiene en `movimientos`; antes de correrlo, en la consola (Databases, `miconta`, `movimientos`, Settings, Permissions) agrega el rol «All users» (`users`) con **Create**, sin Read, Update ni Delete, y vuelve a correrlo. Mientras falte, «Agregar gasto» dice «No pude guardar: falta dar permiso de crear en la tabla movimientos (ver la guía del paso 5).».
 
 ## 2. Llave de Appwrite para el consejero
 

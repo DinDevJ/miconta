@@ -79,7 +79,7 @@ Estas herramientas responden si el negocio va bien, no cuánto pagas al SAT. Nin
 
 ## Movimientos, sobres y consejero
 
-Los avisos bancarios del celular (Message487) entran como movimientos clasificados en Finanzas, con tarjetas, sobres y un consejero con Claude (Telegram, informe diario y conector MCP). Los pasos de instalación, variables y tokens están en [docs/paso5-puesta-en-marcha.md](docs/paso5-puesta-en-marcha.md). Las funciones de Vercel se escriben en `api-src/` y `npm run build` las empaqueta en `api/` (versionado).
+Los avisos bancarios del celular (Message487) entran como movimientos clasificados en Finanzas, con tarjetas, sobres y un consejero con Claude (Telegram, informe diario y conector MCP). Un gasto del que el banco no avisó (por ejemplo, una compra con la tarjeta de Mercado Pago) se anota con **Agregar gasto** en Movimientos y cuenta como cualquier otro gasto; para eso la tabla `movimientos` da permiso de crear a los usuarios (ver la guía del paso 5). Los pasos de instalación, variables y tokens están en [docs/paso5-puesta-en-marcha.md](docs/paso5-puesta-en-marcha.md). Las funciones de Vercel se escriben en `api-src/` y `npm run build` las empaqueta en `api/` (versionado).
 
 Limitación de esta versión: cada sobre muestra lo que debió ir según tu reparto, pero no lo compara con lo que de verdad se movió; todos los traspasos salen como «Sin identificar».
 
