@@ -46,6 +46,7 @@ const fila = (id, o = {}) => {
     fecha,
     fuente: NU,
     estado: 'nuevo',
+    $permissions: ['read("user:u1")', 'update("user:u1")', 'delete("user:u1")'],
     payload: JSON.stringify({ eventId: 'e-' + id, tipoMensaje: 'notification', recibido: fecha + 'T12:00:00Z', fuente: NU, titulo, texto, ...extra }),
   }
 }
@@ -102,6 +103,12 @@ test('leerFilaAviso lee la fila con el JWT del dueño, nunca con la llave', asyn
   const lectura = llamadas.find((l) => l.path.includes('/tablesdb/'))
   assert.equal(lectura.headers['X-Appwrite-JWT'], JWT)
   assert.ok(!('X-Appwrite-Key' in lectura.headers))
+})
+
+test('leerFilaAviso: una fila legible sin el permiso de borrar del dueño da null', async () => {
+  const ajena = { ...fila('m9'), $permissions: ['read("any")', 'delete("user:otro")'] }
+  const { fetchImpl } = appwriteFalso({ filas: [ajena] })
+  assert.equal(await leerFilaAviso(env, 'm9', fetchImpl), null)
 })
 
 test('leerFilaAviso: un 404 da null y otro error lanza en español', async () => {

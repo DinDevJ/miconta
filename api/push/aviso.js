@@ -125,6 +125,9 @@ function avisoDeFila(row) {
 function esManual(a) {
   return a.fuente === FUENTE_MANUAL || a.payload.manual !== void 0;
 }
+function filaDelDueno(row, userId) {
+  return !!userId && Array.isArray(row.$permissions) && row.$permissions.includes(`delete("user:${userId}")`);
+}
 var ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i;
 var MEXICO = -6 * 36e5;
 function enMexico(recibido) {
@@ -858,6 +861,7 @@ async function leerFilaAviso(env, id, fetchImpl = fetch) {
   if (res.status === 404) return null;
   const row = await leerJson(res, "el aviso");
   if (!row || typeof row !== "object" || typeof row.$id !== "string") return null;
+  if (!filaDelDueno(row, env.userId)) return null;
   return avisoDeFila(row);
 }
 async function leerPrefs(env, fetchImpl = fetch) {

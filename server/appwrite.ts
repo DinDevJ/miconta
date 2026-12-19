@@ -114,7 +114,9 @@ const acuse = (row: Fila): Receipt => ({
 })
 
 // Un aviso de `movimientos` leído como el dueño (JWT): null si no existe, no es
-// suyo (Appwrite responde 404) o su payload está dañado; otro error lanza.
+// suyo (404, o legible pero sin su permiso de borrar: `filaDelDueno`, porque con
+// `create("users")` otro usuario podría crear una fila con `read("any")`) o su
+// payload está dañado; otro error lanza.
 export async function leerFilaAviso(
   env: EntornoAppwrite,
   id: string,
@@ -126,6 +128,7 @@ export async function leerFilaAviso(
   if (res.status === 404) return null
   const row = await leerJson(res, 'el aviso')
   if (!row || typeof row !== 'object' || typeof (row as Fila).$id !== 'string') return null
+  if (!filaDelDueno(row as Fila, env.userId)) return null
   return avisoDeFila(row as Fila)
 }
 

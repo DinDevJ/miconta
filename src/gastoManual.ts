@@ -152,8 +152,9 @@ export type PasosGasto = {
   sinPermiso: (err: unknown) => boolean
 }
 
+// Un 401 puede ser la sesión vencida o la falta del permiso de crear en la tabla.
 export const SIN_PERMISO_CREAR =
-  'No pude guardar: falta dar permiso de crear en la tabla movimientos (ver la guía del paso 5).'
+  'No pude guardar. Cierra sesión y vuelve a entrar; si sigue igual, falta dar permiso de crear en la tabla movimientos (ver la guía del paso 5).'
 
 // Crea el gasto anotado a mano `id` con `d`. Un error tras el que la fila sí
 // quedó guardada (409 o respuesta perdida) cuenta como guardado, pero si lo

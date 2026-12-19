@@ -5,7 +5,8 @@ import { antesDelPrimerCorte, AYUDA_ANTES_DEL_PRIMER_CORTE, formularioDeGasto, l
 import { Modal } from './ImportDialog'
 import { fullDate } from './inicio'
 import { message, today } from './model'
-import { CATEGORIAS, categoriaDe, enMexico, MAX_COMERCIO, MAX_NOTA, type Aviso } from './movimientos'
+import { bancoConComprasTarjeta, CATEGORIAS, categoriaDe, enMexico, MAX_COMERCIO, MAX_NOTA, type Aviso } from './movimientos'
+import { bancoTarjeta } from './tarjetas'
 
 const opcion = (c: Cuenta) => c.nombre + (c.terminacion ? ' · ••' + c.terminacion : '')
 
@@ -31,7 +32,8 @@ export function GastoDialog({
   const [d, setD] = useState<Required<DatosGasto>>(() =>
     previo
       ? { monto: previo.monto, comercio: previo.comercio, categoria: previo.categoria, cuentaId: previo.cuentaId, fecha: previo.fecha, nota: previo.nota }
-      : { monto: '', comercio: '', categoria: '', cuentaId: '', fecha: hoy, nota: '' },
+      : // Un gasto con el payload dañado conserva su fecha, para no moverlo de mes al repararlo.
+        { monto: '', comercio: '', categoria: '', cuentaId: '', fecha: gasto?.fecha || hoy, nota: '' },
   )
   // Al agregar, la categoría sigue al comercio hasta que el dueño la elige.
   const [categoriaElegida, setCategoriaElegida] = useState(!!gasto)
@@ -53,6 +55,9 @@ export function GastoDialog({
   const elegida = cuentas.find((c) => c.id === d.cuentaId)
   const limite = elegida ? limiteDelGasto(elegida, d.fecha) : null
   const antes = elegida ? antesDelPrimerCorte(elegida, d.fecha) : false
+  // Una tarjeta cuyo banco sí avisa las compras: anotarla también la contaría dos veces.
+  const bancoElegido = elegida?.tipo === 'tarjeta' ? bancoTarjeta(elegida) : null
+  const avisaCompras = bancoElegido !== null && bancoConComprasTarjeta(bancoElegido)
 
   async function correr(accion: () => Promise<Aviso | null>) {
     if (ocupado.current) return
@@ -142,7 +147,11 @@ export function GastoDialog({
                 </optgroup>
               )}
             </select>
-            {limite && <small className="help">Entra en lo que pagas el {fullDate(limite)}.</small>}
+            {limite && limite >= hoy && <small className="help">Entra en lo que pagas el {fullDate(limite)}.</small>}
+            {limite && limite < hoy && <small className="help">Era del pago del {fullDate(limite)}, que ya pasó.</small>}
+            {avisaCompras && (
+              <small className="help">Tu banco avisa estas compras: anótala solo si el aviso no llegó, o se contará dos veces.</small>
+            )}
             {antes && <small className="help">{AYUDA_ANTES_DEL_PRIMER_CORTE}</small>}
             {borrada && <small className="help">Esa cuenta ya no está en Finanzas; elige otra o déjala así.</small>}
           </label>
