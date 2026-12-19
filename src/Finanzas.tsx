@@ -1323,6 +1323,7 @@ export function Finanzas({
     const e = listo ? est.get(c.id) : undefined
     const pago = pagos.get(c.id)
     const aMeses = listo ? deudas.get(c.id)?.aMeses : undefined
+    const conIntereses = listo ? deudas.get(c.id)?.conIntereses : undefined
     const banco = bancoDeCuenta(c, finanzas.cuentas)
     return (
       <div className="fin-row">
@@ -1352,6 +1353,9 @@ export function Finanzas({
             <small>
               {c.msi.length === 1 ? '1 compra a meses' : c.msi.length + ' compras a meses'}
               {aMeses !== undefined && aMeses > 0n && ' · ' + mxn(aMeses) + ' por facturar'}
+              {conIntereses !== undefined &&
+                conIntereses.faltan > 0n &&
+                ' · faltan ' + mxn(conIntereses.faltan) + ' con intereses (~' + mxn(conIntereses.intereses) + ' de intereses)'}
             </small>
           )}
           {e?.enCero && <small className="fin-aviso">Actualiza el saldo de {c.nombre}</small>}

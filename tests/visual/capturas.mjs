@@ -209,6 +209,8 @@ async function simular(page, sesion, { fallarAvisos = false, mesSatPagado = fals
     fallarPrefs: false,
     // El orden de las tarjetas en cada PATCH /account/prefs, en orden de llegada.
     ordenesTarjetas: [],
+    // PATCH /account/prefs que sí guardaron.
+    patchesPrefs: 0,
     prefs: () => prefs,
     quitarCajitas: () => {
       prefs = { ...prefs, finanzas: { ...prefs.finanzas, cuentas: prefs.finanzas.cuentas.filter((c) => !(c.tipo === 'apartado' && c.madre === 'cuenta-demo')) } }
@@ -249,6 +251,7 @@ async function simular(page, sesion, { fallarAvisos = false, mesSatPagado = fals
     if (ruta === '/account/prefs' && req.method() === 'PATCH') {
       prefs = structuredClone(req.postDataJSON().prefs)
       guardados++
+      estado.patchesPrefs++
       estado.ordenesTarjetas.push((prefs.finanzas?.cuentas ?? []).filter((c) => c.tipo === 'tarjeta').map((c) => c.nombre))
       return json(route, 200, { ...usuario, prefs })
     }
@@ -1449,6 +1452,261 @@ async function revisarGastoTitulo(page, estado, salida, tema, tam, problemas) {
   }
 }
 
+// Las compras a meses de una tarjeta en lo guardado (prefs del mock).
+const msiGuardadas = (estado, tarjetaId) =>
+  estado.prefs().finanzas.cuentas.find((c) => c.id === tarjetaId)?.msi ?? []
+// «Pagar ~$X» (o «Pagar $X») de una fila de tarjeta, en centavos; null sin cifra.
+const centavosDe = (texto) => {
+  const m = texto.replace(/\s+/g, ' ').match(/Pagar ~?\$([\d,]+)\.(\d\d)/)
+  return m ? Number(m[1].replace(/,/g, '')) * 100 + Number(m[2]) : null
+}
+
+// «¿A meses?» al agregar un gasto con Mercado Pago Demo: con débito el campo no
+// sale (y se quita con aviso al pasar de tarjeta a débito); «Con intereses»
+// pide la mensualidad (role=alert, nada se guarda) y muestra en vivo
+// «6 mensualidades de $230.00 · total $1,380.00 · intereses $180.00» y el corte
+// de la primera. Al guardar: 1 POST de la fila + 1 PATCH de prefs con la
+// compra ligada (`movimientoId` = id del gasto); «Pagar ~$X» de la tarjeta sube
+// solo la mensualidad ($230.00, no $1,200.00) y su fila en «Debo» dice
+// «Faltan $1,380.00 en mensualidades; de eso ~$180.00 son intereses». El
+// detalle la precarga y «De contado» la quita (con confirmación).
+// Capturas `finanzas-gasto-meses-*` (diálogo), `finanzas-debo-intereses-*`,
+// `finanzas-msi-intereses-*` («Compras a meses») y `finanzas-gasto-meses-editar-*`.
+async function revisarGastoAMeses(page, estado, salida, tema, tam, problemas) {
+  const captura = (que) => join(salida, `finanzas-${que}-${tema}-${tam}.png`)
+  const seccion = page.locator('section[aria-labelledby="fin-movimientos"]')
+  const tarjetas = page.locator('section[aria-labelledby="fin-tarjetas"]').first()
+  const mp = tarjetas.locator('li').filter({ hasText: 'Mercado Pago Demo' }).first()
+  try {
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await mp.waitFor({ timeout: 8000 })
+    const antesPagar = centavosDe(await mp.innerText()) ?? 0
+    await seccion.getByRole('button', { name: 'Agregar gasto' }).click({ timeout: 5000 })
+    const dialogo = page.getByRole('dialog', { name: 'Agregar gasto' })
+    await dialogo.waitFor({ timeout: 5000 })
+    await dialogo.getByLabel('Monto (MXN)').fill('1,200.00')
+    await dialogo.getByLabel('Comercio o concepto').fill('Bici Demo')
+    const grupo = dialogo.getByRole('group', { name: '¿A meses?' })
+    await dialogo.getByLabel('Pagaste con').selectOption('debito-demo')
+    if (await grupo.count()) problemas.push('con una cuenta de débito sale «¿A meses?»')
+    await dialogo.getByLabel('Pagaste con').selectOption('tarjeta-mp-demo')
+    await grupo.waitFor({ timeout: 3000 })
+    if (!(await grupo.getByLabel('De contado').isChecked())) problemas.push('«¿A meses?» no empieza en «De contado»')
+    // Con meses y luego débito: se quita y se avisa con texto.
+    await grupo.getByLabel('Sin intereses').check()
+    await dialogo.getByLabel('Pagaste con').selectOption('debito-demo')
+    const quitado = await dialogo.getByRole('status').filter({ hasText: 'Quité «a meses»' }).waitFor({ timeout: 3000 }).then(() => true, () => false)
+    if (!quitado) problemas.push('al pasar de tarjeta a débito con meses elegidos no se avisó que se quitó «a meses»')
+    await dialogo.getByLabel('Pagaste con').selectOption('tarjeta-mp-demo')
+    await grupo.getByLabel('Con intereses').check()
+    await dialogo.getByLabel(/^Meses/).selectOption('6')
+    const antesPost = estado.postsMovimientos
+    const antesPrefs = estado.patchesPrefs
+    // Sin mensualidad con intereses: error con role=alert y nada guardado.
+    await dialogo.getByRole('button', { name: 'Guardar', exact: true }).click()
+    const alerta = await dialogo.getByRole('alert').innerText({ timeout: 3000 }).catch(() => '')
+    if (!alerta.includes('Con intereses, anota la mensualidad que te da el banco.')) problemas.push('con intereses y sin mensualidad no se marcó el error: ' + alerta)
+    if (estado.postsMovimientos !== antesPost || estado.patchesPrefs !== antesPrefs) problemas.push('con intereses y sin mensualidad algo se guardó')
+    await dialogo.getByLabel(/^Mensualidad/).fill('230')
+    const texto = (await dialogo.innerText()).replace(/\s+/g, ' ')
+    if (!texto.includes('6 mensualidades de $230.00 · total $1,380.00 · intereses $180.00'))
+      problemas.push('el diálogo no muestra en vivo «6 mensualidades de $230.00 · total $1,380.00 · intereses $180.00»: ' + texto.slice(0, 400))
+    if (!texto.includes('La que te da el banco, ya con intereses.')) problemas.push('la mensualidad con intereses no dice «La que te da el banco, ya con intereses»')
+    if (!/La primera mensualidad cae en el corte de [a-záéíóú]+ de \d{4}/.test(texto)) problemas.push('el diálogo no dice en qué corte cae la primera mensualidad: ' + texto.slice(0, 400))
+    await dialogo.locator('.resumen-meses').evaluate((el) => el.scrollIntoView({ block: 'center' }))
+    await page.waitForTimeout(200)
+    await page.screenshot({ path: captura('gasto-meses') })
+    await dialogo.getByRole('button', { name: 'Guardar', exact: true }).click()
+    await dialogo.waitFor({ state: 'hidden', timeout: 8000 })
+    if (estado.postsMovimientos !== antesPost + 1) problemas.push(`el gasto a meses hizo ${estado.postsMovimientos - antesPost} POST de fila (se esperaba 1)`)
+    if (estado.patchesPrefs !== antesPrefs + 1) problemas.push(`el gasto a meses hizo ${estado.patchesPrefs - antesPrefs} PATCH de prefs (se esperaba 1)`)
+    const id = estado.ultimoPost?.rowId
+    const ligadas = msiGuardadas(estado, 'tarjeta-mp-demo').filter((m) => m.movimientoId === id)
+    if (!id || ligadas.length !== 1) problemas.push(`la compra a meses no quedó ligada una vez al gasto ${id}: ` + JSON.stringify(msiGuardadas(estado, 'tarjeta-mp-demo')))
+    else {
+      const m = ligadas[0]
+      if (!m.intereses || m.meses !== 6 || m.monto !== '1200.00' || m.mensualidad !== '230' || m.concepto !== 'Bici Demo')
+        problemas.push('la compra a meses guardada no es la del gasto: ' + JSON.stringify(m))
+    }
+    // «Pagar ~$X» suma solo la mensualidad.
+    const subio = await page
+      .waitForFunction(
+        ([antes]) => {
+          const li = [...document.querySelectorAll('section[aria-labelledby="fin-tarjetas"] li')].find((x) => x.innerText.includes('Mercado Pago Demo'))
+          const m = li?.innerText.replace(/\s+/g, ' ').match(/Pagar ~?\$([\d,]+)\.(\d\d)/)
+          return !!m && Number(m[1].replace(/,/g, '')) * 100 + Number(m[2]) !== antes
+        },
+        [antesPagar],
+        { timeout: 8000 },
+      )
+      .then(() => true, () => false)
+    const despues = centavosDe(await mp.innerText())
+    if (!subio || despues - antesPagar !== 23000)
+      problemas.push(`«Pagar ~$X» de Mercado Pago Demo pasó de ${antesPagar / 100} a ${despues / 100}: debía subir solo la mensualidad ($230.00)`)
+    // La fila en «Debo» con la línea de intereses (aparte de «de eso»).
+    await abrirDeuda(page)
+    const fila = page.locator('#fin-debo-tarjetas li').filter({ hasText: 'Mercado Pago Demo' }).first()
+    const lineaDebo = (await fila.innerText({ timeout: 5000 })).replace(/\s+/g, ' ')
+    if (!/Faltan \$1,380\.00( MXN)? en mensualidades; de eso ~\$180\.00( MXN)? son intereses/.test(lineaDebo))
+      problemas.push('la fila de Mercado Pago Demo en «Debo» no dice «Faltan $1,380.00 en mensualidades; de eso ~$180.00 son intereses»: ' + lineaDebo)
+    if (lineaDebo.includes('a meses por facturar')) problemas.push('la compra con intereses entró en «de eso, $X a meses por facturar»')
+    await fila.scrollIntoViewIfNeeded()
+    await page.waitForTimeout(200)
+    await fila.screenshot({ path: captura('debo-intereses') })
+    // «Compras a meses» de la tarjeta: la compra con su total e intereses, con texto.
+    await fila.getByRole('button', { name: 'Compras a meses (1)' }).click({ timeout: 5000 })
+    const lista = page.getByRole('dialog', { name: 'Compras a meses · Mercado Pago Demo' })
+    await lista.waitFor({ timeout: 5000 })
+    const item = (await lista.locator('li').filter({ hasText: 'Bici Demo' }).innerText()).replace(/\s+/g, ' ')
+    if (!/Con intereses · total \$1,380\.00( MXN)? · intereses \$180\.00( MXN)?/.test(item))
+      problemas.push('«Compras a meses» no dice «Con intereses · total $1,380.00 · intereses $180.00»: ' + item)
+    if (!/Faltan \$1,380\.00( MXN)? en mensualidades; de eso ~\$180\.00( MXN)? son intereses/.test(item))
+      problemas.push('«Compras a meses» no dice lo que falta de la compra con intereses: ' + item)
+    await page.waitForTimeout(200)
+    await page.screenshot({ path: captura('msi-intereses') })
+    await lista.getByRole('button', { name: 'Cerrar' }).last().click()
+    await lista.waitFor({ state: 'hidden', timeout: 5000 })
+    // El detalle la precarga; «De contado» la quita con confirmación.
+    const nueva = seccion.locator('.mov-row').filter({ hasText: 'Bici Demo' }).first()
+    await nueva.click({ timeout: 5000 })
+    const detalle = page.getByRole('dialog', { name: 'Gasto anotado a mano' })
+    await detalle.waitFor({ timeout: 5000 })
+    const grupoDetalle = detalle.getByRole('group', { name: '¿A meses?' })
+    if (!(await grupoDetalle.getByLabel('Con intereses').isChecked())) problemas.push('el detalle no precarga «Con intereses»')
+    if ((await detalle.getByLabel(/^Mensualidad/).inputValue()) !== '230') problemas.push('el detalle no precarga la mensualidad')
+    await detalle.locator('.resumen-meses').evaluate((el) => el.scrollIntoView({ block: 'center' }))
+    await page.waitForTimeout(200)
+    await page.screenshot({ path: captura('gasto-meses-editar') })
+    await grupoDetalle.getByLabel('De contado').check()
+    let confirmado = ''
+    page.once('dialog', (d) => {
+      confirmado = d.message()
+      void d.accept()
+    })
+    await detalle.getByRole('button', { name: 'Guardar', exact: true }).click()
+    await detalle.waitFor({ state: 'hidden', timeout: 8000 })
+    if (!confirmado.includes('dejará de ser a meses')) problemas.push('pasar a «De contado» no pidió confirmación: ' + confirmado)
+    if (msiGuardadas(estado, 'tarjeta-mp-demo').some((m) => m.movimientoId === id)) problemas.push('«De contado» no quitó la compra a meses ligada')
+    console.log(`ok ${captura('gasto-meses')} (gasto a meses con intereses)`)
+  } catch (e) {
+    problemas.push('no se pudo revisar «¿A meses?» en «Agregar gasto»: ' + String(e.message).split('\n')[0])
+  }
+}
+
+// «Fue a meses» en el detalle de un aviso de compra con tarjeta (Nu Demo, mes
+// anterior): el formulario sale precargado y ligado al aviso, en su tarjeta;
+// al guardar el detalle dice «A meses: 3 × $X (sin intereses)» y ofrece
+// «Editar compra a meses». Un gasto desde la cuenta (pago de CFE) no ofrece el
+// botón. Captura `finanzas-fue-a-meses-*` (el detalle con el botón).
+async function revisarFueAMeses(page, estado, salida, tema, tam, problemas) {
+  const archivo = join(salida, `finanzas-fue-a-meses-${tema}-${tam}.png`)
+  const seccion = page.locator('section[aria-labelledby="fin-movimientos"]')
+  const dialogo = page.getByRole('dialog', { name: 'Movimiento' })
+  try {
+    await seccion.getByRole('button', { name: 'Mes anterior' }).click({ timeout: 5000 })
+    const fila = avisoDeGasto(page).filter({ hasText: /restaurante demo/i }).first()
+    await fila.click({ timeout: 8000 })
+    await dialogo.waitFor({ timeout: 5000 })
+    const boton = dialogo.getByRole('button', { name: 'Fue a meses' })
+    await boton.waitFor({ timeout: 3000 })
+    await page.waitForTimeout(200)
+    await page.screenshot({ path: archivo })
+    await boton.click()
+    const form = page.getByRole('dialog', { name: 'Agregar compra a meses' })
+    await form.waitFor({ timeout: 5000 })
+    if ((await form.getByLabel('Precio de la compra (MXN)').inputValue()) !== '320.00') problemas.push('«Fue a meses» no precarga el monto del aviso')
+    if (!/restaurante demo/i.test(await form.getByLabel('Concepto').inputValue())) problemas.push('«Fue a meses» no precarga el comercio como concepto')
+    if (await form.getByLabel('Tarjeta').count()) problemas.push('«Fue a meses» pide la tarjeta aunque el aviso es de Nu Demo (terminación 1111)')
+    if (!(await form.innerText()).includes('Ligada a:')) problemas.push('«Fue a meses» no dice a qué gasto queda ligada')
+    await form.getByLabel(/^Meses/).selectOption('3')
+    const antes = estado.patchesPrefs
+    await form.getByRole('button', { name: 'Guardar' }).click()
+    await dialogo.waitFor({ timeout: 5000 })
+    const resumen = await dialogo.getByText(/^A meses: 3 × \$106\.66 \(sin intereses\)$/).waitFor({ timeout: 5000 }).then(() => true, () => false)
+    if (!resumen) problemas.push('tras «Fue a meses» el detalle no dice «A meses: 3 × $106.66 (sin intereses)»')
+    if (!(await dialogo.getByRole('button', { name: 'Editar compra a meses' }).count())) problemas.push('tras «Fue a meses» el detalle no ofrece «Editar compra a meses»')
+    if (estado.patchesPrefs !== antes + 1) problemas.push(`«Fue a meses» hizo ${estado.patchesPrefs - antes} PATCH de prefs (se esperaba 1)`)
+    const ligada = msiGuardadas(estado, 'tarjeta-nu-demo').filter((m) => /^aviso-demo-/.test(m.movimientoId ?? ''))
+    if (ligada.length !== 1) problemas.push('«Fue a meses» no dejó una compra ligada al aviso en Nu Demo: ' + JSON.stringify(msiGuardadas(estado, 'tarjeta-nu-demo')))
+    await dialogo.getByRole('button', { name: 'Cancelar' }).click()
+    await dialogo.waitFor({ state: 'hidden', timeout: 5000 })
+    // Un gasto pagado desde la cuenta (no con tarjeta) no ofrece «Fue a meses».
+    await avisoDeGasto(page).filter({ hasText: /cfe/i }).first().click({ timeout: 5000 })
+    await dialogo.waitFor({ timeout: 5000 })
+    if (await dialogo.getByRole('button', { name: 'Fue a meses' }).count()) problemas.push('un gasto desde la cuenta (CFE) ofrece «Fue a meses»')
+    await dialogo.getByRole('button', { name: 'Cancelar' }).click()
+    await dialogo.waitFor({ state: 'hidden', timeout: 5000 })
+    console.log(`ok ${archivo} (fue a meses)`)
+  } catch (e) {
+    problemas.push('no se pudo revisar «Fue a meses»: ' + String(e.message).split('\n')[0])
+  }
+}
+
+// Inicio, sin haber abierto Finanzas: un gasto a meses con intereses se guarda
+// por la cola de Finanzas con App como base (nada de «Cola sin vista
+// conectada»). La primera vez PATCH /account/prefs falla: el diálogo dice que
+// el gasto sí se guardó y «Reintentar la compra a meses» guarda solo las prefs
+// (captura `inicio-gasto-meses-reintentar-*`). Al final, 1 POST + 1 PATCH, la
+// compra ligada una vez y «Tarjetas por pagar» recalculado sin recargar.
+async function revisarAMesesInicio(page, estado, salida, tema, tam, problemas) {
+  try {
+    await page.evaluate(() => window.scrollTo(0, 0))
+    const seccion = page.locator('section[aria-labelledby="inicio-tarjetas"]').first()
+    await seccion.locator('.por-pagar').first().waitFor({ timeout: 8000 })
+    const antesTexto = (await seccion.innerText()).replace(/\s+/g, ' ')
+    await page.locator('.inicio-head').getByRole('button', { name: 'Agregar gasto' }).click({ timeout: 5000 })
+    const dialogo = page.getByRole('dialog', { name: 'Agregar gasto' })
+    await dialogo.waitFor({ timeout: 5000 })
+    await dialogo.getByLabel('Monto (MXN)').fill('1,200.00')
+    await dialogo.getByLabel('Comercio o concepto').fill('Bici Demo')
+    await dialogo.getByLabel('Pagaste con').selectOption('tarjeta-mp-demo')
+    const grupo = dialogo.getByRole('group', { name: '¿A meses?' })
+    await grupo.getByLabel('Con intereses').check()
+    await dialogo.getByLabel(/^Meses/).selectOption('6')
+    await dialogo.getByLabel(/^Mensualidad/).fill('230')
+    const antesPost = estado.postsMovimientos
+    const antesPrefs = estado.patchesPrefs
+    // Primero las prefs fallan: el gasto queda guardado, se dice, y se reintenta solo la compra a meses.
+    const problemasAntes = problemas.length
+    estado.fallarPrefs = true
+    await dialogo.getByRole('button', { name: 'Guardar', exact: true }).click()
+    const reintentar = dialogo.getByRole('button', { name: 'Reintentar la compra a meses' })
+    await reintentar.waitFor({ timeout: 8000 })
+    estado.fallarPrefs = false
+    const alerta = await dialogo.getByRole('alert').innerText().catch(() => '')
+    if (alerta !== `El gasto se guardó, pero no pude guardar la compra a meses: ${FALLA_PREFS}`)
+      problemas.push('con las prefs fallando el diálogo no dijo que el gasto sí se guardó: ' + alerta)
+    if (estado.postsMovimientos !== antesPost + 1) problemas.push(`con las prefs fallando se hicieron ${estado.postsMovimientos - antesPost} POST de fila (se esperaba 1)`)
+    // El 500 simulado de PATCH /account/prefs queda en la consola: es esperado.
+    const i500 = problemas.findIndex((p, i) => i >= problemasAntes && /^console\.error: .*status of 500/.test(p))
+    if (i500 >= 0) problemas.splice(i500, 1)
+    await page.waitForTimeout(200)
+    await page.screenshot({ path: join(salida, `inicio-gasto-meses-reintentar-${tema}-${tam}.png`) })
+    await reintentar.click()
+    const cerrado = await dialogo.waitFor({ state: 'hidden', timeout: 8000 }).then(() => true, () => false)
+    if (!cerrado) problemas.push('desde Inicio el gasto a meses no se guardó: ' + (await dialogo.getByRole('alert').innerText().catch(() => '')))
+    if (estado.postsMovimientos !== antesPost + 1 || estado.patchesPrefs !== antesPrefs + 1)
+      problemas.push(`desde Inicio el gasto a meses (con un reintento) hizo ${estado.postsMovimientos - antesPost} POST y ${estado.patchesPrefs - antesPrefs} PATCH de prefs (se esperaba 1 y 1)`)
+    const id = estado.ultimoPost?.rowId
+    if (msiGuardadas(estado, 'tarjeta-mp-demo').filter((m) => m.movimientoId === id).length !== 1)
+      problemas.push('desde Inicio la compra a meses no quedó ligada al gasto')
+    const cambio = await page
+      .waitForFunction(
+        (antes) => {
+          const s = document.querySelector('section[aria-labelledby="inicio-tarjetas"]')
+          return !!s && s.innerText.replace(/\s+/g, ' ') !== antes
+        },
+        antesTexto,
+        { timeout: 8000 },
+      )
+      .then(() => true, () => false)
+    if (!cambio) problemas.push('tras el gasto a meses desde Inicio, «Tarjetas por pagar» no cambió sin recargar')
+    console.log('ok gasto a meses desde Inicio')
+  } catch (e) {
+    problemas.push('no se pudo revisar el gasto a meses desde Inicio: ' + String(e.message).split('\n')[0])
+  }
+}
+
 // Un dedo de `desde` a `hasta` (px de la ventana) con eventos táctiles reales
 // de Chromium (CDP): el navegador los convierte en pointer events `touch` y
 // respeta `touch-action`.
@@ -2007,7 +2265,10 @@ try {
         if (vista === 'finanzas') await revisarCajitaSinCajitas(page, estado, join(salida, `finanzas-cajita-sin-cajitas-${tema}-${tam}.png`), problemas)
         if (vista === 'finanzas') await revisarGastoManual(page, estado, salida, tema, tam, problemas)
         if (vista === 'finanzas') await revisarGastoTitulo(page, estado, salida, tema, tam, problemas)
+        if (vista === 'finanzas') await revisarGastoAMeses(page, estado, salida, tema, tam, problemas)
+        if (vista === 'finanzas') await revisarFueAMeses(page, estado, salida, tema, tam, problemas)
         if (vista === 'inicio') await revisarGastoInicio(page, estado, salida, tema, tam, problemas)
+        if (vista === 'inicio') await revisarAMesesInicio(page, estado, salida, tema, tam, problemas)
         // Gráficas del mes: en móvil están plegadas; hay que abrirlas y esperar a Recharts.
         if (vista === 'mensual') {
           const ver = page.getByRole('button', { name: 'Ver gráficas del mes' })

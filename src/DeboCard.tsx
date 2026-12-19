@@ -188,6 +188,14 @@ function Fila({
         {d.monto !== null && d.aMeses > 0n && (
           <small className="help">(de eso, {mxn(d.aMeses)} a meses por facturar)</small>
         )}
+        {/* Las compras con intereses no entran en «de eso»: no se sabe si el
+            banco mete los intereses futuros en su saldo. */}
+        {d.conIntereses.faltan > 0n && (
+          <small className="help">
+            Faltan {mxn(d.conIntereses.faltan)} en mensualidades; de eso ~{mxn(d.conIntereses.intereses)} son
+            intereses
+          </small>
+        )}
         {d.estado === 'desactualizado' && (
           <small className="help">No sé a qué tarjeta fue un pago reciente: actualiza su saldo</small>
         )}

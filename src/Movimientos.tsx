@@ -21,7 +21,10 @@ import {
   type TipoMov,
 } from './movimientos'
 import type { Settings } from './settings'
-import { bancoDeCuenta, type Cuenta } from './finanzas'
+import { bancoDeCuenta, CuentaBorrada, type Cuenta } from './finanzas'
+import { guardarFinanzas, recargarFinanzas } from './colaFinanzas'
+import { msiDelMovimiento, puedeSerAMeses, tarjetasDelGasto, textoAMeses } from './gastoMeses'
+import { FormularioMsi } from './MsiDialog'
 import { BotonAgregarGasto, useAgregarGasto } from './AgregarGasto'
 import { GastoDialog } from './GastoDialog'
 import { cajitasNu } from './cajitas'
@@ -70,10 +73,70 @@ const resumenTexto = (m: Movimiento) => {
   return t.length > 90 ? t.slice(0, 89) + '…' : t
 }
 
+// «Fue a meses» en el detalle de un gasto con tarjeta: abre el formulario de
+// compra a meses precargado con el gasto y ligado a él, en la tarjeta que le
+// corresponde (`tarjetasDelGasto`; si hay varias posibles o ninguna, el dueño
+// la elige). Ya ligado: «A meses: N × $X (…)» y «Editar compra a meses». El
+// formulario reemplaza al detalle mientras está abierto y se guarda por la
+// cola compartida de Finanzas.
+function ResumenAMeses({ m, cuentas, abrir, ocupado }: { m: Movimiento; cuentas: Cuenta[]; abrir: () => void; ocupado: boolean }) {
+  const ligada = msiDelMovimiento(cuentas, m.id)
+  const hayTarjetas = cuentas.some((c) => c.tipo === 'tarjeta')
+  return (
+    <div className="mov-meses">
+      {ligada && <p className="fin-line">{textoAMeses(ligada.msi)}</p>}
+      <button type="button" className="secondary" disabled={ocupado || !hayTarjetas} onClick={abrir}>
+        {ligada ? 'Editar compra a meses' : 'Fue a meses'}
+      </button>
+      {!hayTarjetas && <small className="help">Agrega tu tarjeta en Finanzas para anotarla a meses.</small>}
+    </div>
+  )
+}
+
+function FormularioAMeses({ m, cuentas, volver }: { m: Movimiento; cuentas: Cuenta[]; volver: () => void }) {
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState('')
+  const ligada = msiDelMovimiento(cuentas, m.id)
+  const posibles = tarjetasDelGasto(cuentas, m)
+  const tarjeta = ligada?.tarjeta ?? (posibles.length === 1 ? posibles[0] : null)
+  async function guardar(cambio: Parameters<typeof guardarFinanzas>[0]): Promise<boolean> {
+    setBusy(true)
+    setError('')
+    try {
+      await guardarFinanzas(cambio)
+      return true
+    } catch (err) {
+      // La tarjeta se borró en otra sesión: se recarga la lista y se dice.
+      if (err instanceof CuentaBorrada) await recargarFinanzas().catch(() => undefined)
+      setError(message(err))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <FormularioMsi
+      tarjeta={tarjeta}
+      tarjetas={posibles.length === 1 ? undefined : cuentas.filter((c) => c.tipo === 'tarjeta')}
+      finanzas={{ cuentas }}
+      movimientos={[m]}
+      msi={ligada?.msi ?? null}
+      movimiento={m}
+      guardar={guardar}
+      volver={volver}
+      busy={busy}
+      error={error}
+      setError={setError}
+      close={volver}
+    />
+  )
+}
+
 function MovimientoDialog({
   m,
   aviso,
   cajitas,
+  cuentas,
   enTope,
   close,
   guardado,
@@ -82,6 +145,7 @@ function MovimientoDialog({
   m: Movimiento
   aviso: Aviso
   cajitas: Cuenta[]
+  cuentas: Cuenta[]
   enTope?: Set<string>
   close: () => void
   guardado: () => void
@@ -97,6 +161,8 @@ function MovimientoDialog({
     [regla, setRegla] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
+  // «Fue a meses» abierto: el formulario reemplaza al detalle.
+  const [aMeses, setAMeses] = useState(false)
   const comercio = m.comercio.trim()
   const clave = normalizarTexto(comercio)
 
@@ -152,6 +218,7 @@ function MovimientoDialog({
       setBusy(false)
     }
   }
+  if (aMeses) return <FormularioAMeses m={m} cuentas={cuentas} volver={() => setAMeses(false)} />
   return (
     <Modal title="Movimiento" close={close} locked={busy}>
       <dl className="mov-datos">
@@ -168,6 +235,10 @@ function MovimientoDialog({
         <dt>Hora</dt>
         <dd>{horaLegible(aviso)}</dd>
       </dl>
+      {/* Solo un gasto con tarjeta puede ser a meses (uno de débito, no). */}
+      {puedeSerAMeses(m) && (
+        <ResumenAMeses m={m} cuentas={cuentas} abrir={() => setAMeses(true)} ocupado={busy} />
+      )}
       {/* Dos formularios hermanos: el monto de la cajita y, abajo, la nota. */}
       {pideMonto && (
         <section className="mov-caja" aria-labelledby="mov-caja-titulo">
@@ -616,6 +687,7 @@ export function Movimientos({
           m={actual}
           aviso={aviso}
           cajitas={cajitasNu({ cuentas })}
+          cuentas={cuentas}
           enTope={enTope}
           close={() => setAbierto(null)}
           guardado={() => {

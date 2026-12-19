@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { CamposMeses } from './AMeses'
+import { montoEditable } from './cajitas'
 import {
   conMsi,
   CuentaBorrada,
@@ -12,7 +14,9 @@ import {
 } from './finanzas'
 import { aCentavos } from './flujo'
 import { Modal } from './ImportDialog'
-import { avisosParaMsi, estadoMsi, primerMesPropuesto, ultimoCorte } from './deuda'
+import { avisosParaMsi, costoMsi, estadoMsi, primerMesPropuesto, ultimoCorte } from './deuda'
+import { MENSUALIDAD_OBLIGATORIA } from './finanzas'
+import { mesesDelPlan, planDeMsi, type PlanMeses } from './gastoMeses'
 import { fechaLarga } from './inicio'
 import { message, money, monthLabel, today } from './model'
 import type { Movimiento } from './movimientos'
@@ -20,13 +24,14 @@ import type { Movimiento } from './movimientos'
 const mxn = (v: bigint) => money(aCentavos(v), 'MXN')
 
 type DatosMsi = {
+  tarjetaId: string
   concepto: string
   monto: string
-  meses: string
   fecha: string
   primerMes: string
   movimientoId: string
-  mensualidad: string
+  // Sin o con intereses, meses y mensualidad (`CamposMeses`).
+  plan: PlanMeses
 }
 
 // Compras a meses de una tarjeta: la lista con lo que falta y el formulario
@@ -105,6 +110,7 @@ export function MsiDialog({
         <ul className="msi-lista">
           {lista.map((m) => {
             const e = estadoMsi(m, corte)
+            const costo = costoMsi(m)
             return (
               <li key={m.id}>
                 <div>
@@ -115,6 +121,23 @@ export function MsiDialog({
                       ? 'Terminó en ' + monthLabel(e.termina)
                       : 'faltan ' + e.restantes + ' · termina en ' + monthLabel(e.termina)}
                   </span>
+                  {m.intereses ? (
+                    <>
+                      <small className="help">
+                        Con intereses · total {mxn(costo.total)} · intereses {mxn(costo.intereses)}
+                      </small>
+                      {e.restantes > 0 && (
+                        <small className="help">
+                          Faltan {mxn(e.porFacturar)} en mensualidades; de eso ~{mxn(e.interesesPorPagar)} son intereses
+                        </small>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <small className="help">Sin intereses · precio {mxn(costo.total)}</small>
+                      {e.restantes > 0 && <small className="help">Faltan {mxn(e.porFacturar)} en mensualidades</small>}
+                    </>
+                  )}
                 </div>
                 <div className="fin-actions">
                   <button
@@ -154,11 +177,19 @@ export function MsiDialog({
   )
 }
 
-function FormularioMsi({
+// El formulario de una compra a meses: sin o con intereses (mismas reglas que
+// «Agregar gasto»). Desde la lista de una tarjeta liga el aviso de la compra
+// con «Aviso de esta compra». Con `movimiento` («Fue a meses» en el detalle de
+// un gasto) queda ligada a ese gasto y precargada con él; si hay `tarjetas`
+// para elegir (ninguna o varias posibles), pide la tarjeta. Si el dueño cambia
+// la tarjeta de una compra guardada, se mueve (conserva su id).
+export function FormularioMsi({
   tarjeta,
+  tarjetas,
   finanzas,
   movimientos,
   msi,
+  movimiento,
   guardar,
   volver,
   busy,
@@ -166,10 +197,12 @@ function FormularioMsi({
   setError,
   close,
 }: {
-  tarjeta: Cuenta
+  tarjeta: Cuenta | null
+  tarjetas?: Cuenta[]
   finanzas: Datos
   movimientos: Movimiento[]
   msi: Msi | null
+  movimiento?: Movimiento
   guardar: (cambio: (f: Datos) => Datos) => Promise<boolean>
   volver: () => void
   busy: boolean
@@ -177,48 +210,93 @@ function FormularioMsi({
   setError: (e: string) => void
   close: () => void
 }) {
-  const [d, setD] = useState<DatosMsi>(() => ({
-    concepto: msi?.concepto ?? '',
-    monto: msi?.monto ?? '',
-    meses: msi ? String(msi.meses) : '',
-    fecha: msi?.fecha ?? today(),
-    primerMes: msi?.primerMes ?? primerMesPropuesto(tarjeta, today()),
-    movimientoId: msi?.movimientoId ?? '',
-    mensualidad: msi?.mensualidad ?? '',
-  }))
+  const [d, setD] = useState<DatosMsi>(() => {
+    const fecha = msi?.fecha ?? movimiento?.fecha ?? today()
+    return {
+      tarjetaId: tarjeta?.id ?? '',
+      concepto: msi?.concepto ?? movimiento?.comercio.trim().slice(0, 60) ?? '',
+      monto: msi?.monto ?? (movimiento?.monto != null ? montoEditable(movimiento.monto) : ''),
+      fecha,
+      primerMes: msi?.primerMes ?? (tarjeta ? primerMesPropuesto(tarjeta, fecha) : fecha.slice(0, 7)),
+      movimientoId: msi?.movimientoId ?? movimiento?.id ?? '',
+      plan: msi ? planDeMsi(msi) : { tipo: 'sin', meses: '', otro: '', mensualidad: '' },
+    }
+  })
+  const elegida = (tarjetas ?? finanzas.cuentas).find((c) => c.id === d.tarjetaId) ?? null
   const cambiar = (patch: Partial<DatosMsi>) => {
     setD((x) => ({ ...x, ...patch }))
     setError('')
   }
   // Los avisos ya ligados a otras compras no se ofrecen; el ligado a esta sí.
   const otros = new Set(
-    (tarjeta.msi ?? []).flatMap((m) => (m.id !== msi?.id && m.movimientoId ? [m.movimientoId] : [])),
+    (elegida?.msi ?? []).flatMap((m) => (m.id !== msi?.id && m.movimientoId ? [m.movimientoId] : [])),
   )
-  const candidatos = avisosParaMsi(tarjeta, finanzas.cuentas, movimientos, d.fecha, d.monto, otros)
+  const candidatos = elegida && !movimiento ? avisosParaMsi(elegida, finanzas.cuentas, movimientos, d.fecha, d.monto, otros) : []
   // El aviso ya ligado sigue visible aunque la fecha o el monto cambien.
   const ligado = movimientos.find((m) => m.id === d.movimientoId)
   const opciones = ligado && !candidatos.some((m) => m.id === ligado.id) ? [ligado, ...candidatos] : candidatos
-  const datos = () => ({
-    concepto: d.concepto,
-    monto: d.monto,
-    meses: Number(d.meses),
-    fecha: d.fecha,
-    primerMes: d.primerMes,
-    ...(d.movimientoId ? { movimientoId: d.movimientoId } : {}),
-    // Vacía: la app divide el monto entre los meses (al editar, se quita).
-    ...(normalizarMonto(d.mensualidad) ? { mensualidad: normalizarMonto(d.mensualidad) } : {}),
-  })
+  const datos = (): Omit<Msi, 'id'> => {
+    const mensualidad = normalizarMonto(d.plan.mensualidad)
+    return {
+      concepto: d.concepto,
+      monto: d.monto,
+      meses: mesesDelPlan(d.plan) ?? 0,
+      fecha: d.fecha,
+      primerMes: d.primerMes,
+      ...(d.movimientoId ? { movimientoId: d.movimientoId } : {}),
+      // Vacía: sin intereses, la app divide el monto entre los meses (al editar, se quita).
+      ...(mensualidad ? { mensualidad } : {}),
+      ...(d.plan.tipo === 'con' ? { intereses: true as const } : {}),
+    }
+  }
   async function submit(e: FormEvent) {
     e.preventDefault()
+    if (!elegida) return setError('Elige la tarjeta de esta compra.')
     const id = msi?.id ?? crypto.randomUUID()
-    const invalido = msiError({ ...datos(), monto: normalizarMonto(d.monto) })
+    const invalido =
+      d.plan.tipo === 'con' && !normalizarMonto(d.plan.mensualidad)
+        ? MENSUALIDAD_OBLIGATORIA
+        : msiError({ ...datos(), monto: normalizarMonto(d.monto) })
     if (invalido) return setError(invalido)
-    if (await guardar((f) => conMsi(f, tarjeta.id, id, datos()))) volver()
+    // La tarjeta donde estaba guardada (si el dueño la cambió, se mueve).
+    const antes = msi ? finanzas.cuentas.find((c) => c.tipo === 'tarjeta' && c.msi?.some((m) => m.id === msi.id)) : undefined
+    const cambio = (f: Datos) =>
+      conMsi(antes && antes.id !== elegida.id ? sinMsi(f, antes.id, id) : f, elegida.id, id, datos())
+    if (await guardar(cambio)) volver()
   }
+  const opcionTarjeta = (c: Cuenta) => c.nombre + (c.terminacion ? ' · ••' + c.terminacion : '')
   return (
     <Modal title={msi ? 'Editar compra a meses' : 'Agregar compra a meses'} close={close} locked={busy}>
       <form onSubmit={submit}>
         <fieldset disabled={busy} className="fin-form">
+          {movimiento && (
+            <p className="hint">
+              Ligada a: {fechaLarga(movimiento.fecha)} · {movimiento.comercio || 'Sin comercio'} ·{' '}
+              {movimiento.monto === null ? '—' : mxn(movimiento.monto)}
+            </p>
+          )}
+          {tarjetas && (
+            <label>
+              Tarjeta
+              <select
+                value={d.tarjetaId}
+                onChange={(e) => {
+                  const t = tarjetas.find((c) => c.id === e.target.value)
+                  cambiar({ tarjetaId: e.target.value, ...(t && d.fecha ? { primerMes: primerMesPropuesto(t, d.fecha) } : {}) })
+                }}
+              >
+                <option value="">Elige…</option>
+                {tarjetas.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {opcionTarjeta(c)}
+                  </option>
+                ))}
+              </select>
+              {tarjetas.length > 1 && !tarjeta && (
+                <small className="help">No sé con cuál de tus tarjetas fue: elígela.</small>
+              )}
+            </label>
+          )}
           <label>
             Concepto
             <input
@@ -229,7 +307,7 @@ function FormularioMsi({
             />
           </label>
           <label>
-            Monto total (MXN)
+            Precio de la compra (MXN)
             <input
               inputMode="decimal"
               placeholder="12,000.00"
@@ -237,28 +315,14 @@ function FormularioMsi({
               onChange={(e) => cambiar({ monto: e.target.value })}
             />
           </label>
-          <label>
-            Meses
-            <input
-              inputMode="numeric"
-              placeholder="12"
-              value={d.meses}
-              onChange={(e) => cambiar({ meses: e.target.value })}
-            />
-          </label>
-          <label>
-            Mensualidad del banco (opcional)
-            <input
-              inputMode="decimal"
-              placeholder="1,000.00"
-              value={d.mensualidad}
-              onChange={(e) => cambiar({ mensualidad: e.target.value })}
-            />
-            <small className="help">
-              La que dice tu estado de cuenta en «Pago requerido». Si la dejas vacía, la app divide el monto entre
-              los meses.
-            </small>
-          </label>
+          <CamposMeses
+            id="msi"
+            leyenda="Intereses"
+            plan={d.plan}
+            cambiar={(p) => cambiar({ plan: { ...d.plan, ...p } })}
+            monto={d.monto}
+            conContado={false}
+          />
           <label>
             Fecha de compra
             <input
@@ -267,7 +331,7 @@ function FormularioMsi({
               onChange={(e) =>
                 cambiar({
                   fecha: e.target.value,
-                  primerMes: e.target.value ? primerMesPropuesto(tarjeta, e.target.value) : d.primerMes,
+                  primerMes: e.target.value && elegida ? primerMesPropuesto(elegida, e.target.value) : d.primerMes,
                 })
               }
             />
@@ -277,18 +341,20 @@ function FormularioMsi({
             <input type="month" value={d.primerMes} onChange={(e) => cambiar({ primerMes: e.target.value })} />
             <small className="help">El mes del corte que cobra la primera mensualidad.</small>
           </label>
-          <label>
-            Aviso de esta compra (opcional)
-            <select value={d.movimientoId} onChange={(e) => cambiar({ movimientoId: e.target.value })}>
-              <option value="">Sin ligar</option>
-              {opciones.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {fechaLarga(m.fecha)} · {m.comercio || 'Sin comercio'} · {m.monto === null ? '—' : mxn(m.monto)}
-                </option>
-              ))}
-            </select>
-            <small className="help">Liga el aviso para que no se cuente completo en lo que pagas este mes.</small>
-          </label>
+          {!movimiento && (
+            <label>
+              Aviso de esta compra (opcional)
+              <select value={d.movimientoId} onChange={(e) => cambiar({ movimientoId: e.target.value })}>
+                <option value="">Sin ligar</option>
+                {opciones.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {fechaLarga(m.fecha)} · {m.comercio || 'Sin comercio'} · {m.monto === null ? '—' : mxn(m.monto)}
+                  </option>
+                ))}
+              </select>
+              <small className="help">Liga el aviso para que no se cuente completo en lo que pagas este mes.</small>
+            </label>
+          )}
           {error && (
             <p role="alert" className="error field-error">
               {error}

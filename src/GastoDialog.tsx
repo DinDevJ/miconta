@@ -1,6 +1,20 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { CamposMeses } from './AMeses'
 import { borrarMovimiento, crearGastoManual, editarGastoManual, nuevoIdGasto } from './api'
-import type { Cuenta } from './finanzas'
+import { guardarFinanzas, recargarFinanzas } from './colaFinanzas'
+import { primerMesPropuesto } from './deuda'
+import { CuentaBorrada, type Cuenta } from './finanzas'
+import {
+  conMsiDeGasto,
+  DE_CONTADO,
+  errorBorrarMeses,
+  errorCompraMeses,
+  msiDelMovimiento,
+  planDeMsi,
+  planError,
+  textoPrimerCorte,
+  type PlanMeses,
+} from './gastoMeses'
 import {
   antesDelPrimerCorte,
   AYUDA_ANTES_DEL_PRIMER_CORTE,
@@ -13,10 +27,30 @@ import {
 import { Modal } from './ImportDialog'
 import { fullDate } from './inicio'
 import { message, today } from './model'
-import { bancoConComprasTarjeta, CATEGORIAS, categoriaDe, enMexico, MAX_COMERCIO, MAX_NOTA, type Aviso } from './movimientos'
+import {
+  bancoConComprasTarjeta,
+  CATEGORIAS,
+  categoriaDe,
+  enMexico,
+  gastoManualError,
+  MAX_COMERCIO,
+  MAX_NOTA,
+  type Aviso,
+} from './movimientos'
 import { bancoTarjeta } from './tarjetas'
 
 const opcion = (c: Cuenta) => c.nombre + (c.terminacion ? ' · ••' + c.terminacion : '')
+
+// La fila del gasto quedó guardada (o borrada) y la compra a meses no: el
+// diálogo ofrece reintentar SOLO la compra a meses.
+class FalloMeses extends Error {
+  constructor(
+    readonly aviso: Aviso | null,
+    texto: string,
+  ) {
+    super(texto)
+  }
+}
 
 // «Agregar gasto»: anota a mano un gasto del que el banco no avisó (Mercado
 // Pago no avisa sus compras con tarjeta, por ejemplo). Con `gasto`, es el
@@ -24,8 +58,16 @@ const opcion = (c: Cuenta) => c.nombre + (c.terminacion ? ' · ••' + c.termi
 // como quedó guardada (null si se eliminó). El id de la fila se pide una vez al
 // abrir: un reintento o un doble clic no crean dos filas.
 // Al agregar, «Guardar y anotar otro» guarda, avisa a `anotado` y deja el
-// diálogo abierto con la misma cuenta y fecha y un id nuevo (solo tras guardar:
-// un reintento tras un error sigue con el mismo id).
+// diálogo abierto con la misma cuenta y fecha, «De contado» y un id nuevo
+// (solo tras guardar: un reintento tras un error sigue con el mismo id).
+//
+// «¿A meses?» (solo con tarjeta): al guardar se escriben la fila del gasto y,
+// detrás, su compra a meses YA LIGADA (`conMsiDeGasto`, upsert por el id del
+// gasto) por la cola compartida de Finanzas (`guardarFinanzas`): fila → prefs.
+// Si la segunda falla, el gasto ya quedó: se dice y se ofrece reintentar solo
+// la compra a meses. Al editar, la compra ligada se precarga y se actualiza,
+// se mueve de tarjeta o se quita (con confirmación); al eliminar el gasto, se
+// borra también.
 export function GastoDialog({
   cuentas,
   gasto,
@@ -48,6 +90,13 @@ export function GastoDialog({
       : // Un gasto con el payload dañado conserva su fecha, para no moverlo de mes al repararlo.
         { monto: '', comercio: '', categoria: '', cuentaId: '', fecha: gasto?.fecha || hoy, nota: '' },
   )
+  // La compra a meses ya ligada a este gasto (al editar), en cualquier tarjeta.
+  const ligada = gasto ? msiDelMovimiento(cuentas, gasto.id) : null
+  const [plan, setPlan] = useState<PlanMeses>(() => (ligada ? planDeMsi(ligada.msi) : DE_CONTADO)),
+    // «Quité "a meses"» al pasar de una tarjeta a una cuenta de débito.
+    [quitado, setQuitado] = useState(false),
+    // La fila quedó guardada (o borrada) y la compra a meses no.
+    [pendiente, setPendiente] = useState<{ aviso: Aviso | null; otro: boolean; borrado: boolean } | null>(null)
   // Al agregar, la categoría sigue al comercio hasta que el dueño la elige.
   const [categoriaElegida, setCategoriaElegida] = useState(!!gasto)
   const [busy, setBusy] = useState(false),
@@ -56,6 +105,7 @@ export function GastoDialog({
     [anotadosAqui, setAnotadosAqui] = useState<Aviso[]>([])
   const otros = anotadosAqui.length
   const ocupado = useRef(false)
+
   const montoRef = useRef<HTMLInputElement>(null)
   useEffect(() => {
     if (otros > 0) montoRef.current?.focus()
@@ -67,6 +117,15 @@ export function GastoDialog({
         nuevo.categoria = patch.comercio.trim() ? categoriaDe(patch.comercio) : ''
       return nuevo
     })
+    if (patch.cuentaId !== undefined) {
+      // Una cuenta de débito no tiene compras a meses: se quita y se avisa.
+      const nueva = cuentas.find((c) => c.id === patch.cuentaId)
+      if (nueva?.tipo === 'tarjeta') setQuitado(false)
+      else if (plan.tipo !== 'contado') {
+        setPlan(DE_CONTADO)
+        setQuitado(true)
+      }
+    }
     setError('')
   }
   const tarjetas = cuentas.filter((c) => c.tipo === 'tarjeta')
@@ -78,6 +137,30 @@ export function GastoDialog({
   // Una tarjeta cuyo banco sí avisa las compras: anotarla también la contaría dos veces.
   const bancoElegido = elegida?.tipo === 'tarjeta' ? bancoTarjeta(elegida) : null
   const avisaCompras = bancoElegido !== null && bancoConComprasTarjeta(bancoElegido)
+  const tarjeta = elegida?.tipo === 'tarjeta' ? elegida : null
+  const aMeses = tarjeta !== null && plan.tipo !== 'contado'
+  // El primer mes guardado se conserva si la tarjeta y el corte de la fecha no cambian.
+  const primerMesGuardado =
+    ligada && tarjeta && ligada.tarjeta.id === tarjeta.id &&
+    primerMesPropuesto(tarjeta, ligada.msi.fecha) === primerMesPropuesto(tarjeta, d.fecha)
+      ? ligada.msi.primerMes
+      : undefined
+
+  // La compra a meses del gasto `a` guardado: se crea, actualiza, mueve o
+  // quita por la cola de Finanzas. Si falla, `FalloMeses` (la fila ya quedó).
+  async function guardarMeses(a: Aviso) {
+    const destino = aMeses
+      ? { tarjetaId: tarjeta.id, plan, gasto: { monto: d.monto, comercio: d.comercio, fecha: d.fecha } }
+      : null
+    if (!destino && !ligada) return
+    try {
+      await guardarFinanzas((f) => conMsiDeGasto(f, a.id, destino, crypto.randomUUID()))
+    } catch (err) {
+      // La tarjeta se borró en otra sesión: se recarga la lista.
+      if (err instanceof CuentaBorrada) await recargarFinanzas().catch(() => undefined)
+      throw new FalloMeses(a, errorCompraMeses(err))
+    }
+  }
 
   // `otro`: tras guardar, el diálogo sigue abierto para el siguiente gasto.
   async function correr(accion: () => Promise<Aviso | null>, otro = false) {
@@ -87,14 +170,19 @@ export function GastoDialog({
     setError('')
     try {
       const a = await accion()
+      setPendiente(null)
       if (!otro || !a) return guardado(a)
       setAnotadosAqui((xs) => [...xs, a])
       setD(siguienteGasto)
       setCategoriaElegida(false)
+      // Cada gasto nuevo empieza «De contado».
+      setPlan(DE_CONTADO)
+      setQuitado(false)
       setId(nuevoIdGasto())
       setBusy(false)
       anotado?.(a)
     } catch (err) {
+      if (err instanceof FalloMeses) setPendiente({ aviso: err.aviso, otro, borrado: err.aviso === null })
       setError(message(err))
       setBusy(false)
     } finally {
@@ -103,19 +191,56 @@ export function GastoDialog({
   }
   function guardar(e: FormEvent, otro = false) {
     e.preventDefault()
-    void correr(() => (gasto ? editarGastoManual(gasto, d, cuentas) : crearGastoManual(id, d, cuentas)), otro && !gasto)
+    // La compra a meses se revisa antes de escribir nada (después de los datos del gasto).
+    const invalido = aMeses ? (gastoManualError({ ...d, hoy }) ?? planError(plan, d, tarjeta)) : null
+    if (invalido) return setError(invalido)
+    // Dejar de ser a meses borra la compra ligada: se confirma.
+    if (ligada && !aMeses && !confirm(`Este gasto dejará de ser a meses: se borra su compra a meses de ${ligada.tarjeta.nombre}. ¿Seguir?`))
+      return
+    void correr(async () => {
+      const a = gasto ? await editarGastoManual(gasto, d, cuentas) : await crearGastoManual(id, d, cuentas)
+      await guardarMeses(a)
+      return a
+    }, otro && !gasto)
+  }
+  // Solo la compra a meses (la fila ya quedó guardada o borrada): no crea otra fila.
+  function reintentarMeses() {
+    if (!pendiente) return
+    const { aviso, otro } = pendiente
+    void correr(async () => {
+      if (aviso) {
+        await guardarMeses(aviso)
+        return aviso
+      }
+      await quitarMeses()
+      return null
+    }, otro)
+  }
+  async function quitarMeses() {
+    if (!gasto) return
+    try {
+      await guardarFinanzas((f) => conMsiDeGasto(f, gasto.id, null, ''))
+    } catch (err) {
+      throw new FalloMeses(null, errorBorrarMeses(err))
+    }
   }
   function eliminar() {
-    if (!gasto || !confirm('¿Eliminar este gasto anotado a mano? No se puede deshacer.')) return
+    const texto = ligada
+      ? `¿Eliminar este gasto anotado a mano? También se borra su compra a meses de ${ligada.tarjeta.nombre}. No se puede deshacer.`
+      : '¿Eliminar este gasto anotado a mano? No se puede deshacer.'
+    if (!gasto || !confirm(texto)) return
     void correr(async () => {
       await borrarMovimiento(gasto.id)
+      if (ligada) await quitarMeses()
       return null
     })
   }
+  // Con la fila ya guardada (o borrada), cerrar avisa a la página como guardado.
+  const cerrar = () => (pendiente ? guardado(pendiente.aviso) : close())
   const capturado = previo?.capturado ? enMexico(previo.capturado) : null
   const estadoOtro = error ? '' : textoAnotarOtro(anotadosAqui)
   return (
-    <Modal title={gasto ? 'Gasto anotado a mano' : 'Agregar gasto'} close={close} locked={busy}>
+    <Modal title={gasto ? 'Gasto anotado a mano' : 'Agregar gasto'} close={cerrar} locked={busy}>
       {gasto && (
         <dl className="mov-datos">
           <dt>Anotado</dt>
@@ -123,7 +248,7 @@ export function GastoDialog({
         </dl>
       )}
       <form onSubmit={guardar}>
-        <fieldset disabled={busy} className="fin-form">
+        <fieldset disabled={busy || !!pendiente} className="fin-form">
           <p className="hint">
             Para un gasto del que tu banco no avisó. Cuenta como cualquier gasto: en el calendario, las categorías, los
             sobres y lo que debes de la tarjeta.
@@ -208,11 +333,35 @@ export function GastoDialog({
               </select>
             </label>
           </div>
+          {tarjeta && (
+            <div className="gasto-meses">
+              <CamposMeses
+                id={'gasto-' + id}
+                leyenda="¿A meses?"
+                plan={plan}
+                cambiar={(p) => {
+                  setPlan((x) => ({ ...x, ...p }))
+                  setError('')
+                }}
+                monto={d.monto}
+                conContado
+              />
+              {aMeses && <p className="hint">{textoPrimerCorte(tarjeta, d.fecha, primerMesGuardado)}</p>}
+              {ligada && !aMeses && (
+                <p className="hint">Al guardar se borra su compra a meses de {ligada.tarjeta.nombre}.</p>
+              )}
+            </div>
+          )}
+          {quitado && (
+            <p role="status" className="notice">
+              Quité «a meses»: solo se puede con una tarjeta de crédito.
+            </p>
+          )}
           <label>
             Nota (opcional)
             <input maxLength={MAX_NOTA} value={d.nota} onChange={(e) => cambiar({ nota: e.target.value })} />
           </label>
-          {error && (
+          {error && !pendiente && (
             <p role="alert" className="error field-error">
               {error}
             </p>
@@ -224,26 +373,43 @@ export function GastoDialog({
               {estadoOtro}
             </p>
           )}
-          <div className="actions">
-            {gasto && (
-              <button type="button" className="secondary danger" onClick={eliminar}>
-                Eliminar gasto
+          {!pendiente && (
+            <div className="actions">
+              {gasto && (
+                <button type="button" className="secondary danger" onClick={eliminar}>
+                  Eliminar gasto
+                </button>
+              )}
+              {/* Lo ya anotado se queda: tras «anotar otro», cerrar no deshace nada. */}
+              <button type="button" className="secondary" onClick={cerrar}>
+                {otros > 0 ? 'Cerrar' : 'Cancelar'}
               </button>
-            )}
-            {/* Lo ya anotado se queda: tras «anotar otro», cerrar no deshace nada. */}
-            <button type="button" className="secondary" onClick={close}>
-              {otros > 0 ? 'Cerrar' : 'Cancelar'}
+              {!gasto && (
+                <button type="button" className="secondary" onClick={(e) => guardar(e, true)}>
+                  Guardar y anotar otro
+                </button>
+              )}
+              <button type="submit" className="primary">
+                Guardar
+              </button>
+            </div>
+          )}
+        </fieldset>
+        {/* La fila ya quedó guardada (o borrada) y la compra a meses no: el
+            formulario se congela y solo se reintenta la compra a meses. */}
+        {pendiente && (
+          <div className="actions gasto-pendiente">
+            <p role="alert" className="error">
+              {error}
+            </p>
+            <button type="button" className="secondary" disabled={busy} onClick={cerrar}>
+              Cerrar
             </button>
-            {!gasto && (
-              <button type="button" className="secondary" onClick={(e) => guardar(e, true)}>
-                Guardar y anotar otro
-              </button>
-            )}
-            <button type="submit" className="primary">
-              Guardar
+            <button type="button" className="primary" disabled={busy} onClick={reintentarMeses}>
+              {pendiente.borrado ? 'Reintentar borrar la compra a meses' : 'Reintentar la compra a meses'}
             </button>
           </div>
-        </fieldset>
+        )}
       </form>
     </Modal>
   )

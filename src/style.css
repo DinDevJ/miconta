@@ -3750,6 +3750,18 @@ dialog .modal-head h2 {
   margin: 0 0 8px;
   overflow-wrap: anywhere;
 }
+/* «Fue a meses» / «A meses: N × $X» en el detalle de un gasto con tarjeta. */
+.mov-meses {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  margin: 0 0 14px;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--line);
+}
+.mov-meses .fin-line {
+  margin: 0;
+}
 .mov-ultimos {
   margin: 8px 0 0;
   padding-left: 18px;
@@ -3827,6 +3839,65 @@ dialog .modal-head h2 {
   justify-self: start;
 }
 /* Compras a meses */
+/* «¿A meses?»: De contado / Sin intereses / Con intereses, como el selector de tema. */
+.opciones-meses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.opciones-meses legend {
+  font-size: 0.86rem;
+  font-weight: 600;
+  padding: 0;
+  margin-bottom: 7px;
+}
+.opciones-meses label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  cursor: pointer;
+  font-weight: 500;
+}
+.opciones-meses label:has(input:checked) {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-weight: 600;
+}
+.opciones-meses input {
+  width: auto;
+  margin: 0;
+  accent-color: var(--brand);
+}
+.resumen-meses {
+  color: var(--ink);
+  font-weight: 600;
+}
+.resumen-meses:empty {
+  display: none;
+}
+/* «El gasto se guardó, pero no pude guardar la compra a meses»: aviso y reintento. */
+/* Va en la barra de acciones (fija abajo): el aviso siempre a la vista. */
+.gasto-pendiente .error {
+  flex-basis: 100%;
+  margin: 0;
+}
+/* «¿A meses?» en «Agregar gasto»: un bloque aparte, separado por una línea. */
+.gasto-meses {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
 .msi-lista {
   list-style: none;
   margin: 0 0 14px;
