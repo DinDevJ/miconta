@@ -247,3 +247,74 @@ test('cola compartida: sin vista conectada no se puede encolar', () => {
   const { cola } = crearColaCompartida()
   assert.throws(() => cola.encolar(async () => demo()), /sin vista/)
 })
+
+// App conecta su vista como base (`conectarBase`): Inicio puede guardar una
+// compra a meses aunque Finanzas nunca se haya montado, sin «Cola sin vista».
+test('cola compartida sin Finanzas montada: la base (App) recibe lo guardado', async () => {
+  const srv = servidor(demo())
+  const { cola, conectarBase } = crearColaCompartida()
+  const app = vista(demo())
+  conectarBase(app)
+  const p = cola.encolar(srv.trabajo(mover('c', 'arriba')))
+  await tick()
+  srv.esperando.shift().ok()
+  await p
+  assert.deepEqual(app.mostrados, ['deb,a,c,b'])
+})
+
+test('cola compartida: Finanzas se monta encima de la base y al desmontarse vuelve la base; sin carreras', async () => {
+  const srv = servidor(demo())
+  const { cola, conectar, conectarBase } = crearColaCompartida()
+  const app = vista(demo())
+  conectarBase(app)
+  // Inicio guarda (la red lenta) y el dueño abre Finanzas, que reordena.
+  const p1 = cola.encolar(srv.trabajo(mover('c', 'arriba')))
+  const fin = vista(app.actual)
+  // Como Finanzas: lo que pinta también lo guarda en App (`saved`).
+  const desconectar = conectar({ leer: fin.leer, mostrar: (x) => (fin.mostrar(x), app.mostrar(x)) })
+  const p2 = cola.encolar(srv.trabajo(mover('b', 'arriba')), mover('b', 'arriba'))
+  assert.equal(ids(fin.actual), 'deb,b,a,c')
+  await tick()
+  // Uno a la vez: el reordenamiento espera al guardado de Inicio.
+  assert.equal(srv.esperando.length, 1)
+  srv.esperando.shift().ok()
+  await p1
+  // El resultado de Inicio se pinta en Finanzas con el reordenamiento encima.
+  assert.equal(ids(fin.actual), 'deb,a,b,c')
+  // El dueño vuelve a Inicio antes de que termine el reordenamiento, y desde
+  // Inicio anota otra compra a meses (otro guardado detrás).
+  desconectar()
+  const p3 = cola.encolar(srv.trabajo(mover('c', 'arriba')))
+  await tick()
+  assert.equal(srv.esperando.length, 1)
+  srv.esperando.shift().ok()
+  await p2
+  await tick()
+  srv.esperando.shift().ok()
+  await p3
+  // Lo guardado tiene los tres cambios, en orden: nada se pisó.
+  assert.deepEqual(srv.guardados, ['deb,a,c,b', 'deb,a,b,c', 'deb,a,c,b'])
+  // Lo de después de desmontar llega a App (la base), no a la vista desmontada.
+  assert.equal(ids(app.actual), 'deb,a,c,b')
+  assert.deepEqual(fin.mostrados, ['deb,b,a,c', 'deb,a,b,c'])
+})
+
+test('cola compartida: desconectar una instancia vieja no quita la nueva', async () => {
+  const srv = servidor(demo())
+  const { cola, conectar, conectarBase } = crearColaCompartida()
+  const app = vista(demo())
+  conectarBase(app)
+  const vieja = vista(demo())
+  const quitarVieja = conectar(vieja)
+  const nueva = vista(demo())
+  conectar(nueva)
+  // React desmonta la vieja después de montar la nueva.
+  quitarVieja()
+  const p = cola.encolar(srv.trabajo(mover('c', 'arriba')))
+  await tick()
+  srv.esperando.shift().ok()
+  await p
+  assert.deepEqual(nueva.mostrados, ['deb,a,c,b'])
+  assert.deepEqual(app.mostrados, [])
+  assert.deepEqual(vieja.mostrados, [])
+})

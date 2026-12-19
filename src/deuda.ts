@@ -1,25 +1,38 @@
-// Deuda de tarjetas y compras a meses sin intereses (MSI). Puro y probado;
-// fechas AAAA-MM-DD, meses AAAA-MM, montos en millonésimas `bigint`.
+// Deuda de tarjetas y compras a meses (MSI), sin o con intereses. Puro y
+// probado; fechas AAAA-MM-DD, meses AAAA-MM, montos en millonésimas `bigint`.
 //
-// La deuda capturada de una tarjeta ya incluye lo que falta de sus compras a
-// meses: "Debo" nunca suma las MSI, solo las informa (`aMeses`).
+// La deuda capturada de una tarjeta manda. Ya incluye lo que falta de sus
+// compras a meses sin intereses: "Debo" nunca suma las MSI, solo las informa
+// (`aMeses`). De las compras con intereses no se sabe si el banco mete los
+// intereses futuros en su saldo: se informan aparte (`conIntereses`) y nunca se
+// suman a la deuda.
 import { avisoDespuesDelSaldo, fechaBase, normalizarMonto, saldoError, ultimoSaldo, type Cuenta, type Finanzas, type Msi } from './finanzas.ts'
 import { units } from './model.ts'
 import { readDate } from './settings.ts'
 import { bancoConComprasTarjeta, type Movimiento } from './movimientos.ts'
 import { estimados, sinAjustesAnteriores } from './rendimiento.ts'
-import { aPagarEstimado, bancoTarjeta, corteQueContiene, esDeLaTarjeta, mensualidades, pagosDeTarjeta, periodoTarjeta } from './tarjetas.ts'
+import { aPagarEstimado, bancoTarjeta, corteQueContiene, costoMsi, esDeLaTarjeta, mensualidades, pagosDeTarjeta, periodoTarjeta } from './tarjetas.ts'
 
-// `mensualidades` vive en tarjetas.ts (la usa `aPagarEstimado`) para no crear
-// un ciclo de imports entre los dos módulos.
-export { mensualidades }
+// `mensualidades` y `costoMsi` viven en tarjetas.ts (la usa `aPagarEstimado`)
+// para no crear un ciclo de imports entre los dos módulos.
+export { costoMsi, mensualidades }
 
 // Cómo va una compra a meses al `ultimoCorte` (AAAA-MM): facturadas son las
-// mensualidades de un corte ≤ ese mes; por facturar, la suma de las demás.
+// mensualidades de un corte ≤ ese mes; por facturar (lo que falta en
+// mensualidades), la suma de las demás. `interesesPorPagar` es ~cuánto de eso
+// son intereses, con reparto lineal (intereses × restantes / meses, hacia
+// abajo): es aproximado y la UI lo marca con «~». 0 sin intereses.
 export function estadoMsi(
   m: Msi,
   ultimoCorte: string,
-): { mensualidad: bigint; facturadas: number; restantes: number; porFacturar: bigint; termina: string } {
+): {
+  mensualidad: bigint
+  facturadas: number
+  restantes: number
+  porFacturar: bigint
+  interesesPorPagar: bigint
+  termina: string
+} {
   const lista = mensualidades(m)
   const pendientes = lista.filter((k) => k.mes > ultimoCorte)
   return {
@@ -27,6 +40,7 @@ export function estadoMsi(
     facturadas: lista.length - pendientes.length,
     restantes: pendientes.length,
     porFacturar: pendientes.reduce((s, k) => s + k.monto, 0n),
+    interesesPorPagar: (costoMsi(m).intereses * BigInt(pendientes.length)) / BigInt(m.meses),
     termina: lista[lista.length - 1].mes,
   }
 }
@@ -41,7 +55,11 @@ export type DeudaTarjeta = {
   tarjeta: Cuenta
   monto: bigint | null
   estado: 'capturado' | 'estimado' | 'desactualizado' | 'sinCaptura'
+  // Lo que falta por facturar de las compras SIN intereses: está dentro de la deuda.
   aMeses: bigint
+  // Las compras CON intereses, aparte (no entran en «de eso»): lo que falta en
+  // mensualidades y ~cuánto de eso son intereses.
+  conIntereses: { faltan: bigint; intereses: bigint }
   sinAvisos: boolean
   // La captura es anterior a los avisos cargados (`sinAjustesAnteriores`).
   sinAjustesAnteriores: boolean
@@ -61,10 +79,21 @@ export function ultimoCorte(t: Cuenta, hoy: string): string {
 }
 
 // Lo que falta por facturar de las compras a meses de la tarjeta, al último
-// corte cerrado.
-function porFacturar(t: Cuenta, hoy: string): bigint {
+// corte cerrado: sin intereses (`aMeses`, dentro de la deuda capturada) y con
+// intereses (`conIntereses`, aparte).
+function porFacturar(t: Cuenta, hoy: string): Pick<DeudaTarjeta, 'aMeses' | 'conIntereses'> {
   const corte = ultimoCorte(t, hoy)
-  return (t.msi ?? []).reduce((s, m) => s + estadoMsi(m, corte).porFacturar, 0n)
+  let aMeses = 0n
+  const conIntereses = { faltan: 0n, intereses: 0n }
+  for (const m of t.msi ?? []) {
+    const e = estadoMsi(m, corte)
+    if (!m.intereses) aMeses += e.porFacturar
+    else {
+      conIntereses.faltan += e.porFacturar
+      conIntereses.intereses += e.interesesPorPagar
+    }
+  }
+  return { aMeses, conIntereses }
 }
 
 // Deuda estimada hoy: la última deuda capturada + las compras con tarjeta de
@@ -90,9 +119,9 @@ export function deudaTarjeta(
 ): DeudaTarjeta {
   const banco = bancoTarjeta(t)
   const sinAvisos = banco === null || !bancoConComprasTarjeta(banco)
-  const aMeses = porFacturar(t, hoy)
+  const { aMeses, conIntereses } = porFacturar(t, hoy)
   const sinLigar = msiSinLigar(t, cuentas, movs, hoy)
-  const fijo = { tarjeta: t, aMeses, sinAvisos, sinLigar, sinAjustesAnteriores: false, posibleDebito: false, manuales: 0 }
+  const fijo = { tarjeta: t, aMeses, conIntereses, sinAvisos, sinLigar, sinAjustesAnteriores: false, posibleDebito: false, manuales: 0 }
   const s = ultimoSaldo(t, hoy.slice(0, 7))
   if (!s) return { ...fijo, monto: null, estado: 'sinCaptura' }
   let monto = units(s.monto)
@@ -145,6 +174,7 @@ export function deudaTarjeta(
     monto: monto > 0n ? monto : 0n,
     estado: desactualizado ? 'desactualizado' : aplicados > 0 || anteriores ? 'estimado' : 'capturado',
     aMeses,
+    conIntereses,
     sinAvisos,
     sinAjustesAnteriores: anteriores,
     posibleDebito,

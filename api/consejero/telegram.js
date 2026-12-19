@@ -536,9 +536,15 @@ function mensualidades(m) {
     const { y: yk, m: mk } = mesMas(y, mes, k);
     return {
       mes: `${yk}-${pad(mk)}`,
-      monto: k === m.meses - 1 ? total - cada * BigInt(m.meses - 1) : cada
+      monto: k === m.meses - 1 && !m.intereses ? total - cada * BigInt(m.meses - 1) : cada
     };
   });
+}
+function costoMsi(m) {
+  const precio = units(m.monto);
+  if (!m.intereses || m.mensualidad === void 0) return { total: precio, intereses: 0n };
+  const total = units(m.mensualidad) * BigInt(m.meses);
+  return { total, intereses: total - precio };
 }
 function periodoTarjeta(t, hoy) {
   const { corte } = datosCorte(t);
@@ -799,6 +805,8 @@ var mesValido = /^\d{4}-(0[1-9]|1[0-2])$/;
 var saldoMonto = /^\d{1,15}(\.\d{1,2})?$/;
 var rendimientoValido = (r) => typeof r === "number" && r > 0 && r <= 100 && Math.abs(Math.round(r * 100) - r * 100) < 1e-6;
 var MAX_MSI = 60;
+var MAX_MESES = 60;
+var MENSUALIDAD_OBLIGATORIA = "Con intereses, anota la mensualidad que te da el banco.";
 var MAX_PAGOS_CAPTURADOS = 24;
 function saldoError(monto) {
   return saldoMonto.test(monto) ? null : "El saldo debe ser un n\xFAmero sin signo con hasta 2 decimales.";
@@ -808,10 +816,15 @@ function msiError(m) {
   const concepto = m.concepto.trim();
   if (concepto.length < 1 || concepto.length > 60) return "El concepto debe tener de 1 a 60 caracteres.";
   if (saldoError(m.monto) !== null) return "El monto debe ser un n\xFAmero sin signo con hasta 2 decimales.";
-  if (!Number.isInteger(m.meses) || m.meses < 2 || m.meses > 48) return "Los meses deben ser de 2 a 48.";
+  if (!Number.isInteger(m.meses) || m.meses < 2 || m.meses > MAX_MESES) return "Los meses deben ser de 2 a 60.";
   if (!readDate(m.fecha)) return "La fecha de compra no es v\xE1lida.";
   if (!mesValido.test(m.primerMes)) return "El primer mes no es v\xE1lido.";
-  if (m.mensualidad !== void 0) {
+  if (m.intereses === true) {
+    if (m.mensualidad === void 0) return MENSUALIDAD_OBLIGATORIA;
+    if (saldoError(m.mensualidad) !== null) return "La mensualidad debe ser un n\xFAmero sin signo con hasta 2 decimales.";
+    if (units(m.mensualidad) * BigInt(m.meses) < units(m.monto) || units(m.mensualidad) <= 0n)
+      return "Con intereses, las mensualidades deben sumar al menos el precio.";
+  } else if (m.mensualidad !== void 0) {
     if (saldoError(m.mensualidad) !== null) return "La mensualidad debe ser un n\xFAmero sin signo con hasta 2 decimales.";
     const cada = units(m.mensualidad);
     if (cada <= 0n || cada * BigInt(m.meses - 1) >= units(m.monto)) return "La mensualidad no cuadra con el monto y los meses.";
@@ -879,8 +892,12 @@ function readMsi(value) {
     };
     if (msiError(m) !== null) continue;
     if (typeof r.movimientoId === "string" && r.movimientoId) m.movimientoId = r.movimientoId;
-    if (typeof r.mensualidad === "string" && msiError({ ...m, mensualidad: r.mensualidad }) === null)
-      m.mensualidad = r.mensualidad;
+    const mensualidad = typeof r.mensualidad === "string" ? r.mensualidad : void 0;
+    if (r.intereses === true && msiError({ ...m, intereses: true, mensualidad }) === null) {
+      m.mensualidad = mensualidad;
+      m.intereses = true;
+    } else if (r.intereses !== true && mensualidad !== void 0 && msiError({ ...m, mensualidad }) === null)
+      m.mensualidad = mensualidad;
     msi.push(m);
   }
   return msi;
@@ -1343,6 +1360,7 @@ function estadoMsi(m, ultimoCorte2) {
     facturadas: lista.length - pendientes.length,
     restantes: pendientes.length,
     porFacturar: pendientes.reduce((s, k) => s + k.monto, 0n),
+    interesesPorPagar: costoMsi(m).intereses * BigInt(pendientes.length) / BigInt(m.meses),
     termina: lista[lista.length - 1].mes
   };
 }
@@ -1351,14 +1369,24 @@ function ultimoCorte(t, hoy) {
 }
 function porFacturar(t, hoy) {
   const corte = ultimoCorte(t, hoy);
-  return (t.msi ?? []).reduce((s, m) => s + estadoMsi(m, corte).porFacturar, 0n);
+  let aMeses = 0n;
+  const conIntereses = { faltan: 0n, intereses: 0n };
+  for (const m of t.msi ?? []) {
+    const e = estadoMsi(m, corte);
+    if (!m.intereses) aMeses += e.porFacturar;
+    else {
+      conIntereses.faltan += e.porFacturar;
+      conIntereses.intereses += e.interesesPorPagar;
+    }
+  }
+  return { aMeses, conIntereses };
 }
 function deudaTarjeta(t, cuentas, movs, hoy, avisosDesde) {
   const banco = bancoTarjeta(t);
   const sinAvisos = banco === null || !bancoConComprasTarjeta(banco);
-  const aMeses = porFacturar(t, hoy);
+  const { aMeses, conIntereses } = porFacturar(t, hoy);
   const sinLigar = msiSinLigar(t, cuentas, movs, hoy);
-  const fijo = { tarjeta: t, aMeses, sinAvisos, sinLigar, sinAjustesAnteriores: false, posibleDebito: false, manuales: 0 };
+  const fijo = { tarjeta: t, aMeses, conIntereses, sinAvisos, sinLigar, sinAjustesAnteriores: false, posibleDebito: false, manuales: 0 };
   const s = ultimoSaldo(t, hoy.slice(0, 7));
   if (!s) return { ...fijo, monto: null, estado: "sinCaptura" };
   let monto = units(s.monto);
@@ -1398,6 +1426,7 @@ function deudaTarjeta(t, cuentas, movs, hoy, avisosDesde) {
     monto: monto > 0n ? monto : 0n,
     estado: desactualizado ? "desactualizado" : aplicados > 0 || anteriores ? "estimado" : "capturado",
     aMeses,
+    conIntereses,
     sinAvisos,
     sinAjustesAnteriores: anteriores,
     posibleDebito,

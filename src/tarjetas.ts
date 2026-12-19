@@ -72,9 +72,10 @@ export function corteQueContiene(corte: number, fecha: string): string {
   return diaDelMes(sig.y, sig.m, corte)
 }
 
-// Las mensualidades de una compra a meses, desde `primerMes`: la mensualidad
-// del banco (`m.mensualidad`) o, sin ella, el total entre los meses redondeado
-// a centavos hacia abajo; la última se lleva el residuo.
+// Las mensualidades de una compra a meses, desde `primerMes`. Con intereses
+// (`m.intereses`), todas valen la mensualidad del banco. Sin intereses, la
+// mensualidad del banco (`m.mensualidad`) o, sin ella, el total entre los
+// meses redondeado a centavos hacia abajo; la última se lleva el residuo.
 export function mensualidades(m: Msi): { mes: string; monto: bigint }[] {
   const total = units(m.monto)
   const cada = m.mensualidad !== undefined ? units(m.mensualidad) : (total / BigInt(m.meses) / 10_000n) * 10_000n
@@ -84,9 +85,19 @@ export function mensualidades(m: Msi): { mes: string; monto: bigint }[] {
     const { y: yk, m: mk } = mesMas(y, mes, k)
     return {
       mes: `${yk}-${pad(mk)}`,
-      monto: k === m.meses - 1 ? total - cada * BigInt(m.meses - 1) : cada,
+      monto: k === m.meses - 1 && !m.intereses ? total - cada * BigInt(m.meses - 1) : cada,
     }
   })
+}
+
+// Lo que cuesta una compra a meses: `total`, lo que se paga en mensualidades
+// (con intereses, mensualidad × meses; sin intereses, el precio), e
+// `intereses` = total − precio (0 sin intereses). Millonésimas `bigint`.
+export function costoMsi(m: Msi): { total: bigint; intereses: bigint } {
+  const precio = units(m.monto)
+  if (!m.intereses || m.mensualidad === undefined) return { total: precio, intereses: 0n }
+  const total = units(m.mensualidad) * BigInt(m.meses)
+  return { total, intereses: total - precio }
 }
 
 // Último periodo cerrado: termina en el corte más reciente ≤ hoy (si hoy es

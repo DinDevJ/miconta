@@ -112,19 +112,39 @@ export type Vista<T> = { leer: () => T; mostrar: (x: T) => void }
 // Una cola que vive más que la vista que la usa. Al montarse, cada instancia
 // se `conecta` (reemplaza a la anterior): sus guardados esperan a los que la
 // instancia vieja dejó en curso, y lo que estos devuelvan se pinta en la vista
-// nueva, no en la copia congelada de la vieja. Al desmontarse no se
-// desconecta: si un guardado vuelve antes de que se monte otra, se avisa a la
-// última (Finanzas: `setSettings` de App, que sigue montada).
-export function crearColaCompartida<T>(): { cola: Cola<T>; conectar: (v: Vista<T>) => void } {
+// nueva, no en la copia congelada de la vieja. `conectar` devuelve con qué
+// desconectarse al desmontarse: solo quita la vista si sigue siendo esa (una
+// instancia vieja que se desmonta tarde no desconecta a la nueva).
+// `conectarBase` pone la vista que se usa cuando no hay ninguna instancia
+// conectada (App, que siempre está montada: sus `settings`), así otra pantalla
+// (Inicio, con «Agregar gasto» a meses) puede encolar aunque Finanzas nunca se
+// haya montado, y lo que vuelva tras desmontar Finanzas llega a App. Sin base
+// ni instancia, encolar lanza.
+export function crearColaCompartida<T>(): {
+  cola: Cola<T>
+  conectar: (v: Vista<T>) => () => void
+  conectarBase: (v: Vista<T>) => () => void
+} {
   let vista: Vista<T> | null = null
+  let base: Vista<T> | null = null
   const actual = () => {
-    if (!vista) throw new Error('Cola sin vista conectada')
-    return vista
+    const v = vista ?? base
+    if (!v) throw new Error('Cola sin vista conectada')
+    return v
   }
   return {
     cola: crearCola<T>({ leer: () => actual().leer(), mostrar: (x) => actual().mostrar(x) }),
     conectar: (v) => {
       vista = v
+      return () => {
+        if (vista === v) vista = null
+      }
+    },
+    conectarBase: (v) => {
+      base = v
+      return () => {
+        if (base === v) base = null
+      }
     },
   }
 }

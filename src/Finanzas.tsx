@@ -24,7 +24,7 @@ import {
 import { BotonAgregarGasto, useAgregarGasto } from './AgregarGasto'
 import { loadSettings, saveFinanzas } from './api'
 import { refreshCierre } from './Cierre'
-import { crearColaCompartida } from './colaCambios'
+import { colaFinanzas } from './colaFinanzas'
 import { CHIP_ESTADO, cuandoPagar, DeboCard, fechaPago, SIN_AJUSTES, SIN_MONTO, SOLO_MANUAL } from './DeboCard'
 import { PendientesCajita } from './PendientesCajita'
 import { cajitasNu, enSuTope, pendientesCajita } from './cajitas'
@@ -1037,10 +1037,6 @@ const VasParaArribaCard = memo(function VasParaArribaCard({ mes }: { mes: string
   )
 })
 
-// Una sola cola de guardados de Finanzas para toda la sesión de la página: App
-// desmonta Finanzas al cambiar de vista y una cola por instancia dejaría dos
-// cadenas de guardados en paralelo (ver `crearColaCompartida`).
-const colaFinanzas = crearColaCompartida<Settings>()
 
 export function Finanzas({
   settings,
@@ -1077,8 +1073,9 @@ export function Finanzas({
   // reordenar, la cuenta se mueve en pantalla al instante y el guardado va
   // detrás. `vista` es lo que se ve ahora, por si un clic llega antes de que
   // React vuelva a pintar. La cola es una sola para todas las instancias
-  // (`colaFinanzas`): si el dueño sale y vuelve con guardados en curso, los
-  // nuevos esperan a los viejos y sus resultados se pintan aquí.
+  // (`colaFinanzas`, compartida con App e Inicio): si el dueño sale y vuelve
+  // con guardados en curso, los nuevos esperan a los viejos y sus resultados
+  // se pintan aquí. Al desmontarse se desconecta y lo que vuelva llega a App.
   const vista = useRef(settings)
   const guardarVista = useRef(saved)
   useLayoutEffect(() => {

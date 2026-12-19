@@ -9,11 +9,16 @@ import { bancoDe, bancoTarjeta, type ClaveBanco } from './tarjetas.ts'
 // mismo día de su `fecha` en México (ver `avisoDespuesDelSaldo`).
 export type Saldo = { mes: string; fecha: string; monto: string; capturado?: string }
 export type TipoCuenta = 'cuenta' | 'apartado' | 'tarjeta'
-// Una compra a meses sin intereses de una tarjeta: `monto` es el total de la
-// compra; `primerMes` es el mes del corte que cobra la primera mensualidad;
-// `movimientoId`, el aviso de esa compra si el dueño lo ligó; `mensualidad`,
-// el «pago requerido» mensual que dice el banco (las primeras `meses − 1`; la
-// última se lleva el resto). Sin ella se divide el monto entre los meses.
+// Una compra a meses de una tarjeta: `monto` es el precio de la compra;
+// `primerMes` es el mes del corte que cobra la primera mensualidad;
+// `movimientoId`, el aviso (o el gasto anotado a mano) de esa compra si está
+// ligado; `mensualidad`, el «pago requerido» mensual que dice el banco.
+// Sin intereses (sin `intereses`): la mensualidad es opcional; con ella las
+// primeras `meses − 1` la cobran y la última se lleva el resto; sin ella se
+// divide el monto entre los meses. Con intereses (`intereses: true`, compra
+// financiada): la mensualidad es obligatoria, ya trae los intereses y TODAS las
+// `meses` mensualidades la cobran; total = mensualidad × meses e intereses =
+// total − monto (`costoMsi` en tarjetas.ts).
 export type Msi = {
   id: string
   concepto: string
@@ -23,6 +28,7 @@ export type Msi = {
   primerMes: string
   movimientoId?: string
   mensualidad?: string
+  intereses?: true
 }
 // Lo que el banco dice que se paga en un periodo de una tarjeta, anotado por el
 // dueño: `corte` (AAAA-MM) es el mes del corte que cierra ese periodo; `fecha`
@@ -71,6 +77,9 @@ const saldoMonto = /^\d{1,15}(\.\d{1,2})?$/
 const rendimientoValido = (r: unknown): r is number =>
   typeof r === 'number' && r > 0 && r <= 100 && Math.abs(Math.round(r * 100) - r * 100) < 1e-6
 const MAX_MSI = 60
+// Meses de una compra a meses: de 2 a 60 («Otro» en el formulario).
+export const MAX_MESES = 60
+export const MENSUALIDAD_OBLIGATORIA = 'Con intereses, anota la mensualidad que te da el banco.'
 const MAX_PAGOS_CAPTURADOS = 24
 
 export function saldoError(monto: string): string | null {
@@ -115,10 +124,17 @@ export function msiError(m: Omit<Msi, 'id'>): string | null {
   const concepto = m.concepto.trim()
   if (concepto.length < 1 || concepto.length > 60) return 'El concepto debe tener de 1 a 60 caracteres.'
   if (saldoError(m.monto) !== null) return 'El monto debe ser un número sin signo con hasta 2 decimales.'
-  if (!Number.isInteger(m.meses) || m.meses < 2 || m.meses > 48) return 'Los meses deben ser de 2 a 48.'
+  if (!Number.isInteger(m.meses) || m.meses < 2 || m.meses > MAX_MESES) return 'Los meses deben ser de 2 a 60.'
   if (!readDate(m.fecha)) return 'La fecha de compra no es válida.'
   if (!mesValido.test(m.primerMes)) return 'El primer mes no es válido.'
-  if (m.mensualidad !== undefined) {
+  if (m.intereses === true) {
+    // Con intereses todas las mensualidades valen lo mismo: deben sumar al
+    // menos el precio (el resto son los intereses).
+    if (m.mensualidad === undefined) return MENSUALIDAD_OBLIGATORIA
+    if (saldoError(m.mensualidad) !== null) return 'La mensualidad debe ser un número sin signo con hasta 2 decimales.'
+    if (units(m.mensualidad) * BigInt(m.meses) < units(m.monto) || units(m.mensualidad) <= 0n)
+      return 'Con intereses, las mensualidades deben sumar al menos el precio.'
+  } else if (m.mensualidad !== undefined) {
     if (saldoError(m.mensualidad) !== null) return 'La mensualidad debe ser un número sin signo con hasta 2 decimales.'
     const cada = units(m.mensualidad)
     if (cada <= 0n || cada * BigInt(m.meses - 1) >= units(m.monto)) return 'La mensualidad no cuadra con el monto y los meses.'
@@ -241,9 +257,17 @@ function readMsi(value: unknown): Msi[] {
     }
     if (msiError(m) !== null) continue
     if (typeof r.movimientoId === 'string' && r.movimientoId) m.movimientoId = r.movimientoId
-    // Una mensualidad mala se descarta; la compra se queda.
-    if (typeof r.mensualidad === 'string' && msiError({ ...m, mensualidad: r.mensualidad }) === null)
-      m.mensualidad = r.mensualidad
+    // Con intereses (solo `true`) y una mensualidad que cuadra, se queda así.
+    // Una compra con intereses sin mensualidad válida se queda SIN intereses
+    // y sin mensualidad (precio entre meses): nunca se pierde la compra ni su
+    // monto, y ninguna mensualidad sale en 0 o negativa. Sin intereses, una
+    // mensualidad mala se descarta; la compra se queda.
+    const mensualidad = typeof r.mensualidad === 'string' ? r.mensualidad : undefined
+    if (r.intereses === true && msiError({ ...m, intereses: true, mensualidad }) === null) {
+      m.mensualidad = mensualidad
+      m.intereses = true
+    } else if (r.intereses !== true && mensualidad !== undefined && msiError({ ...m, mensualidad }) === null)
+      m.mensualidad = mensualidad
     msi.push(m)
   }
   return msi
@@ -567,9 +591,10 @@ export function conMsi(f: Finanzas, tarjetaId: string, id: string, datos: Omit<M
     fecha: datos.fecha,
     primerMes: datos.primerMes,
   }
-  // Vacía o en blanco: sin mensualidad del banco.
+  // Vacía o en blanco: sin mensualidad del banco (con intereses es un error).
   const mensualidad = normalizarMonto(datos.mensualidad ?? '')
   if (mensualidad) m.mensualidad = mensualidad
+  if (datos.intereses === true) m.intereses = true
   const error = msiError(m)
   if (error) throw new Error(error)
   if (datos.movimientoId) m.movimientoId = datos.movimientoId

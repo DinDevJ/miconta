@@ -26,7 +26,7 @@ test('estadoMsi de una compra terminada y de una que empieza en el futuro', () =
   assert.equal(estadoMsi({ ...msi, monto: '1200', meses: 12, primerMes: '2027-03' }, '2026-12').porFacturar, units('1200'))
   // La terminada se sigue listando con su último mes; la futura no ha facturado nada.
   const terminada = estadoMsi({ ...msi, monto: '1200', meses: 12, primerMes: '2025-01' }, '2026-12')
-  assert.deepEqual(terminada, { mensualidad: units('100'), facturadas: 12, restantes: 0, porFacturar: 0n, termina: '2025-12' })
+  assert.deepEqual(terminada, { mensualidad: units('100'), facturadas: 12, restantes: 0, porFacturar: 0n, interesesPorPagar: 0n, termina: '2025-12' })
   const futura = estadoMsi({ ...msi, monto: '1200', meses: 12, primerMes: '2027-03' }, '2026-12')
   assert.equal(futura.facturadas, 0)
   assert.equal(futura.restantes, 12)

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowDownLeft,
   ArrowRight,
@@ -81,6 +81,7 @@ import AdminPanel from './AdminPanel'
 import { SettingsPanel } from './Settings'
 import { Anual } from './Anual'
 import { Finanzas } from './Finanzas'
+import { colaFinanzas } from './colaFinanzas'
 import { leerPendiente, sinPendiente } from './enlace'
 import { Receipts } from './Receipts'
 import { TaxEditor, TaxReport } from './Taxes'
@@ -682,6 +683,25 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
       'cargando' | 'listo' | 'error'
     >('cargando'),
     [settingsTry, setSettingsTry] = useState(0)
+  // App es la vista base de la cola de Finanzas (`colaFinanzas`): un guardado
+  // de prefs.finanzas desde Inicio (una compra a meses al agregar un gasto),
+  // o uno que vuelve con Finanzas desmontada, pone aquí las settings nuevas.
+  // `vistaSettings` es lo que se ve ahora, aunque React no haya vuelto a pintar.
+  const vistaSettings = useRef(settings)
+  useLayoutEffect(() => {
+    vistaSettings.current = settings
+  }, [settings])
+  useLayoutEffect(
+    () =>
+      colaFinanzas.conectarBase({
+        leer: () => vistaSettings.current,
+        mostrar: (s) => {
+          vistaSettings.current = s
+          setSettings(s)
+        },
+      }),
+    [],
+  )
   // The VAT close cache is module-level: never let it outlive this user.
   useEffect(() => {
     resetCierre()

@@ -691,6 +691,8 @@ var mesValido = /^\d{4}-(0[1-9]|1[0-2])$/;
 var saldoMonto = /^\d{1,15}(\.\d{1,2})?$/;
 var rendimientoValido = (r) => typeof r === "number" && r > 0 && r <= 100 && Math.abs(Math.round(r * 100) - r * 100) < 1e-6;
 var MAX_MSI = 60;
+var MAX_MESES = 60;
+var MENSUALIDAD_OBLIGATORIA = "Con intereses, anota la mensualidad que te da el banco.";
 var MAX_PAGOS_CAPTURADOS = 24;
 function saldoError(monto) {
   return saldoMonto.test(monto) ? null : "El saldo debe ser un n\xFAmero sin signo con hasta 2 decimales.";
@@ -700,10 +702,15 @@ function msiError(m) {
   const concepto = m.concepto.trim();
   if (concepto.length < 1 || concepto.length > 60) return "El concepto debe tener de 1 a 60 caracteres.";
   if (saldoError(m.monto) !== null) return "El monto debe ser un n\xFAmero sin signo con hasta 2 decimales.";
-  if (!Number.isInteger(m.meses) || m.meses < 2 || m.meses > 48) return "Los meses deben ser de 2 a 48.";
+  if (!Number.isInteger(m.meses) || m.meses < 2 || m.meses > MAX_MESES) return "Los meses deben ser de 2 a 60.";
   if (!readDate(m.fecha)) return "La fecha de compra no es v\xE1lida.";
   if (!mesValido.test(m.primerMes)) return "El primer mes no es v\xE1lido.";
-  if (m.mensualidad !== void 0) {
+  if (m.intereses === true) {
+    if (m.mensualidad === void 0) return MENSUALIDAD_OBLIGATORIA;
+    if (saldoError(m.mensualidad) !== null) return "La mensualidad debe ser un n\xFAmero sin signo con hasta 2 decimales.";
+    if (units(m.mensualidad) * BigInt(m.meses) < units(m.monto) || units(m.mensualidad) <= 0n)
+      return "Con intereses, las mensualidades deben sumar al menos el precio.";
+  } else if (m.mensualidad !== void 0) {
     if (saldoError(m.mensualidad) !== null) return "La mensualidad debe ser un n\xFAmero sin signo con hasta 2 decimales.";
     const cada = units(m.mensualidad);
     if (cada <= 0n || cada * BigInt(m.meses - 1) >= units(m.monto)) return "La mensualidad no cuadra con el monto y los meses.";
@@ -771,8 +778,12 @@ function readMsi(value) {
     };
     if (msiError(m) !== null) continue;
     if (typeof r.movimientoId === "string" && r.movimientoId) m.movimientoId = r.movimientoId;
-    if (typeof r.mensualidad === "string" && msiError({ ...m, mensualidad: r.mensualidad }) === null)
-      m.mensualidad = r.mensualidad;
+    const mensualidad = typeof r.mensualidad === "string" ? r.mensualidad : void 0;
+    if (r.intereses === true && msiError({ ...m, intereses: true, mensualidad }) === null) {
+      m.mensualidad = mensualidad;
+      m.intereses = true;
+    } else if (r.intereses !== true && mensualidad !== void 0 && msiError({ ...m, mensualidad }) === null)
+      m.mensualidad = mensualidad;
     msi.push(m);
   }
   return msi;

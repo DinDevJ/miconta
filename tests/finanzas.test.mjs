@@ -511,7 +511,7 @@ test('readFinanzas lee msi solo en tarjetas, sin ids repetidos, hasta 60 y con m
   const muchas = Array.from({ length: 65 }, (_, i) => m('m' + i))
   const f = readFinanzas({ cuentas: [
     { id: 't', nombre: 'Crédito', institucion: 'BBVA', tipo: 'tarjeta', saldos: [], msi: [
-      m('a', { movimientoId: 'mov1' }), m('a'), m(''), m('b', { movimientoId: '' }), m('c', { meses: 49 }),
+      m('a', { movimientoId: 'mov1' }), m('a'), m(''), m('b', { movimientoId: '' }), m('c', { meses: 61 }),
       m('d', { meses: 2.5 }), m('e', { concepto: 'x'.repeat(61) }), m('f', { fecha: '2026-02-30' }), null, 'x',
     ] },
     { id: 'u', nombre: 'Otra', institucion: 'Nu', tipo: 'tarjeta', saldos: [], msi: muchas },
@@ -611,8 +611,10 @@ test('msiError valida concepto, monto, meses, fecha y primer mes', () => {
   assert.equal(msiError(msiValida({ concepto: '   ' })), 'El concepto debe tener de 1 a 60 caracteres.')
   assert.equal(msiError(msiValida({ concepto: 'x'.repeat(61) })), 'El concepto debe tener de 1 a 60 caracteres.')
   assert.equal(msiError(msiValida({ monto: '-1' })), 'El monto debe ser un número sin signo con hasta 2 decimales.')
-  for (const meses of [1, 49, 2.5])
-    assert.equal(msiError(msiValida({ meses })), 'Los meses deben ser de 2 a 48.')
+  for (const meses of [1, 61, 2.5])
+    assert.equal(msiError(msiValida({ meses })), 'Los meses deben ser de 2 a 60.')
+  // «Otro» número, hasta 60.
+  for (const meses of [48, 60]) assert.equal(msiError(msiValida({ meses })), null)
   assert.equal(msiError(msiValida({ fecha: '2026-02-30' })), 'La fecha de compra no es válida.')
   assert.equal(msiError(msiValida({ primerMes: '2026-13' })), 'El primer mes no es válido.')
 })
@@ -628,7 +630,7 @@ test('conMsi agrega y edita; sinMsi borra; una tarjeta borrada lanza CuentaBorra
   assert.equal(f.cuentas.find((c) => c.id === 't').msi.length, 1) // no muta
   assert.throws(() => conMsi(base(), 'z', 'm1', msiValida()), CuentaBorrada)
   assert.throws(() => sinMsi(base(), 'z', 'm1'), CuentaBorrada)
-  assert.throws(() => conMsi(base(), 't', 'm1', msiValida({ meses: 1 })), /Los meses deben ser de 2 a 48/)
+  assert.throws(() => conMsi(base(), 't', 'm1', msiValida({ meses: 1 })), /Los meses deben ser de 2 a 60/)
   assert.throws(() => conMsi(base(), 'c', 'm1', msiValida()), /solo de tarjetas/)
   let llena = base()
   for (let i = 0; i < 60; i++) llena = conMsi(llena, 't', 'm' + i, msiValida())
