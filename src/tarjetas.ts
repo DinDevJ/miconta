@@ -465,11 +465,19 @@ function tarjetaDelPago(m: Movimiento, cuentas: Cuenta[]): Cuenta | null {
 }
 
 // La única cuenta (`tipo` 'cuenta', no apartados) de un banco; null si no hay
-// exactamente una.
-function cuentaDelBanco(banco: Banco, cuentas: Cuenta[]): Cuenta | null {
+// exactamente una. La usan los pagos a tarjeta y el saldo estimado
+// (`estimados`) para los avisos de la cuenta.
+export function cuentaDelBanco(banco: Banco, cuentas: Cuenta[]): Cuenta | null {
   const propias = cuentas.filter((c) => c.tipo === 'cuenta' && bancoTarjeta(c) === banco)
   return propias.length === 1 ? propias[0] : null
 }
+
+// Un aviso que `pagosDeTarjeta` toma como pago a tarjeta: traspaso de `clase`
+// 'pagoTarjeta' con monto que no se emparejó como transferencia entre cuentas
+// propias. `estimados` lo salta en los avisos de la cuenta para no restarlo dos
+// veces.
+export const esPagoDeTarjeta = (m: Movimiento): boolean =>
+  m.tipo === 'traspaso' && m.clase === 'pagoTarjeta' && m.monto !== null && m.origen !== 'pareja'
 
 // Todos los pagos a tarjeta de `movs`, uno por pago real, con la clave del
 // aviso que lo representa (el del lado cuenta si lo hay). Solo traspasos de
@@ -483,9 +491,7 @@ function cuentaDelBanco(banco: Banco, cuentas: Cuenta[]): Cuenta | null {
 // - Solo lado cuenta: la única cuenta de su banco y su tarjeta (`tarjetaDelPago`).
 // - Solo lado tarjeta: su tarjeta y la única cuenta del mismo banco.
 export function pagosDeTarjeta(movs: Movimiento[], cuentas: Cuenta[]): Map<string, PagoTarjeta> {
-  const pagos = movs.filter(
-    (m) => m.tipo === 'traspaso' && m.clase === 'pagoTarjeta' && m.monto !== null && m.origen !== 'pareja',
-  )
+  const pagos = movs.filter(esPagoDeTarjeta)
   const ladoCuenta = pagos.filter((m) => m.medio === 'cuenta')
   const ladoTarjeta = pagos.filter((m) => m.medio === 'tarjeta')
   const parejas: { d: number; c: Movimiento; t: Movimiento }[] = []

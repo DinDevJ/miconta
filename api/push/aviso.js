@@ -325,6 +325,14 @@ function leerAviso(a) {
   if (publicidad) return base;
   return { ...base, tipo: "revisar", monto };
 }
+function sentidoDe(l) {
+  if (l.medio === "cuenta") {
+    if (l.tipo === "ingreso") return "entra";
+    if (l.tipo === "gasto" || l.tipo === "traspaso") return "sale";
+    return void 0;
+  }
+  return l.debito ? "sale" : void 0;
+}
 function leerCon(fuente, monto, base) {
   if (!fuente) return null;
   for (const l of LECTORES) {
@@ -333,7 +341,16 @@ function leerCon(fuente, monto, base) {
     if (!m) continue;
     const comercio = limpiar(m.groups?.c);
     const terminacion = m.groups?.t ?? "";
-    const lectura = { ...base, comercio, terminacion, medio: l.medio, clase: l.clase, ...l.debito ? { debito: true } : {} };
+    const sentido = sentidoDe(l);
+    const lectura = {
+      ...base,
+      comercio,
+      terminacion,
+      medio: l.medio,
+      clase: l.clase,
+      ...l.debito ? { debito: true } : {},
+      ...sentido ? { sentido } : {}
+    };
     if (monto === null) return { ...lectura, tipo: "revisar" };
     return {
       ...lectura,

@@ -134,6 +134,13 @@ export type Movimiento = {
   cuentaId?: string
   // Del lector: compra con tarjeta de débito (no puede ser a meses).
   debito?: true
+  // Solo del lector, para lo que mueve dinero de una cuenta de banco: 'entra'
+  // (depósito) o 'sale' (envío, pago desde la cuenta, cargo a la cuenta o compra
+  // con débito). Nunca en compras con tarjeta de crédito, avisos del lado de la
+  // tarjeta, cajitas ni gastos anotados a mano. Las reglas, correcciones y
+  // `emparejarTraspasos` cambian `tipo` pero no `sentido`: con él `estimados`
+  // mueve el saldo de la cuenta aunque el aviso ya sea traspaso o impuestos.
+  sentido?: 'entra' | 'sale'
 }
 
 // Una fila de gasto anotado a mano (por su fuente o por `payload.manual`).
@@ -287,6 +294,13 @@ const LECTORES: Lector[] = [
 // True si algún lector de ese banco reconoce compras con tarjeta.
 export function bancoConComprasTarjeta(b: Banco): boolean {
   return LECTORES.some((l) => l.banco === b && l.medio === 'tarjeta' && l.clase === 'compra')
+}
+
+// True si algún lector de ese banco reconoce compras con tarjeta de débito
+// (BBVA «Compra con TDD»). Sin él, las compras con débito no bajan el saldo
+// estimado de la cuenta (ver `notaDebito`).
+export function bancoConComprasDebito(b: Banco): boolean {
+  return LECTORES.some((l) => l.banco === b && l.debito === true)
 }
 
 // True si algún lector de ese banco reconoce pagos a su tarjeta de crédito (del
@@ -485,6 +499,19 @@ export function leerAviso(a: Aviso): Movimiento {
   return { ...base, tipo: 'revisar', monto }
 }
 
+// Si el lector mueve dinero de la cuenta: un movimiento de la cuenta que
+// ingresa entra; uno que es gasto o traspaso (el cargo a la cuenta BBVA) sale;
+// una compra con débito sale. Las demás compras con tarjeta y los avisos del
+// lado de la tarjeta («Recibimos tu pago») no tocan la cuenta.
+function sentidoDe(l: Lector): Movimiento['sentido'] {
+  if (l.medio === 'cuenta') {
+    if (l.tipo === 'ingreso') return 'entra'
+    if (l.tipo === 'gasto' || l.tipo === 'traspaso') return 'sale'
+    return undefined
+  }
+  return l.debito ? 'sale' : undefined
+}
+
 // El primer lector del banco que reconoce `fuente`, con `monto` (null si es
 // ambiguo: entonces por revisar). Null si ninguno la reconoce.
 function leerCon(fuente: string, monto: bigint | null, base: Movimiento): Movimiento | null {
@@ -495,7 +522,16 @@ function leerCon(fuente: string, monto: bigint | null, base: Movimiento): Movimi
     if (!m) continue
     const comercio = limpiar(m.groups?.c)
     const terminacion = m.groups?.t ?? ''
-    const lectura = { ...base, comercio, terminacion, medio: l.medio, clase: l.clase, ...(l.debito ? { debito: true as const } : {}) }
+    const sentido = sentidoDe(l)
+    const lectura = {
+      ...base,
+      comercio,
+      terminacion,
+      medio: l.medio,
+      clase: l.clase,
+      ...(l.debito ? { debito: true as const } : {}),
+      ...(sentido ? { sentido } : {}),
+    }
     if (monto === null) return { ...lectura, tipo: 'revisar' }
     return {
       ...lectura,

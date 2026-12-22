@@ -322,6 +322,14 @@ function leerAviso(a) {
   if (publicidad) return base;
   return { ...base, tipo: "revisar", monto };
 }
+function sentidoDe(l) {
+  if (l.medio === "cuenta") {
+    if (l.tipo === "ingreso") return "entra";
+    if (l.tipo === "gasto" || l.tipo === "traspaso") return "sale";
+    return void 0;
+  }
+  return l.debito ? "sale" : void 0;
+}
 function leerCon(fuente, monto, base) {
   if (!fuente) return null;
   for (const l of LECTORES) {
@@ -330,7 +338,16 @@ function leerCon(fuente, monto, base) {
     if (!m) continue;
     const comercio = limpiar(m.groups?.c);
     const terminacion = m.groups?.t ?? "";
-    const lectura = { ...base, comercio, terminacion, medio: l.medio, clase: l.clase, ...l.debito ? { debito: true } : {} };
+    const sentido = sentidoDe(l);
+    const lectura = {
+      ...base,
+      comercio,
+      terminacion,
+      medio: l.medio,
+      clase: l.clase,
+      ...l.debito ? { debito: true } : {},
+      ...sentido ? { sentido } : {}
+    };
     if (monto === null) return { ...lectura, tipo: "revisar" };
     return {
       ...lectura,
@@ -716,10 +733,9 @@ function cuentaDelBanco(banco, cuentas) {
   const propias = cuentas.filter((c) => c.tipo === "cuenta" && bancoTarjeta(c) === banco);
   return propias.length === 1 ? propias[0] : null;
 }
+var esPagoDeTarjeta = (m) => m.tipo === "traspaso" && m.clase === "pagoTarjeta" && m.monto !== null && m.origen !== "pareja";
 function pagosDeTarjeta(movs, cuentas) {
-  const pagos = movs.filter(
-    (m) => m.tipo === "traspaso" && m.clase === "pagoTarjeta" && m.monto !== null && m.origen !== "pareja"
-  );
+  const pagos = movs.filter(esPagoDeTarjeta);
   const ladoCuenta = pagos.filter((m) => m.medio === "cuenta");
   const ladoTarjeta = pagos.filter((m) => m.medio === "tarjeta");
   const parejas = [];
@@ -1277,8 +1293,45 @@ function estimados(f, movs, hoy, avisosDesde) {
       agrega(madreDe(cajita, f.cuentas), m, m.fecha, -signo * m.monto);
     }
   }
-  for (const p of pagosDeTarjeta(movs, f.cuentas).values())
-    if (p.cuenta && p.fecha <= hoy) agrega(p.cuenta, p.ladoCuenta ?? p.ladoTarjeta, p.fecha, -p.monto);
+  const pagos = pagosDeTarjeta(movs, f.cuentas);
+  const deCuenta = [];
+  for (const m of movs) {
+    if (!m.sentido || m.manual || m.monto === null || m.fecha > hoy) continue;
+    if (m.tipo === "ignorado" || m.tipo === "revisar" || esPagoDeTarjeta(m)) continue;
+    const cuenta = cuentaDelBanco(m.banco, f.cuentas);
+    if (cuenta) deCuenta.push({ m, cuenta, monto: m.monto });
+  }
+  const parejas = [];
+  for (const p of pagos.values()) {
+    if (p.ladoCuenta || !p.ladoTarjeta || !p.cuenta) continue;
+    for (const { m, cuenta } of deCuenta) {
+      if (cuenta !== p.cuenta || m.sentido !== "sale" || m.origen === "pareja") continue;
+      if (m.clase !== "transferencia" && m.clase !== "pago") continue;
+      const d = Math.abs(utc2(m.fecha) - utc2(p.ladoTarjeta.fecha)) / MS_DIA2;
+      if (m.monto === p.monto && d <= 2) parejas.push({ d, salida: m, tarjeta: p.ladoTarjeta });
+    }
+  }
+  const porId = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+  parejas.sort((a, b) => a.d - b.d || porId(a.salida.id, b.salida.id) || porId(a.tarjeta.id, b.tarjeta.id));
+  const salidaDelPago = /* @__PURE__ */ new Map();
+  const salidasUsadas = /* @__PURE__ */ new Set();
+  for (const { salida, tarjeta } of parejas) {
+    if (salidaDelPago.has(tarjeta.id) || salidasUsadas.has(salida.id)) continue;
+    salidaDelPago.set(tarjeta.id, salida);
+    salidasUsadas.add(salida.id);
+  }
+  for (const { m, cuenta, monto } of deCuenta)
+    if (!salidasUsadas.has(m.id)) agrega(cuenta, m, m.fecha, m.sentido === "entra" ? monto : -monto);
+  for (const p of pagos.values()) {
+    const lado = p.ladoCuenta ?? (p.ladoTarjeta && salidaDelPago.get(p.ladoTarjeta.id)) ?? p.ladoTarjeta;
+    const fecha = lado?.fecha ?? p.fecha;
+    if (p.cuenta && fecha <= hoy) agrega(p.cuenta, lado, fecha, -p.monto);
+  }
+  for (const m of movs) {
+    if (!m.manual || m.tipo !== "gasto" || m.monto === null || !m.cuentaId || m.fecha > hoy) continue;
+    const cuenta = f.cuentas.find((c) => c.id === m.cuentaId && c.tipo !== "tarjeta");
+    agrega(cuenta, m, m.fecha, -m.monto);
+  }
   const pendientes = pendientesCajita(movs, f, hoy);
   const deNu = /* @__PURE__ */ new Set();
   for (const c of f.cuentas) {

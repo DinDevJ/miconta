@@ -74,7 +74,7 @@ import { resumenMovimientos } from './movimientos'
 import { notaExcluidas, vasParaArriba } from './tendencia'
 import { useFlujo } from './useFlujo'
 import { message, money, monthLabel, today, units } from './model'
-import { estimados, type Estimado } from './rendimiento'
+import { estimados, notaDebito, type Estimado } from './rendimiento'
 import { comparacionMotivo, esProvisional, moneyOr } from './saldo'
 import type { Settings } from './settings'
 import { cargaSobres, chipVencimiento, mensajeAvisos, pagosVisibles, sobresDelMes } from './sobres'
@@ -1359,6 +1359,9 @@ export function Finanzas({
             </small>
           )}
           {e?.enCero && <small className="fin-aviso">Actualiza el saldo de {c.nombre}</small>}
+          {e && e.estado !== 'capturado' && notaDebito(c) && (
+            <small className="fin-nota-debito">{notaDebito(c)}</small>
+          )}
           {listo && (c.tipo === 'tarjeta' ? deudas.get(c.id) : e)?.sinAjustesAnteriores && (
             <small>{SIN_AJUSTES}</small>
           )}

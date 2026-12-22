@@ -1,9 +1,10 @@
 // Saldo estimado de cuentas y apartados: el último saldo capturado más el
-// rendimiento diario y los movimientos posteriores a su fecha base (cajitas de
-// Nu contestadas y pagos a tarjeta con cuenta de origen resuelta,
-// `pagosDeTarjeta`). Puro y probado; fechas
-// AAAA-MM-DD, montos en millonésimas `bigint`. Es un estimado: usa la tasa
-// actual para todo el tramo.
+// rendimiento diario y los movimientos posteriores a su fecha base: cajitas de
+// Nu contestadas, pagos a tarjeta con cuenta de origen resuelta
+// (`pagosDeTarjeta`), lo que entra y sale de la cuenta según los avisos del
+// banco (`Movimiento.sentido`) y los gastos anotados a mano con una cuenta o un
+// apartado. Puro y probado; fechas AAAA-MM-DD, montos en millonésimas `bigint`.
+// Es un estimado: usa la tasa actual para todo el tramo.
 import { pendientesCajita } from './cajitas.ts'
 import {
   avisoDespuesDelSaldo,
@@ -15,8 +16,8 @@ import {
   type Finanzas,
 } from './finanzas.ts'
 import { units } from './model.ts'
-import type { Movimiento } from './movimientos.ts'
-import { pagosDeTarjeta } from './tarjetas.ts'
+import { bancoConComprasDebito, bancoConComprasTarjeta, type Movimiento } from './movimientos.ts'
+import { bancoTarjeta, cuentaDelBanco, esPagoDeTarjeta, pagosDeTarjeta } from './tarjetas.ts'
 
 export type EstadoSaldo = 'capturado' | 'estimado' | 'desactualizado'
 export type Estimado = {
@@ -109,15 +110,63 @@ export function estimados(
       agrega(madreDe(cajita, f.cuentas), m, m.fecha, -signo * m.monto)
     }
   }
-  // A propósito, ningún gasto (`tipo` 'gasto') mueve el saldo estimado: ni los
-  // de los avisos del banco ni los anotados a mano con una cuenta de débito
-  // (así no hay asimetría entre unos y otros). Un gasto anotado a mano con una
-  // tarjeta sí cuenta, pero en su deuda (`deudaTarjeta`), no aquí.
+  // Lo que entra y sale de una cuenta según los avisos del banco: el `sentido`
+  // que fijó el lector (sobrevive a reglas, correcciones y emparejamientos), en
+  // la única cuenta de su banco (`cuentaDelBanco`; con 0 o varias, ninguna).
+  // Un aviso ignorado o por revisar no cuenta. Los pagos a tarjeta
+  // (`esPagoDeTarjeta`) se saltan: restan abajo, una vez.
+  const pagos = pagosDeTarjeta(movs, f.cuentas)
+  const deCuenta: { m: Movimiento; cuenta: Cuenta; monto: bigint }[] = []
+  for (const m of movs) {
+    if (!m.sentido || m.manual || m.monto === null || m.fecha > hoy) continue
+    if (m.tipo === 'ignorado' || m.tipo === 'revisar' || esPagoDeTarjeta(m)) continue
+    const cuenta = cuentaDelBanco(m.banco, f.cuentas)
+    if (cuenta) deCuenta.push({ m, cuenta, monto: m.monto })
+  }
+  // Un pago a tarjeta visto solo del lado de la tarjeta («Recibimos tu pago» de
+  // Nu) ya resta de su cuenta. Si en esa cuenta hay una salida (transferencia o
+  // pago desde la cuenta) del mismo monto a ≤ 2 días que no se emparejó como
+  // traspaso a otra cuenta propia, es el lado cuenta de ese pago: cuenta una vez,
+  // en la fecha de la salida (cuando salió el dinero). Cada aviso se usa una
+  // vez; gana el más cercano y, en empate, el de menor id (la salida, luego el
+  // aviso de la tarjeta), como en `pagosDeTarjeta`.
+  const parejas: { d: number; salida: Movimiento; tarjeta: Movimiento }[] = []
+  for (const p of pagos.values()) {
+    if (p.ladoCuenta || !p.ladoTarjeta || !p.cuenta) continue
+    for (const { m, cuenta } of deCuenta) {
+      if (cuenta !== p.cuenta || m.sentido !== 'sale' || m.origen === 'pareja') continue
+      if (m.clase !== 'transferencia' && m.clase !== 'pago') continue
+      const d = Math.abs(utc(m.fecha) - utc(p.ladoTarjeta.fecha)) / MS_DIA
+      if (m.monto === p.monto && d <= 2) parejas.push({ d, salida: m, tarjeta: p.ladoTarjeta })
+    }
+  }
+  const porId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+  parejas.sort((a, b) => a.d - b.d || porId(a.salida.id, b.salida.id) || porId(a.tarjeta.id, b.tarjeta.id))
+  const salidaDelPago = new Map<string, Movimiento>()
+  const salidasUsadas = new Set<string>()
+  for (const { salida, tarjeta } of parejas) {
+    if (salidaDelPago.has(tarjeta.id) || salidasUsadas.has(salida.id)) continue
+    salidaDelPago.set(tarjeta.id, salida)
+    salidasUsadas.add(salida.id)
+  }
+  for (const { m, cuenta, monto } of deCuenta)
+    if (!salidasUsadas.has(m.id)) agrega(cuenta, m, m.fecha, m.sentido === 'entra' ? monto : -monto)
   // Cada pago a tarjeta resta una vez de la cuenta que pagó, en la fecha en que
-  // salió el dinero (la del lado cuenta, o la del aviso de la tarjeta si solo
-  // llegó ese). Sin cuenta deducible no toca ninguna.
-  for (const p of pagosDeTarjeta(movs, f.cuentas).values())
-    if (p.cuenta && p.fecha <= hoy) agrega(p.cuenta, p.ladoCuenta ?? p.ladoTarjeta, p.fecha, -p.monto)
+  // salió el dinero (la del lado cuenta, la de su salida de arriba, o la del
+  // aviso de la tarjeta si solo llegó ese). Sin cuenta deducible no toca ninguna.
+  for (const p of pagos.values()) {
+    const lado = p.ladoCuenta ?? (p.ladoTarjeta && salidaDelPago.get(p.ladoTarjeta.id)) ?? p.ladoTarjeta
+    const fecha = lado?.fecha ?? p.fecha
+    if (p.cuenta && fecha <= hoy) agrega(p.cuenta, lado, fecha, -p.monto)
+  }
+  // Un gasto anotado a mano con una cuenta o un apartado resta de esa cuenta
+  // (por `cuentaId` exacto; borrada, ninguna). Con una tarjeta va a su deuda
+  // (`deudaTarjeta`), no aquí.
+  for (const m of movs) {
+    if (!m.manual || m.tipo !== 'gasto' || m.monto === null || !m.cuentaId || m.fecha > hoy) continue
+    const cuenta = f.cuentas.find((c) => c.id === m.cuentaId && c.tipo !== 'tarjeta')
+    agrega(cuenta, m, m.fecha, -m.monto)
+  }
 
   // Las cajitas de Nu y sus madres, para los pendientes sin contestar.
   const pendientes = pendientesCajita(movs, f, hoy)
@@ -189,6 +238,20 @@ export function estimados(
     })
   }
   return out
+}
+
+// La nota de una cuenta (`tipo` 'cuenta') cuyas compras con tarjeta de débito
+// no bajan su saldo estimado: el banco avisa compras con tarjeta pero no dice
+// si fueron con débito (Nu), o no avisa de ellas (Mercado Pago, Banamex). Null
+// si el banco avisa las compras con débito (BBVA), no se reconoce, o no es una
+// cuenta.
+export function notaDebito(c: Cuenta): string | null {
+  if (c.tipo !== 'cuenta') return null
+  const banco = bancoTarjeta(c)
+  if (!banco || bancoConComprasDebito(banco)) return null
+  return bancoConComprasTarjeta(banco)
+    ? `No resta tus compras con tarjeta de débito: los avisos de ${banco} no dicen si fueron con débito o crédito.`
+    : `No resta tus compras con tarjeta de débito: ${banco} no avisa de ellas. Anótalas con «Agregar gasto».`
 }
 
 export type RendimientoDelDia = { total: bigint; cuentas: { id: string; nombre: string; monto: bigint }[] }
