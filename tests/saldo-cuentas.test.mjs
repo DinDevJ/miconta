@@ -169,6 +169,25 @@ test('«Recibimos tu pago» solo y un «Enviaste» del mismo monto a ≤ 2 días
   assert.equal(saldos(f, [enviaste('2026-12-05', '1,500.00'), recibimos('2026-12-06', '1,500.00')]).nu, units('5000.00'))
 })
 
+test('«Recibimos tu pago» solo y una salida de otra cuenta que paga a ese banco: resta una vez, de la que pagó', () => {
+  const MP = 'com.mercadopago.wallet'
+  const mp = { id: 'mp', nombre: 'Cuenta Tres', institucion: 'Mercado Pago', tipo: 'cuenta', saldos: [saldo('2026-12-01', '1000.00')] }
+  const pagaNu = aviso(MP, 'Mercado Pago', 'Pagaste $500.00 a Nu Mexico.', '2026-12-05')
+  const s = saldos(finanzas([mp]), [pagaNu, recibimos('2026-12-05', '500.00')])
+  assert.equal(s.mp, units('500.00'))
+  assert.equal(s.nu, units('5000.00'))
+  // Una salida de otra cuenta a quien no es el banco de la tarjeta es otro gasto: restan los dos.
+  const otro = aviso(MP, 'Mercado Pago', 'Pagaste $500.00 a Tienda Ejemplo.', '2026-12-05')
+  const t = saldos(finanzas([mp]), [otro, recibimos('2026-12-05', '500.00')])
+  assert.equal(t.mp, units('500.00'))
+  assert.equal(t.nu, units('4500.00'))
+  // A 3 días: dos salidas distintas.
+  const lejos = aviso(MP, 'Mercado Pago', 'Pagaste $500.00 a Nu Mexico.', '2026-12-02')
+  const u = saldos(finanzas([mp]), [lejos, recibimos('2026-12-05', '500.00')])
+  assert.equal(u.mp, units('500.00'))
+  assert.equal(u.nu, units('4500.00'))
+})
+
 test('un cargo BBVA marcado como impuestos por un acuse resta una vez', () => {
   const acuse = { amount: '700.00', paidOn: '2026-12-05', paid: true, folio: 'F1' }
   const m = movs([cargoBbva('2026-12-05', '700.00')], [acuse])
@@ -193,6 +212,16 @@ test('corrección a ignorado no cuenta; una de ingreso a gasto sigue sumando', (
   assert.equal(saldos(finanzas(), [rev]).nu, units('5000.00'))
   const gasto = deposito('2026-12-05', '1,000.00', { correccion: { tipo: 'gasto' } })
   assert.equal(saldos(finanzas(), [gasto]).nu, units('6000.00'))
+})
+
+test('título reconocido con publicidad solo en el cuerpo: por revisar con el sentido del lector; corregido, cuenta', () => {
+  const a = aviso(NU, 'Enviaste $500.00 a Persona Ejemplo.', 'Invita a tus amigos y gana', '2026-12-05')
+  const m = leerAviso(a)
+  assert.deepEqual([m.tipo, m.monto, m.sentido], ['revisar', units('500.00'), 'sale'])
+  // Por revisar no mueve el saldo; corregido a gasto, resta.
+  assert.equal(saldos(finanzas(), [a]).nu, units('5000.00'))
+  const c = aviso(NU, 'Enviaste $500.00 a Persona Ejemplo.', 'Invita a tus amigos y gana', '2026-12-05', { correccion: { tipo: 'gasto' } })
+  assert.equal(saldos(finanzas(), [c]).nu, units('4500.00'))
 })
 
 test('gasto anotado a mano: con cuenta o apartado resta; con tarjeta o cuenta borrada no toca cuentas', () => {

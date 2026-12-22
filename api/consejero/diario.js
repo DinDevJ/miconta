@@ -316,7 +316,8 @@ function leerAviso(a) {
   const enTitulo = leerCon(titulo.trim(), leerMonto(titulo), base);
   if (enTitulo) {
     if (PUBLICIDAD.test(normalizarTexto(titulo))) return base;
-    if (publicidad) return { ...base, tipo: "revisar", monto: enTitulo.monto };
+    if (publicidad)
+      return { ...base, tipo: "revisar", monto: enTitulo.monto, ...enTitulo.sentido ? { sentido: enTitulo.sentido } : {} };
     return enTitulo;
   }
   if (publicidad) return base;
@@ -1303,29 +1304,35 @@ function estimados(f, movs, hoy, avisosDesde) {
   }
   const parejas = [];
   for (const p of pagos.values()) {
-    if (p.ladoCuenta || !p.ladoTarjeta || !p.cuenta) continue;
+    if (p.ladoCuenta || !p.ladoTarjeta) continue;
+    const tarjeta = p.ladoTarjeta;
     for (const { m, cuenta } of deCuenta) {
-      if (cuenta !== p.cuenta || m.sentido !== "sale" || m.origen === "pareja") continue;
+      if (m.sentido !== "sale" || m.origen === "pareja") continue;
       if (m.clase !== "transferencia" && m.clase !== "pago") continue;
-      const d = Math.abs(utc2(m.fecha) - utc2(p.ladoTarjeta.fecha)) / MS_DIA2;
-      if (m.monto === p.monto && d <= 2) parejas.push({ d, salida: m, tarjeta: p.ladoTarjeta });
+      const clave = bancoDe2(m.comercio);
+      const alBanco = clave !== null && BANCOS[clave].aviso === tarjeta.banco;
+      if (cuenta !== p.cuenta && !alBanco) continue;
+      const d = Math.abs(utc2(m.fecha) - utc2(tarjeta.fecha)) / MS_DIA2;
+      if (m.monto === p.monto && d <= 2) parejas.push({ d, salida: m, cuenta, tarjeta });
     }
   }
   const porId = (a, b) => a < b ? -1 : a > b ? 1 : 0;
   parejas.sort((a, b) => a.d - b.d || porId(a.salida.id, b.salida.id) || porId(a.tarjeta.id, b.tarjeta.id));
   const salidaDelPago = /* @__PURE__ */ new Map();
   const salidasUsadas = /* @__PURE__ */ new Set();
-  for (const { salida, tarjeta } of parejas) {
+  for (const { salida, cuenta, tarjeta } of parejas) {
     if (salidaDelPago.has(tarjeta.id) || salidasUsadas.has(salida.id)) continue;
-    salidaDelPago.set(tarjeta.id, salida);
+    salidaDelPago.set(tarjeta.id, { salida, cuenta });
     salidasUsadas.add(salida.id);
   }
   for (const { m, cuenta, monto } of deCuenta)
     if (!salidasUsadas.has(m.id)) agrega(cuenta, m, m.fecha, m.sentido === "entra" ? monto : -monto);
   for (const p of pagos.values()) {
-    const lado = p.ladoCuenta ?? (p.ladoTarjeta && salidaDelPago.get(p.ladoTarjeta.id)) ?? p.ladoTarjeta;
+    const deSalida = p.ladoTarjeta ? salidaDelPago.get(p.ladoTarjeta.id) : void 0;
+    const lado = p.ladoCuenta ?? deSalida?.salida ?? p.ladoTarjeta;
+    const cuenta = deSalida?.cuenta ?? p.cuenta;
     const fecha = lado?.fecha ?? p.fecha;
-    if (p.cuenta && fecha <= hoy) agrega(p.cuenta, lado, fecha, -p.monto);
+    if (cuenta && fecha <= hoy) agrega(cuenta, lado, fecha, -p.monto);
   }
   for (const m of movs) {
     if (!m.manual || m.tipo !== "gasto" || m.monto === null || !m.cuentaId || m.fecha > hoy) continue;

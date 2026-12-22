@@ -17,7 +17,7 @@ import {
 } from './finanzas.ts'
 import { units } from './model.ts'
 import { bancoConComprasDebito, bancoConComprasTarjeta, type Movimiento } from './movimientos.ts'
-import { bancoTarjeta, cuentaDelBanco, esPagoDeTarjeta, pagosDeTarjeta } from './tarjetas.ts'
+import { BANCOS, bancoDe, bancoTarjeta, cuentaDelBanco, esPagoDeTarjeta, pagosDeTarjeta } from './tarjetas.ts'
 
 export type EstadoSaldo = 'capturado' | 'estimado' | 'desactualizado'
 export type Estimado = {
@@ -124,40 +124,49 @@ export function estimados(
     if (cuenta) deCuenta.push({ m, cuenta, monto: m.monto })
   }
   // Un pago a tarjeta visto solo del lado de la tarjeta («Recibimos tu pago» de
-  // Nu) ya resta de su cuenta. Si en esa cuenta hay una salida (transferencia o
+  // Nu) resta de la única cuenta de su banco. Si hay una salida (transferencia o
   // pago desde la cuenta) del mismo monto a ≤ 2 días que no se emparejó como
-  // traspaso a otra cuenta propia, es el lado cuenta de ese pago: cuenta una vez,
-  // en la fecha de la salida (cuando salió el dinero). Cada aviso se usa una
-  // vez; gana el más cercano y, en empate, el de menor id (la salida, luego el
-  // aviso de la tarjeta), como en `pagosDeTarjeta`.
-  const parejas: { d: number; salida: Movimiento; tarjeta: Movimiento }[] = []
+  // traspaso a otra cuenta propia, en esa misma cuenta o en otra cuenta cuyo
+  // aviso nombra al banco de la tarjeta («Pagaste $X a Nu Mexico» de Mercado
+  // Pago), es el lado cuenta de ese pago: cuenta una vez, en la cuenta y la
+  // fecha de la salida (de donde y cuando salió el dinero). Cada aviso se usa
+  // una vez; gana el más cercano y, en empate, el de menor id (la salida, luego
+  // el aviso de la tarjeta), como en `pagosDeTarjeta`.
+  const parejas: { d: number; salida: Movimiento; cuenta: Cuenta; tarjeta: Movimiento }[] = []
   for (const p of pagos.values()) {
-    if (p.ladoCuenta || !p.ladoTarjeta || !p.cuenta) continue
+    if (p.ladoCuenta || !p.ladoTarjeta) continue
+    const tarjeta = p.ladoTarjeta
     for (const { m, cuenta } of deCuenta) {
-      if (cuenta !== p.cuenta || m.sentido !== 'sale' || m.origen === 'pareja') continue
+      if (m.sentido !== 'sale' || m.origen === 'pareja') continue
       if (m.clase !== 'transferencia' && m.clase !== 'pago') continue
-      const d = Math.abs(utc(m.fecha) - utc(p.ladoTarjeta.fecha)) / MS_DIA
-      if (m.monto === p.monto && d <= 2) parejas.push({ d, salida: m, tarjeta: p.ladoTarjeta })
+      const clave = bancoDe(m.comercio)
+      const alBanco = clave !== null && BANCOS[clave].aviso === tarjeta.banco
+      if (cuenta !== p.cuenta && !alBanco) continue
+      const d = Math.abs(utc(m.fecha) - utc(tarjeta.fecha)) / MS_DIA
+      if (m.monto === p.monto && d <= 2) parejas.push({ d, salida: m, cuenta, tarjeta })
     }
   }
   const porId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
   parejas.sort((a, b) => a.d - b.d || porId(a.salida.id, b.salida.id) || porId(a.tarjeta.id, b.tarjeta.id))
-  const salidaDelPago = new Map<string, Movimiento>()
+  const salidaDelPago = new Map<string, { salida: Movimiento; cuenta: Cuenta }>()
   const salidasUsadas = new Set<string>()
-  for (const { salida, tarjeta } of parejas) {
+  for (const { salida, cuenta, tarjeta } of parejas) {
     if (salidaDelPago.has(tarjeta.id) || salidasUsadas.has(salida.id)) continue
-    salidaDelPago.set(tarjeta.id, salida)
+    salidaDelPago.set(tarjeta.id, { salida, cuenta })
     salidasUsadas.add(salida.id)
   }
   for (const { m, cuenta, monto } of deCuenta)
     if (!salidasUsadas.has(m.id)) agrega(cuenta, m, m.fecha, m.sentido === 'entra' ? monto : -monto)
   // Cada pago a tarjeta resta una vez de la cuenta que pagó, en la fecha en que
-  // salió el dinero (la del lado cuenta, la de su salida de arriba, o la del
-  // aviso de la tarjeta si solo llegó ese). Sin cuenta deducible no toca ninguna.
+  // salió el dinero (la del lado cuenta, la de su salida de arriba con su
+  // cuenta, o la del aviso de la tarjeta si solo llegó ese). Sin cuenta
+  // deducible no toca ninguna.
   for (const p of pagos.values()) {
-    const lado = p.ladoCuenta ?? (p.ladoTarjeta && salidaDelPago.get(p.ladoTarjeta.id)) ?? p.ladoTarjeta
+    const deSalida = p.ladoTarjeta ? salidaDelPago.get(p.ladoTarjeta.id) : undefined
+    const lado = p.ladoCuenta ?? deSalida?.salida ?? p.ladoTarjeta
+    const cuenta = deSalida?.cuenta ?? p.cuenta
     const fecha = lado?.fecha ?? p.fecha
-    if (p.cuenta && fecha <= hoy) agrega(p.cuenta, lado, fecha, -p.monto)
+    if (cuenta && fecha <= hoy) agrega(cuenta, lado, fecha, -p.monto)
   }
   // Un gasto anotado a mano con una cuenta o un apartado resta de esa cuenta
   // (por `cuentaId` exacto; borrada, ninguna). Con una tarjeta va a su deuda

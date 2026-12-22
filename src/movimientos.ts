@@ -488,11 +488,13 @@ export function leerAviso(a: Aviso): Movimiento {
   // por $X" en el título y un agradecimiento en el cuerpo. El monto sale del
   // título (el lector coincidió ahí; el cuerpo puede traer otra cifra, como el
   // saldo nuevo). Publicidad en el título ("Recibiste $200 de regalo"): sigue
-  // ignorada. Publicidad solo en el cuerpo: por revisar, con el monto del título.
+  // ignorada. Publicidad solo en el cuerpo: por revisar, con el monto y el
+  // `sentido` del título (si el dueño lo corrige, mueve el saldo de la cuenta).
   const enTitulo = leerCon(titulo.trim(), leerMonto(titulo), base)
   if (enTitulo) {
     if (PUBLICIDAD.test(normalizarTexto(titulo))) return base
-    if (publicidad) return { ...base, tipo: 'revisar', monto: enTitulo.monto }
+    if (publicidad)
+      return { ...base, tipo: 'revisar', monto: enTitulo.monto, ...(enTitulo.sentido ? { sentido: enTitulo.sentido } : {}) }
     return enTitulo
   }
   if (publicidad) return base

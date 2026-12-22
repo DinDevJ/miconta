@@ -319,7 +319,8 @@ function leerAviso(a) {
   const enTitulo = leerCon(titulo.trim(), leerMonto(titulo), base);
   if (enTitulo) {
     if (PUBLICIDAD.test(normalizarTexto(titulo))) return base;
-    if (publicidad) return { ...base, tipo: "revisar", monto: enTitulo.monto };
+    if (publicidad)
+      return { ...base, tipo: "revisar", monto: enTitulo.monto, ...enTitulo.sentido ? { sentido: enTitulo.sentido } : {} };
     return enTitulo;
   }
   if (publicidad) return base;
