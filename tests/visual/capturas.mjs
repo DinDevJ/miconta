@@ -960,6 +960,27 @@ async function revisarFinanzasAvisos(page, problemas) {
   if (!(await categorias.locator('.recharts-surface').first().waitFor({ timeout: 5000 }).then(() => true, () => false)))
     problemas.push('no se dibujó la gráfica de gastos por categoría')
   else if (!(await categorias.locator('.recharts-legend-wrapper, .g-legend').count())) problemas.push('la gráfica de gastos por categoría no tiene leyenda')
+  await revisarNotaDebito(page, problemas)
+}
+
+// La cuenta Nu con saldo estimado avisa que sus compras con débito no se
+// restan (`notaDebito`), en texto de al menos 12 px; los apartados y una
+// cuenta de un banco sin lector no llevan nota.
+async function revisarNotaDebito(page, problemas) {
+  const NOTA_NU = 'No resta tus compras con tarjeta de débito: los avisos de Nu no dicen si fueron con débito o crédito.'
+  const fila = (nombre) => page.locator('.fin-row', { has: page.locator('.fin-name b', { hasText: new RegExp(`^${nombre}$`) }) }).first()
+  const nota = fila('Cuenta Demo').locator('.fin-nota-debito')
+  const texto = await nota.innerText({ timeout: 5000 }).catch(() => '')
+  if (texto !== NOTA_NU) {
+    problemas.push(`la fila de Cuenta Demo no muestra la nota de débito de Nu (dice «${texto}»)`)
+    return
+  }
+  const px = await nota.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))
+  if (!(px >= 12)) problemas.push(`la nota de débito mide ${px} px (mínimo 12)`)
+  const antes = problemas.length
+  for (const nombre of ['Fondo de emergencia', 'Operación Demo'])
+    if (await fila(nombre).locator('.fin-nota-debito').count()) problemas.push(`${nombre} no debería llevar la nota de débito`)
+  if (problemas.length === antes) console.log(`ok nota de débito en Cuenta Demo (${px} px)`)
 }
 
 // El foco del teclado debe verse completo en una fila deslizable: el li
