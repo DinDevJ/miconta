@@ -296,6 +296,9 @@ export function bancoDeFuente(fuente: string): ClaveBanco | null {
 // quien la llama. Es la única regla: la usan `aPagarEstimado`, `deudaTarjeta`,
 // `avisosParaMsi` y (por `aPagarEstimado`) `msiSinLigar`.
 export function esDeLaTarjeta(m: Movimiento, t: Cuenta, unicaDelBanco: boolean): boolean {
+  // Una compra con tarjeta de débito (BBVA «Compra con TDD …») sale de la
+  // cuenta: nunca es de una tarjeta de crédito, traiga o no terminación.
+  if (m.debito) return false
   if (m.cuentaId) return m.cuentaId === t.id
   const banco = bancoTarjeta(t)
   if (banco === null || m.banco !== banco) return false
@@ -754,7 +757,8 @@ export function cuentaDelMovimiento(m: Movimiento, cuentas: Cuenta[], pagos?: Ma
     const p = pagos.get(m.id) ?? [...pagos.values()].find((x) => x.ladoTarjeta?.id === m.id)
     if (p?.cuenta && p.tarjeta) return `${p.cuenta.nombre} → ${p.tarjeta.nombre}`
   }
-  const tipo = m.medio === 'tarjeta' ? 'tarjeta' : 'cuenta'
+  // Una compra con tarjeta de débito se nombra por la cuenta del banco.
+  const tipo = m.medio === 'tarjeta' && !m.debito ? 'tarjeta' : 'cuenta'
   const delBanco = cuentas.filter((c) => c.tipo === tipo && bancoTarjeta(c) === m.banco)
   if (tipo === 'tarjeta') {
     const t = m.terminacion

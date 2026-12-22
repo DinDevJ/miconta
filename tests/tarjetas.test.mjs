@@ -552,3 +552,24 @@ test('notaPrimerCorte: la lista dice el primer corte mientras no pase', async ()
   // Sin día de corte se toma el fin de ese mes.
   assert.equal(notaPrimerCorte(tarjeta('a', { primerCorte: '2027-01' }), '2027-01-31'), ' · primer corte ene 2027')
 })
+
+test('compra con tarjeta de débito BBVA (TDD): nunca es de la tarjeta de crédito y se nombra por la cuenta', async () => {
+  const { esDeLaTarjeta } = await import('../src/tarjetas.ts')
+  const credito = tarjeta('tc', { nombre: 'BBVA Crédito Demo', institucion: 'BBVA', corte: 15, limite: 5 })
+  const debito = { id: 'cd', nombre: 'BBVA Débito Demo', institucion: 'BBVA', tipo: 'cuenta', saldos: [] }
+  const tdd = mov({ id: 'tdd', banco: 'BBVA', terminacion: '1234', debito: true, monto: 3000n * M, fecha: '2026-12-10' })
+  // Aunque el aviso llegara sin terminación, o la terminación coincidiera, no es de la tarjeta de crédito.
+  const sinTerm = mov({ id: 'tdd2', banco: 'BBVA', terminacion: '', debito: true, monto: 700n * M, fecha: '2026-12-10' })
+  const igual = mov({ id: 'tdd3', banco: 'BBVA', terminacion: '1234', debito: true, fecha: '2026-12-10' })
+  assert.equal(esDeLaTarjeta(tdd, credito, true), false)
+  assert.equal(esDeLaTarjeta(sinTerm, credito, true), false)
+  assert.equal(esDeLaTarjeta(igual, { ...credito, terminacion: '1234' }, true), false)
+  const tdc = mov({ id: 'tdc', banco: 'BBVA', terminacion: '', monto: 500n * M, fecha: '2026-12-10' })
+  const r = aPagarEstimado(credito, [tdd, sinTerm, tdc], '2026-12-20', true, [credito, debito])
+  assert.equal(r.monto, 500n * M)
+  assert.equal(r.avisos, 1)
+  // La etiqueta es la cuenta de débito del banco, no «Tarjeta 1234».
+  assert.equal(cuentaDelMovimiento(tdd, [credito, debito]), 'BBVA Débito Demo')
+  assert.equal(cuentaDelMovimiento(tdd, [credito]), 'Cuenta 1234')
+  assert.equal(cuentaDelMovimiento(sinTerm, [credito]), 'Cuenta')
+})

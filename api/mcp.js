@@ -622,6 +622,7 @@ function bancoTarjeta(t) {
   return (clave && BANCOS[clave].aviso) ?? null;
 }
 function esDeLaTarjeta(m, t, unicaDelBanco) {
+  if (m.debito) return false;
   if (m.cuentaId) return m.cuentaId === t.id;
   const banco = bancoTarjeta(t);
   if (banco === null || m.banco !== banco) return false;
