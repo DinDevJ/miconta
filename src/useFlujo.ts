@@ -23,9 +23,11 @@ const loading = (key: string): Load => ({
   receipts: [],
 })
 
+// `activo` false no carga nada (las metas sin ganancias): queda 'listo' y vacío.
 export function useFlujo(
   month: string,
   reload: number,
+  activo = true,
 ): {
   state: 'cargando' | 'listo' | 'error'
   error: string
@@ -34,9 +36,13 @@ export function useFlujo(
   receipts: Receipt[]
 } {
   const [attempt, setAttempt] = useState(0)
-  const key = month + '|' + reload + '|' + attempt
+  const key = month + '|' + reload + '|' + attempt + '|' + activo
   const [load, setLoad] = useState<Load>(() => loading(key))
   useEffect(() => {
+    if (!activo) {
+      setLoad({ ...loading(key), state: 'listo' })
+      return
+    }
     let active = true
     setLoad(loading(key))
     Promise.all([listSince('0000-01', '9999-12'), listReceiptsSince('0000-01', month)])

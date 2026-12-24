@@ -29,6 +29,9 @@
 // `movimientos` (solo móvil, 390 px, táctil): desliza con el dedo un aviso
 // ignorado en Movimientos, captura la fila abierta con «Eliminar», revisa que
 // un gasto no se desliza y elimina el aviso (también con el borrado fallando).
+// `metas`: la vista Metas (barra lateral en escritorio; «Ver todas» de Inicio
+// en el celular) en `metas-<tema>-<tamaño>.png`, con el +1, el filtro Negocio y
+// el diálogo con teclado (`metas-dialogo-*`); Inicio guarda `inicio-metas-*`.
 // Falla (código ≠ 0) si la consola registra una violación de CSP o un error.
 import { createServer } from 'node:http'
 import { spawnSync } from 'node:child_process'
@@ -36,7 +39,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
-import { acuses, avisos, filas, preferencias, usuario } from './datos.mjs'
+import { acuses, avisos, filas, metas, preferencias, usuario } from './datos.mjs'
 import { SEMANAS_PASADAS, semanasFuturas } from '../../src/calendario.ts'
 import { dueMonth } from '../../src/inicio.ts'
 import { antesDelPrimerCorte, AYUDA_ANTES_DEL_PRIMER_CORTE, limiteDelGasto } from '../../src/gastoManual.ts'
@@ -132,7 +135,7 @@ const servidor = createServer((req, res) => {
 await new Promise((ok) => servidor.listen(0, '127.0.0.1', ok))
 const origen = `http://127.0.0.1:${servidor.address().port}`
 
-const vistas = ['acceso', 'inicio', 'mensual', 'anual', 'finanzas', 'configuracion', 'pendiente', 'pendiente-registrado', 'movimientos']
+const vistas = ['acceso', 'inicio', 'mensual', 'anual', 'finanzas', 'metas', 'configuracion', 'pendiente', 'pendiente-registrado', 'movimientos']
 const elegidas = modoCifras ? [] : pedidas.length ? pedidas.flatMap((p) => p.split(',').filter(Boolean)) : vistas
 for (const v of elegidas) if (!vistas.includes(v)) throw new Error(`Vista desconocida: ${v}`)
 const temas = ['claro', 'oscuro']
@@ -194,6 +197,8 @@ async function simular(page, sesion, { fallarAvisos = false, mesSatPagado = fals
   let prefs = structuredClone(preferencias(hoy))
   // Avisos del celular en memoria por página: GET con consultas, POST y PATCH.
   const movs = structuredClone(avisos(hoy))
+  // Metas (tabla `metas`) en memoria por página: GET, POST, PATCH y DELETE.
+  const filasMetas = structuredClone(metas(hoy))
   // `prefs()` deja ver lo último que guardó la página.
   // `quitarCajitas()` borra las cajitas de Nu (apartados de Cuenta Demo) de lo guardado.
   const estado = {
@@ -206,6 +211,10 @@ async function simular(page, sesion, { fallarAvisos = false, mesSatPagado = fals
     deletesMovimientos: 0,
     // Con true, DELETE .../movimientos/rows/<id> responde 500.
     fallarBorrado: false,
+    // POST y PATCH de .../metas/rows, y las metas guardadas ahora.
+    postsMetas: 0,
+    patchesMetas: 0,
+    metas: () => filasMetas,
     // Milisegundos de espera de GET y PATCH /account/prefs (red lenta).
     latenciaPrefs: 0,
     // Con true, PATCH /account/prefs responde 500 y no guarda.
@@ -306,6 +315,38 @@ async function simular(page, sesion, { fallarAvisos = false, mesSatPagado = fals
         return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': origen, 'access-control-allow-credentials': 'true' } })
       }
     }
+    m = ruta.match(/^\/tablesdb\/miconta\/tables\/metas\/rows(?:\/([^/]+))?$/)
+    if (m) {
+      const metodo = req.method()
+      const ahora = new Date().toISOString()
+      if (metodo === 'GET' && !m[1]) {
+        const qs = [...url.searchParams].filter(([k]) => /^queries\[\d*\]$/.test(k)).map(([, q]) => JSON.parse(q))
+        let rows = consulta(req.url(), filasMetas, true)
+        const limite = qs.find((q) => q.method === 'limit')?.values[0]
+        if (limite !== undefined) rows = rows.slice(0, limite)
+        return json(route, 200, { total: rows.length, rows })
+      }
+      const fila = m[1] && filasMetas.find((r) => r.$id === m[1])
+      if (metodo === 'GET' && m[1]) return fila ? json(route, 200, fila) : json(route, 404, { message: 'No existe', code: 404 })
+      if (metodo === 'POST' && !m[1]) {
+        const cuerpo = req.postDataJSON()
+        if (filasMetas.some((r) => r.$id === cuerpo.rowId)) return json(route, 409, { message: 'Ya existe', code: 409 })
+        const nueva = { $id: cuerpo.rowId, $permissions: cuerpo.permissions ?? [], $createdAt: ahora, $updatedAt: ahora, ...cuerpo.data }
+        filasMetas.push(nueva)
+        estado.postsMetas++
+        return json(route, 201, nueva)
+      }
+      if (metodo === 'PATCH' && fila) {
+        Object.assign(fila, req.postDataJSON().data, { $updatedAt: ahora })
+        estado.patchesMetas++
+        return json(route, 200, fila)
+      }
+      if (metodo === 'DELETE' && fila) {
+        filasMetas.splice(filasMetas.indexOf(fila), 1)
+        return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': origen, 'access-control-allow-credentials': 'true' } })
+      }
+      return json(route, 404, { message: 'No existe', code: 404 })
+    }
     if (/\/(functions|storage)\//.test(ruta)) return json(route, 404, { message: 'No simulado', code: 404 })
     informar(`[arnés] ruta sin simular: ${req.method()} ${url.pathname}`)
     return json(route, 404, { message: 'No simulado', code: 404 })
@@ -339,7 +380,14 @@ async function abrir(page, vista) {
   const nombre = { inicio: null, mensual: 'Libro mensual', anual: 'Libro anual', finanzas: 'Finanzas' }[vista]
   // En móvil la barra inferior usa nombres cortos.
   const boton = { mensual: /^(Libro mensual|Mensual)$/, anual: /^(Libro anual|Anual)$/, finanzas: /^Finanzas$/ }[vista]
-  if (vista === 'configuracion') {
+  if (vista === 'metas') {
+    // En escritorio desde la barra lateral; en el celular (la barra inferior no
+    // cambia) desde «Ver todas» de la tarjeta de Inicio.
+    const lateral = page.locator('nav.side').getByRole('button', { name: 'Metas', exact: true })
+    if (await lateral.isVisible()) await lateral.click({ timeout: 5000 })
+    else await page.locator('.metas-inicio').getByRole('button', { name: 'Ver todas' }).click({ timeout: 10000 })
+    await page.getByRole('heading', { level: 1, name: 'Metas' }).waitFor({ timeout: 5000 })
+  } else if (vista === 'configuracion') {
     await page.getByRole('button', { name: /configuraci|ajustes/i }).first().click()
     await page.locator('.settings-page').waitFor()
   } else if (vista === 'inicio') {
@@ -2262,6 +2310,154 @@ async function cifras(page) {
   return { cifras: resultado, extranjero }
 }
 
+// Chips con texto de 12 px o más y ningún atributo `style` dentro de `raiz`
+// (y del diálogo abierto, si hay): la CSP bloquea los estilos en línea.
+async function revisarChipsYEstilos(page, raiz, que, problemas) {
+  const r = await page.evaluate((sel) => {
+    const zonas = [...document.querySelectorAll(sel + ', dialog[open]')]
+    const chips = zonas.flatMap((z) => [...z.querySelectorAll('.chip')])
+    return {
+      chips: chips.length,
+      malos: chips
+        .filter((c) => !c.textContent.trim() || parseFloat(getComputedStyle(c).fontSize) < 12)
+        .map((c) => `«${c.textContent.trim()}» ${getComputedStyle(c).fontSize}`),
+      estilos: zonas.flatMap((z) => [...z.querySelectorAll('[style]'), ...(z.hasAttribute('style') ? [z] : [])]).map((el) => el.tagName.toLowerCase() + '.' + String(el.className).split(' ')[0]),
+    }
+  }, raiz)
+  if (!r.chips) problemas.push(`${que}: no hay chips`)
+  if (r.malos.length) problemas.push(`${que}: chips sin texto o de menos de 12 px: ${r.malos.join(', ')}`)
+  if (r.estilos.length) problemas.push(`${que}: elementos con atributo style: ${r.estilos.slice(0, 5).join(', ')}`)
+}
+
+const filaMeta = (page, nombre) => page.locator('.meta-fila').filter({ has: page.locator('.meta-nombre', { hasText: nombre }) })
+
+// +1 de «Ir al gimnasio demo» (7 de 12): la fila dice «Vas 8 de 12» con lo que
+// devolvió el PATCH, y la fila guardada también.
+async function sumarUnaVez(page, estado, problemas, que) {
+  const fila = filaMeta(page, 'Ir al gimnasio demo')
+  await fila.getByText('Vas 7 de 12').waitFor({ timeout: 5000 })
+  const antes = estado.patchesMetas
+  await fila.getByRole('button', { name: 'Sumar una vez a Ir al gimnasio demo' }).click()
+  const cambio = await fila.getByText('Vas 8 de 12').waitFor({ timeout: 5000 }).then(() => true, () => false)
+  if (!cambio) problemas.push(`${que}: +1 no cambió «Vas 7 de 12» a «Vas 8 de 12»`)
+  const guardada = JSON.parse(estado.metas().find((r) => r.$id === 'meta-habito-demo').payload)
+  if (estado.patchesMetas !== antes + 1 || guardada.hechas !== 8) problemas.push(`${que}: +1 no guardó hechas = 8 (PATCH ${estado.patchesMetas - antes}, hechas ${guardada.hechas})`)
+}
+
+// Vista Metas: grupos en orden, avance con barra y texto, chips, sin style, el
+// enlace en otra pestaña, +1, el filtro Negocio y el diálogo con teclado
+// (error junto al campo con el foco ahí, guardar con Enter y eliminar).
+// Capturas `metas-<tema>-<tamaño>.png` (de la vista) y `metas-dialogo-*`.
+async function revisarMetas(page, estado, salida, tema, tam, problemas) {
+  const raiz = page.locator('.metas')
+  try {
+    await raiz.locator('.metas-grupo').first().waitFor({ timeout: 10000 })
+    await page.waitForFunction(() => !/Calculando|Cargando/.test(document.querySelector('.metas')?.innerText ?? 'Cargando'), null, { timeout: 10000 })
+    const titulos = await raiz.locator('.metas-grupo h2').evaluateAll((hs) => hs.map((h) => h.firstChild.textContent.trim()))
+    const esperados = ['Este mes', 'Este año', 'Algún día', 'Logradas', 'Pasadas']
+    if (JSON.stringify(titulos) !== JSON.stringify(esperados)) problemas.push(`metas: los grupos son ${titulos.join(', ')}; se esperaba ${esperados.join(', ')}`)
+    const grupoDe = (nombre) => filaMeta(page, nombre).evaluate((li) => li.closest('.metas-grupo').querySelector('h2').firstChild.textContent.trim())
+    for (const [nombre, grupo] of [['Llamar a clientes demo', 'Pasadas'], ['Terminar un curso demo', 'Logradas'], ['Laptop demo', 'Este año'], ['Viaje demo', 'Algún día']])
+      if ((await grupoDe(nombre)) !== grupo) problemas.push(`metas: «${nombre}» no está en ${grupo}`)
+    const laptop = filaMeta(page, 'Laptop demo')
+    if (!(await laptop.locator('progress').count())) problemas.push('metas: la compra con apartado no lleva barra de avance')
+    if (!/Te faltan \$[\d,]+\.\d\d/.test(await laptop.innerText())) problemas.push('metas: la compra con apartado no dice «Te faltan $X»')
+    if (!(await laptop.locator('.chip').filter({ hasText: /^(estimado|capturado|desactualizado)$/ }).count())) problemas.push('metas: la compra con apartado no lleva el chip del saldo')
+    if (!/Vas en \$/.test(await filaMeta(page, 'Ganancia del mes demo').innerText())) problemas.push('metas: la ganancia del mes no dice «Vas en $X de $Y»')
+    if (!/Vas en 4 km · te faltan 1 km/.test(await filaMeta(page, 'Correr más lejos demo').innerText())) problemas.push('metas: la medida no dice «Vas en 4 km · te faltan 1 km»')
+    const enlace = filaMeta(page, 'Letrero demo').getByRole('link', { name: /Ver enlace/ })
+    if ((await enlace.getAttribute('rel')) !== 'noopener noreferrer' || (await enlace.getAttribute('target')) !== '_blank') problemas.push('metas: el enlace no lleva rel="noopener noreferrer" target="_blank"')
+    if (!(await page.locator('.metas-total').filter({ hasText: /Te faltan \$[\d,]+\.\d\d/ }).count())) problemas.push('metas: no hay totales por ámbito')
+    await revisarChipsYEstilos(page, '.metas', 'metas', problemas)
+    await page.evaluate(() => window.scrollTo(0, 0))
+    const archivo = join(salida, `metas-${tema}-${tam}.png`)
+    await page.screenshot({ path: archivo, fullPage: true })
+    console.log(`ok ${archivo} (vista)`)
+
+    await sumarUnaVez(page, estado, problemas, 'metas')
+
+    // Filtro Negocio: las personales no se ven.
+    const filtros = page.getByRole('group', { name: 'Filtrar metas' })
+    await filtros.getByRole('button', { name: 'Negocio' }).click()
+    if ((await filtros.getByRole('button', { name: 'Negocio' }).getAttribute('aria-pressed')) !== 'true') problemas.push('metas: «Negocio» no queda con aria-pressed')
+    if (await filaMeta(page, 'Ir al gimnasio demo').count()) problemas.push('metas: el filtro Negocio no oculta las personales')
+    if (!(await filaMeta(page, 'Letrero demo').count())) problemas.push('metas: el filtro Negocio oculta las del negocio')
+    await filtros.getByRole('button', { name: 'Todas' }).click()
+    await filaMeta(page, 'Ir al gimnasio demo').waitFor({ timeout: 5000 })
+
+    // El diálogo con teclado: Enter abre, Escape cierra.
+    const agregar = raiz.getByRole('button', { name: 'Agregar meta' })
+    await agregar.focus()
+    await page.keyboard.press('Enter')
+    const dialogo = page.getByRole('dialog', { name: 'Agregar meta' })
+    await dialogo.waitFor({ timeout: 5000 })
+    if (!(await page.evaluate(() => !!document.activeElement?.closest('dialog')))) problemas.push('metas: al abrir el diálogo el foco no está dentro')
+    await page.keyboard.press('Escape')
+    await dialogo.waitFor({ state: 'hidden', timeout: 5000 })
+    await agregar.focus()
+    await page.keyboard.press('Enter')
+    await dialogo.waitFor({ timeout: 5000 })
+    // Guardar sin nombre: el error va junto al campo y el foco a él.
+    const nombre = dialogo.getByLabel('Nombre')
+    await nombre.focus()
+    await page.keyboard.press('Enter')
+    await dialogo.locator('.field-error').filter({ hasText: 'Escribe el nombre de la meta.' }).waitFor({ timeout: 5000 })
+    const foco = await page.evaluate(() => ({ invalido: document.activeElement?.getAttribute('aria-invalid'), describe: document.activeElement?.getAttribute('aria-describedby') }))
+    if (foco.invalido !== 'true' || !foco.describe) problemas.push('metas: tras el error el foco no está en Nombre con aria-invalid')
+    await revisarChipsYEstilos(page, '.metas', 'metas con el diálogo', problemas)
+    const dArchivo = join(salida, `metas-dialogo-${tema}-${tam}.png`)
+    await page.screenshot({ path: dArchivo })
+    const posts = estado.postsMetas
+    await page.keyboard.type('Meta de teclado demo')
+    await page.keyboard.press('Enter')
+    await dialogo.waitFor({ state: 'hidden', timeout: 5000 })
+    await page.getByRole('status').filter({ hasText: 'Agregaste la meta «Meta de teclado demo».' }).waitFor({ timeout: 5000 })
+    const nueva = estado.metas().find((r) => JSON.parse(r.payload).nombre === 'Meta de teclado demo')
+    if (estado.postsMetas !== posts + 1 || !nueva) problemas.push('metas: guardar con Enter no creó la fila')
+    else if (!nueva.$permissions.includes(`delete("user:${usuario.$id}")`)) problemas.push('metas: la fila nueva no lleva los permisos del dueño')
+    if ((await grupoDe('Meta de teclado demo').catch(() => '')) !== 'Este mes') problemas.push('metas: la meta nueva no está en «Este mes»')
+    console.log(`ok ${dArchivo} (diálogo con teclado)`)
+
+    // Eliminar desde «Editar meta», con confirmación.
+    await filaMeta(page, 'Meta de teclado demo').getByRole('button', { name: 'Editar Meta de teclado demo' }).click()
+    const editar = page.getByRole('dialog', { name: 'Editar meta' })
+    await editar.waitFor({ timeout: 5000 })
+    page.once('dialog', (d) => d.accept())
+    await editar.getByRole('button', { name: 'Eliminar meta' }).click()
+    await editar.waitFor({ state: 'hidden', timeout: 5000 })
+    await filaMeta(page, 'Meta de teclado demo').waitFor({ state: 'detached', timeout: 5000 })
+    if (estado.metas().some((r) => r.$id === nueva?.$id)) problemas.push('metas: «Eliminar meta» no borró la fila')
+  } catch (e) {
+    problemas.push('no se pudo revisar Metas: ' + String(e.message).split('\n')[0])
+  }
+}
+
+// Inicio: «Tus metas de <mes>» debajo de la tarjeta del SAT (no la mueve ni la
+// tapa), con hasta 3 metas del mes y el +1 del hábito. Captura `inicio-metas-*`.
+async function revisarMetasInicio(page, estado, salida, tema, tam, problemas) {
+  const tarjeta = page.locator('.metas-inicio')
+  try {
+    await tarjeta.locator('.meta-fila').first().waitFor({ timeout: 10000 })
+    await page.waitForFunction(() => !/Calculando|Cargando/.test(document.querySelector('.metas-inicio')?.innerText ?? 'Cargando'), null, { timeout: 10000 })
+    const filas = await tarjeta.locator('.meta-fila').count()
+    if (filas < 1 || filas > 3) problemas.push(`inicio: la tarjeta de metas muestra ${filas} metas (de 1 a 3)`)
+    const cajas = await page.evaluate(() => {
+      const caja = (el) => el?.getBoundingClientRect()
+      return { sat: caja(document.querySelector('section[aria-labelledby="pago-titulo"]')), metas: caja(document.querySelector('.metas-inicio')) }
+    })
+    if (!cajas.sat || !cajas.metas || cajas.metas.top < cajas.sat.bottom) problemas.push('inicio: la tarjeta de metas no va debajo de la del SAT')
+    await revisarChipsYEstilos(page, '.metas-inicio', 'inicio-metas', problemas)
+    await tarjeta.scrollIntoViewIfNeeded()
+    const archivo = join(salida, `inicio-metas-${tema}-${tam}.png`)
+    await tarjeta.screenshot({ path: archivo })
+    await sumarUnaVez(page, estado, problemas, 'inicio-metas')
+    console.log(`ok ${archivo} (tarjeta de metas)`)
+    await page.evaluate(() => window.scrollTo(0, 0))
+  } catch (e) {
+    problemas.push('no se pudo revisar la tarjeta de metas de Inicio: ' + String(e.message).split('\n')[0])
+  }
+}
+
 const navegador = await chromium.launch()
 let fallos = 0
 try {
@@ -2341,9 +2537,11 @@ try {
         if (vista === 'inicio' && !lista.some((r) => r.month === mesSat) && !(await page.locator('.hero-pago').count()))
           problemas.push('sin acuse del mes del pago al SAT no aparece la tarjeta grande')
         const archivo = join(salida, `${vista}-${tema}-${tam}.png`)
+        // Metas guarda su captura en `revisarMetas`, ya con todo calculado.
         // Finanzas y Configuración van siempre en página completa (las secciones
         // de token están al final de Configuración).
-        await page.screenshot({ path: archivo, fullPage: process.env.COMPLETA === '1' || vista === 'finanzas' || vista === 'configuracion' })
+        if (vista !== 'metas')
+          await page.screenshot({ path: archivo, fullPage: process.env.COMPLETA === '1' || vista === 'finanzas' || vista === 'configuracion' })
         if (vista === 'finanzas') {
           await revisarFinanzasAvisos(page, problemas)
           await revisarOrdenFinanzas(page, tam, problemas)
@@ -2369,6 +2567,8 @@ try {
         if (vista === 'finanzas') await revisarGastoTitulo(page, estado, salida, tema, tam, problemas)
         if (vista === 'finanzas') await revisarGastoAMeses(page, estado, salida, tema, tam, problemas)
         if (vista === 'finanzas') await revisarFueAMeses(page, estado, salida, tema, tam, problemas)
+        if (vista === 'metas') await revisarMetas(page, estado, salida, tema, tam, problemas)
+        if (vista === 'inicio') await revisarMetasInicio(page, estado, salida, tema, tam, problemas)
         if (vista === 'inicio') await revisarGastoInicio(page, estado, salida, tema, tam, problemas)
         if (vista === 'inicio') await revisarAMesesInicio(page, estado, salida, tema, tam, problemas)
         // Al final: borra Mercado Pago Demo de lo guardado.

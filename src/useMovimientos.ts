@@ -51,11 +51,16 @@ export function useMovimientosRecientes(month: string, settings: Settings) {
 
 // Como `useMovimientos`, pero para un rango de meses: `movimientosDe` corre una
 // sola vez sobre todos los avisos y con todos los acuses hasta `hasta`.
-export function useMovimientosRango(desde: string, hasta: string, settings: Settings) {
+// `activo` false no carga nada (las metas sin apartados): queda 'listo' y vacío.
+export function useMovimientosRango(desde: string, hasta: string, settings: Settings, activo = true) {
   const [attempt, setAttempt] = useState(0)
-  const key = desde + '|' + hasta
+  const key = desde + '|' + hasta + (activo ? '' : '|inactivo')
   const [load, setLoad] = useState<Load>(() => loading(key))
   useEffect(() => {
+    if (!activo) {
+      setLoad({ ...loading(key), state: 'listo' })
+      return
+    }
     let active = true
     setLoad((previa) => (previa.key === key && previa.state === 'listo' ? previa : loading(key)))
     Promise.all([listMovimientosRango(desde, hasta), listReceiptsSince('0000-01', hasta)])
@@ -69,7 +74,7 @@ export function useMovimientosRango(desde: string, hasta: string, settings: Sett
     return () => {
       active = false
     }
-  }, [desde, hasta, key, attempt])
+  }, [desde, hasta, key, attempt, activo])
   const current = load.key === key ? load : loading(key)
   // Las reglas se comparan por valor (son pocas, máx. 200): cada guardado de
   // las preferencias (p. ej. reordenar cuentas) crea un arreglo nuevo con las

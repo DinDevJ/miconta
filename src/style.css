@@ -4118,3 +4118,221 @@ i.cal-cel {
 .cal-gastos li > .num {
   white-space: nowrap;
 }
+
+/* Metas (`Metas.tsx`): totales por ámbito, grupos y filas con su avance. La
+   barra es un <progress> con el porcentaje en texto a un lado (nunca solo
+   color) y sin atributo `style` (CSP). */
+.metas .card h2,
+.metas-inicio h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 1rem;
+  letter-spacing: -0.01em;
+}
+.metas-inicio h2 svg {
+  color: var(--ink-2);
+}
+.metas-totales {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.metas-total {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+}
+.metas-total .quiet {
+  margin: 0;
+}
+.metas-total-dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 16px;
+  margin: 0;
+}
+.metas-total-dl dt {
+  color: var(--ink-2);
+  font-size: 0.88rem;
+}
+.metas-total-dl dd {
+  margin: 0;
+  font-weight: 650;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.metas-grupo {
+  margin-bottom: 16px;
+}
+.metas-lista {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.meta-fila {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.metas-lista > .meta-fila:first-child {
+  border-top: 0;
+}
+.meta-cabeza {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.meta-nombre {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.meta-fila p {
+  margin: 0;
+}
+.meta-sub {
+  color: var(--ink-2);
+  font-size: 0.86rem;
+}
+.meta-avance {
+  font-size: 0.92rem;
+  overflow-wrap: anywhere;
+}
+.meta-nota {
+  color: var(--ink-2);
+  font-size: 0.86rem;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.meta-barra {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 420px;
+}
+.meta-barra progress {
+  flex: 1;
+  min-width: 0;
+  height: 8px;
+  appearance: none;
+  border: 0;
+  border-radius: 99px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.meta-barra progress::-webkit-progress-bar {
+  background: var(--surface-2);
+  border-radius: 99px;
+}
+.meta-barra progress::-webkit-progress-value {
+  background: var(--brand);
+  border-radius: 99px;
+}
+.meta-barra progress::-moz-progress-bar {
+  background: var(--brand);
+  border-radius: 99px;
+}
+.meta-barra .num {
+  min-width: 4ch;
+  font-size: 0.84rem;
+  font-weight: 650;
+  text-align: right;
+}
+.meta-enlace {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  justify-self: start;
+  color: var(--brand);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+.meta-historial summary {
+  cursor: pointer;
+  color: var(--ink-2);
+  font-size: 0.86rem;
+}
+.meta-historial ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 0.86rem;
+}
+.meta-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.meta-acciones .secondary {
+  min-height: 36px;
+  padding: 6px 12px;
+}
+.meta-veces {
+  min-width: 48px;
+  font-variant-numeric: tabular-nums;
+}
+.meta-acciones .text-btn {
+  min-height: 36px;
+  font-size: 0.88rem;
+}
+.meta-acciones .text-btn:not(:first-child) {
+  margin-left: 4px;
+}
+.meta-medida {
+  display: grid;
+  gap: 8px;
+}
+.meta-medida-campos {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.meta-medida-campos label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-size: 0.86rem;
+}
+.meta-medida-campos input {
+  width: 9.5rem;
+  max-width: 100%;
+}
+.meta-medida-campos .primary,
+.meta-medida-campos .secondary {
+  min-height: 40px;
+  padding: 8px 12px;
+}
+.metas-vacio {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+}
+.metas-vacio p {
+  margin: 0;
+  max-width: 60ch;
+}
+.metas-vacio > svg {
+  color: var(--brand);
+}
+/* Inicio: a todo lo ancho, debajo de la tarjeta del SAT y de las tarjetas. */
+.metas-inicio {
+  grid-column: span 12;
+  display: grid;
+  align-content: start;
+  gap: 4px;
+}
+.metas-inicio .metas-vacio {
+  margin-top: 8px;
+}

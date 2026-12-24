@@ -365,3 +365,61 @@ export function avisos(hoy = new Date()) {
   })
   return filas
 }
+
+// Metas falsas (tabla `metas`), de los 4 tipos y los 2 ámbitos, con los
+// permisos del dueño (la app descarta las filas sin su delete, `filaDelDueno`).
+// Del mes en curso: un hábito con veces (Inicio lleva su +1), una ganancia y
+// una compra del negocio sin apartado. Del año: una compra ligada al apartado
+// Ahorro Demo y una medida. Más una de «algún día», una lograda y una pasada.
+// Nombres y números genéricos: nada del dueño real.
+export function metas(hoy = new Date()) {
+  const [anterior, actual] = mesesRecientes(2, hoy)
+  const ano = actual.slice(0, 4)
+  const dia = pad(Math.max(2, Math.min(28, hoy.getUTCDate())))
+  const fila = (id, creada, payload) => ({
+    $id: id,
+    $permissions: permisosDueno,
+    $createdAt: creada,
+    $updatedAt: creada,
+    creada,
+    payload: JSON.stringify(payload),
+  })
+  const t = (n) => `${actual}-01T1${n}:00:00.000Z`
+  return [
+    fila('meta-habito-demo', t(0), { nombre: 'Ir al gimnasio demo', tipo: 'habito', ambito: 'personal', para: actual, veces: 12, hechas: 7 }),
+    fila('meta-ganancia-demo', t(1), { nombre: 'Ganancia del mes demo', tipo: 'ganancia', ambito: 'negocio', para: actual, monto: '20000' }),
+    fila('meta-letrero-demo', t(2), {
+      nombre: 'Letrero demo',
+      tipo: 'compra',
+      ambito: 'negocio',
+      para: actual,
+      monto: '3500',
+      nota: 'Cotizar con dos proveedores.',
+      enlace: 'https://ejemplo.test/letrero',
+    }),
+    fila('meta-laptop-demo', t(3), { nombre: 'Laptop demo', tipo: 'compra', ambito: 'personal', para: ano, monto: '15000', apartadoId: 'ahorro-demo' }),
+    fila('meta-correr-demo', t(4), {
+      nombre: 'Correr más lejos demo',
+      tipo: 'medida',
+      ambito: 'personal',
+      para: ano,
+      inicial: 3,
+      objetivo: 5,
+      unidad: 'km',
+      registros: [
+        { fecha: `${actual}-01`, valor: 3.5 },
+        { fecha: `${actual}-${dia}`, valor: 4 },
+      ],
+    }),
+    fila('meta-viaje-demo', t(5), { nombre: 'Viaje demo', tipo: 'compra', ambito: 'personal' }),
+    fila('meta-curso-demo', t(6), { nombre: 'Terminar un curso demo', tipo: 'habito', ambito: 'personal', logrado: { fecha: `${actual}-01` } }),
+    fila('meta-llamadas-demo', `${anterior}-01T10:00:00.000Z`, {
+      nombre: 'Llamar a clientes demo',
+      tipo: 'habito',
+      ambito: 'negocio',
+      para: anterior,
+      veces: 8,
+      hechas: 3,
+    }),
+  ]
+}

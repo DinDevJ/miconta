@@ -62,6 +62,7 @@ import { TarjetasLista } from './Finanzas'
 import { pagosAlDia, pagosParaElMes, proximosPagos } from './tarjetas'
 import { pagosVisibles } from './sobres'
 import { PorPagarMes } from './DeboCard'
+import { MetasInicio } from './Metas'
 
 const VentasCompras = lazy(() =>
   import('./Graficas').then((m) => ({ default: m.VentasCompras })),
@@ -527,6 +528,8 @@ export function Inicio({
             <PagoCard settings={settings} openCierre={openCierre} />
             <SetupCard settings={settings} openSettings={openSettings} />
             <TarjetasInicio settings={settings} recarga={gastosAnotados} />
+            {/* Debajo de la tarjeta del SAT: no la mueve ni la tapa. */}
+            <MetasInicio settings={settings} verTodas={() => selectView('Metas')} />
           </>
         ) : (
           <section className="card hero-pago">

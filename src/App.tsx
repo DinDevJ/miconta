@@ -81,6 +81,7 @@ import AdminPanel from './AdminPanel'
 import { SettingsPanel } from './Settings'
 import { Anual } from './Anual'
 import { Finanzas } from './Finanzas'
+import { Metas } from './Metas'
 import { colaFinanzas } from './colaFinanzas'
 import { leerPendiente, sinPendiente } from './enlace'
 import { Receipts } from './Receipts'
@@ -951,7 +952,7 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
           )
         ) : adminOpen && user.labels?.includes('admin') ? (
           <AdminPanel close={() => setAdminOpen(false)} />
-        ) : view === 'Libro anual' || view === 'Finanzas' ? (
+        ) : view === 'Libro anual' || view === 'Finanzas' || view === 'Metas' ? (
           <>
             <TopBar>
               <TemaToggle />
@@ -970,6 +971,8 @@ function Ledger({ user, logout }: { user: User; logout: () => void }) {
                     </button>
                   </>
                 )
+              ) : view === 'Metas' ? (
+                <Metas settings={settings} />
               ) : view === 'Finanzas' ? (
                 <Finanzas
                   settings={settings}

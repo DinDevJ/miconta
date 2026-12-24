@@ -8,6 +8,7 @@ import {
   ReceiptText,
   Settings as SettingsIcon,
   ShoppingBag,
+  Target,
   UsersRound,
   Wallet,
   type LucideIcon,
@@ -19,6 +20,8 @@ export const views = [
   { name: 'Libro mensual', icon: LayoutGrid },
   { name: 'Libro anual', icon: CalendarRange },
   { name: 'Finanzas', icon: Wallet },
+  // En el celular no está en la barra inferior: se llega desde Inicio.
+  { name: 'Metas', icon: Target },
   { name: 'Ventas', icon: ReceiptText },
   { name: 'Compras', icon: ShoppingBag },
   { name: 'Por cobrar', icon: CircleDollarSign },
