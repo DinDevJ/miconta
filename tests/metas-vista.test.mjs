@@ -20,6 +20,15 @@ import {
   sinMeta,
   ultimosRegistros,
   valorDeMedida,
+  ambitoInicial,
+  comprasConPrecio,
+  cuentaPorAmbito,
+  etiquetaCasilla,
+  llevaCasilla,
+  palomitaFija,
+  sinMetasTexto,
+  tachada,
+  textoDeAvance,
 } from '../src/metasVista.ts'
 
 const HOY = '2026-12-15'
@@ -351,4 +360,96 @@ test('estadosDeCarga: los totales solo esperan los avisos', () => {
 test('hoyEnMexico: UTC−6 fija', () => {
   assert.equal(hoyEnMexico(new Date('2026-12-24T03:00:00Z')), '2026-12-23')
   assert.equal(hoyEnMexico(new Date('2026-12-24T07:00:00Z')), '2026-12-24')
+})
+
+// ---------------------------------------------------------------- columnas y tarjetas
+
+test('ambitoInicial: Personal, salvo que solo haya metas del negocio', () => {
+  const p = meta({ ambito: 'personal' })
+  const g = meta({ ambito: 'negocio' })
+  assert.equal(ambitoInicial([]), 'personal')
+  assert.equal(ambitoInicial([p]), 'personal')
+  assert.equal(ambitoInicial([p, g]), 'personal')
+  assert.equal(ambitoInicial([g]), 'negocio')
+})
+
+test('cuentaPorAmbito y sinMetasTexto', () => {
+  const metas = [meta({ ambito: 'personal' }), meta({ ambito: 'negocio' }), meta({ ambito: 'personal' })]
+  assert.deepEqual(cuentaPorAmbito(metas), { personal: 2, negocio: 1 })
+  assert.deepEqual(cuentaPorAmbito([]), { personal: 0, negocio: 0 })
+  assert.equal(sinMetasTexto('personal'), 'Sin metas personales.')
+  assert.equal(sinMetasTexto('negocio'), 'Sin metas de negocio.')
+})
+
+test('formularioVacio: el ámbito de la columna desde la que se agrega', () => {
+  assert.equal(formularioVacio(HOY).ambito, 'personal')
+  assert.equal(formularioVacio(HOY, 'negocio').ambito, 'negocio')
+})
+
+test('llevaCasilla y etiquetaCasilla: solo compras y hábitos de una vez', () => {
+  const compra = meta({ nombre: 'Laptop demo', monto: '1000' })
+  const unaVez = meta({ tipo: 'habito', nombre: 'Curso demo' })
+  const veces = meta({ tipo: 'habito', veces: 4 })
+  const gan = meta({ tipo: 'ganancia', ambito: 'negocio', para: '2026-12', monto: '1' })
+  const med = meta({ tipo: 'medida', inicial: 1, objetivo: 2, unidad: 'km' })
+  assert.equal(llevaCasilla(compra), true)
+  assert.equal(llevaCasilla(unaVez), true)
+  for (const m of [veces, gan, med]) assert.equal(llevaCasilla(m), false, m.tipo)
+  assert.equal(etiquetaCasilla(compra), 'Ya lo compré: Laptop demo')
+  assert.equal(etiquetaCasilla(unaVez), 'Ya lo logré: Curso demo')
+})
+
+test('tachada y palomitaFija: la casilla marcada tacha; lo calculado lleva palomita', () => {
+  const lograda = meta({ logrado: { fecha: '2026-12-01' } })
+  const unaVez = meta({ tipo: 'habito', logrado: { fecha: '2026-12-01' } })
+  assert.equal(tachada(lograda), true)
+  assert.equal(tachada(unaVez), true)
+  assert.equal(tachada(meta({})), false)
+  // Un hábito con veces con `logrado` tolerado no se tacha: no lleva casilla.
+  assert.equal(tachada(meta({ tipo: 'habito', veces: 4, logrado: { fecha: '2026-12-01' } })), false)
+  const cumplida = { estado: 'cumplida', texto: '', porcentaje: 100 }
+  const curso = { estado: 'en-curso', texto: '', porcentaje: 50 }
+  assert.equal(palomitaFija(meta({ tipo: 'habito', veces: 4, para: '2026-11' }), cumplida), true)
+  assert.equal(palomitaFija(meta({ tipo: 'medida', inicial: 1, objetivo: 2, unidad: 'km' }), cumplida), true)
+  assert.equal(palomitaFija(meta({ tipo: 'ganancia', ambito: 'negocio', para: '2026-11', monto: '1' }), curso), false)
+  // Una compra lleva la casilla, nunca la palomita.
+  assert.equal(palomitaFija(meta({}), cumplida), false)
+})
+
+test('textoDeAvance: sin «Pendiente» ni el precio repetido', () => {
+  const unaVez = meta({ tipo: 'habito' })
+  assert.equal(textoDeAvance(unaVez, 'Pendiente'), null)
+  assert.equal(textoDeAvance(unaVez, 'Venció en noviembre de 2026 · Pendiente'), 'Venció en noviembre de 2026')
+  assert.equal(textoDeAvance(unaVez, 'Lo lograste el 1 dic 2026'), 'Lo lograste el 1 dic 2026')
+  const compra = meta({ monto: '1000' })
+  assert.equal(textoDeAvance(compra, 'Precio: $1,000.00 MXN'), null)
+  assert.equal(textoDeAvance(compra, 'Precio por definir'), null)
+  assert.equal(textoDeAvance(compra, 'Te faltan $500.00 MXN'), 'Te faltan $500.00 MXN')
+  // «Pendiente» solo se quita en un hábito de una vez.
+  assert.equal(textoDeAvance(meta({ tipo: 'habito', veces: 4 }), 'Vas 1 de 4'), 'Vas 1 de 4')
+})
+
+test('comprasConPrecio: si hay compras con precio sin lograr del año y del mes', () => {
+  const mes = meta({ ambito: 'negocio', monto: '100', para: '2026-12' })
+  const ano = meta({ monto: '100', para: '2026' })
+  const otroAno = meta({ monto: '100', para: '2027' })
+  const lograda = meta({ monto: '100', para: '2026-12', logrado: { fecha: '2026-12-01' } })
+  const sinPrecio = meta({ para: '2026-12' })
+  const todas = [mes, ano, otroAno, lograda, sinPrecio]
+  assert.deepEqual(comprasConPrecio(todas, 'personal', HOY), { ano: true, mes: false })
+  assert.deepEqual(comprasConPrecio(todas, 'negocio', HOY), { ano: true, mes: true })
+  assert.deepEqual(comprasConPrecio([otroAno, lograda, sinPrecio], 'personal', HOY), { ano: false, mes: false })
+})
+
+test('metasDeInicio: una meta palomeada aquí se queda en su lugar', () => {
+  const [a, b, c] = [1, 2, 3].map(() => meta({ monto: '100', para: '2026-12' }))
+  const logradaB = { ...b, logrado: { fecha: '2026-12-15' } }
+  const avance = (m) => (m.logrado ? { estado: 'logrado', texto: '', porcentaje: null } : { estado: 'sin-avance', texto: '', porcentaje: null })
+  assert.deepEqual(metasDeInicio([a, logradaB, c], avance, HOY).items.map((i) => i.meta.id), [a.id, c.id])
+  const r = metasDeInicio([a, logradaB, c], avance, HOY, new Set([b.id]))
+  assert.deepEqual(r.items.map((i) => i.meta.id), [a.id, b.id, c.id])
+  assert.equal(r.total, 3)
+  // De otro mes no entra aunque se pida.
+  const otra = meta({ monto: '100', para: '2027', logrado: { fecha: '2026-12-15' } })
+  assert.equal(metasDeInicio([otra], avance, HOY, new Set([otra.id])).items.length, 0)
 })

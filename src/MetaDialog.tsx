@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'reac
 import { nuevoIdMeta } from './api'
 import type { Cuenta } from './finanzas'
 import { Modal } from './ImportDialog'
-import { MAX_ENLACE, MAX_NOMBRE, MAX_NOTA_META, MAX_UNIDAD, metaError, type Meta } from './metas'
+import { MAX_ENLACE, MAX_NOMBRE, MAX_NOTA_META, MAX_UNIDAD, metaError, type Ambito, type Meta } from './metas'
 import { errorAlEditar } from './metasGuardado'
 import {
   campoDelError,
@@ -26,6 +26,7 @@ import type { Guardado } from './useMetas'
 // se eliminó).
 export function MetaDialog({
   meta,
+  ambito,
   metas,
   cuentas,
   hoy,
@@ -34,6 +35,8 @@ export function MetaDialog({
   listo,
 }: {
   meta?: Meta
+  // Al agregar: el ámbito ya elegido (el de la columna o la pestaña).
+  ambito?: Ambito
   metas: Meta[]
   cuentas: Cuenta[]
   hoy: string
@@ -42,7 +45,7 @@ export function MetaDialog({
   listo: (m: Meta | null) => void
 }) {
   const [id] = useState(() => meta?.id ?? nuevoIdMeta())
-  const [original] = useState<FormMeta>(() => (meta ? formularioDeMeta(meta, hoy) : formularioVacio(hoy)))
+  const [original] = useState<FormMeta>(() => (meta ? formularioDeMeta(meta, hoy) : formularioVacio(hoy, ambito)))
   const [f, setF] = useState<FormMeta>(original)
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),

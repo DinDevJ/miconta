@@ -61,12 +61,13 @@ export const hoyEnMexico = (ahora: Date = new Date()): string =>
 
 export const numeroTexto = (v: number) => v.toLocaleString('es-MX', { maximumFractionDigits: 2 })
 
-export function formularioVacio(hoy: string): FormMeta {
+// `ambito`: el de la columna (o pestaña) desde la que se agrega.
+export function formularioVacio(hoy: string, ambito: Ambito = 'personal'): FormMeta {
   const mes = hoy.slice(0, 7)
   return {
     tipo: 'compra',
     nombre: '',
-    ambito: 'personal',
+    ambito,
     cuando: 'este-mes',
     mes: mesMenos(mes, -1),
     ano: String(+hoy.slice(0, 4) + 1),
@@ -258,13 +259,65 @@ export function gruposDeMetas(
 }
 
 // La tarjeta de Inicio: hasta 3 metas del mes en curso (el grupo «Este mes»).
+// `mantener`: las que el dueño palomeó ahí mismo; siguen en su lugar (con la
+// casilla marcada, para poder desmarcarla) aunque ya estén en «Logradas».
 export function metasDeInicio(
   metas: Meta[],
   avance: (m: Meta) => Avance,
   hoy: string,
+  mantener: ReadonlySet<string> = new Set(),
 ): { items: ItemMeta[]; total: number } {
-  const delMes = gruposDeMetas(metas, avance, hoy).find((g) => g.grupo === 'este-mes')?.items ?? []
+  const mes = hoy.slice(0, 7)
+  const delMes: ItemMeta[] = []
+  for (const meta of metas) {
+    const a = avance(meta)
+    if (grupoMeta(meta, a, hoy) === 'este-mes' || (mantener.has(meta.id) && meta.para === mes)) delMes.push({ meta, avance: a })
+  }
   return { items: delMes.slice(0, 3), total: delMes.length }
+}
+
+// ---------------------------------------------------------------- columnas
+
+export const cuentaPorAmbito = (metas: Meta[]): Record<Ambito, number> => ({
+  personal: metas.filter((m) => m.ambito === 'personal').length,
+  negocio: metas.filter((m) => m.ambito === 'negocio').length,
+})
+// La columna que se ve primero en celular: Personal, salvo que solo haya del negocio.
+export function ambitoInicial(metas: Meta[]): Ambito {
+  const n = cuentaPorAmbito(metas)
+  return n.personal === 0 && n.negocio > 0 ? 'negocio' : 'personal'
+}
+export const sinMetasTexto = (a: Ambito): string => (a === 'personal' ? 'Sin metas personales.' : 'Sin metas de negocio.')
+
+// Si el ámbito tiene compras con precio sin lograr de este año (y de este mes):
+// sin ellas, su encabezado dice «Sin compras con precio para <año>.».
+export function comprasConPrecio(metas: Meta[], ambito: Ambito, hoy: string): { ano: boolean; mes: boolean } {
+  const ano = hoy.slice(0, 4)
+  const compras = metas.filter((m) => m.ambito === ambito && m.tipo === 'compra' && !m.logrado && !!m.monto && m.para?.slice(0, 4) === ano)
+  return { ano: compras.length > 0, mes: compras.some((m) => m.para === hoy.slice(0, 7)) }
+}
+
+// ---------------------------------------------------------------- tarjeta
+
+// La casilla «ya lo compré / ya lo logré»: solo lo que el dueño marca a mano
+// (compras y hábitos de una vez). Lo demás se calcula.
+export const llevaCasilla = (m: Meta): boolean => m.tipo === 'compra' || (m.tipo === 'habito' && m.veces === undefined)
+export const etiquetaCasilla = (m: Meta): string => (m.tipo === 'compra' ? 'Ya lo compré: ' : 'Ya lo logré: ') + m.nombre
+// El nombre tachado: solo con la casilla marcada.
+export const tachada = (m: Meta): boolean => llevaCasilla(m) && !!m.logrado
+// La palomita fija (sin casilla) de una meta calculada que se cumplió.
+export const palomitaFija = (m: Meta, a: Avance): boolean => !llevaCasilla(m) && a.estado === 'cumplida'
+
+// El texto de avance que muestra la tarjeta (el de `chipDeAvance`); null si no
+// agrega nada: una compra sin avance solo repetiría su precio y un hábito de
+// una vez sin lograr diría «Pendiente», que ya dice la casilla vacía.
+export function textoDeAvance(m: Meta, texto: string): string | null {
+  if (m.tipo === 'compra' && /^Precio(: \S+ MXN| por definir)$/.test(texto)) return null
+  if (m.tipo === 'habito' && m.veces === undefined) {
+    if (texto === 'Pendiente') return null
+    if (texto.endsWith(' · Pendiente')) return texto.slice(0, -' · Pendiente'.length)
+  }
+  return texto
 }
 
 // Si el avance de `m` sale de las facturas (una ganancia ya empezada) o de los

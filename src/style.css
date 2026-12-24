@@ -4119,9 +4119,11 @@ i.cal-cel {
   white-space: nowrap;
 }
 
-/* Metas (`Metas.tsx`): totales por ámbito, grupos y filas con su avance. La
-   barra es un <progress> con el porcentaje en texto a un lado (nunca solo
-   color) y sin atributo `style` (CSP). */
+/* Metas (`Metas.tsx`): dos columnas desde 900 px (Personal a la izquierda,
+   Negocio a la derecha, cada una crece por su cuenta); en celular una a la vez
+   con el selector `.metas-selector`. Cada meta es una tarjeta con su casilla
+   (o palomita fija), nombre y lápiz arriba. La barra es un <progress> con el
+   porcentaje en texto a un lado (nunca solo color) y sin atributo `style` (CSP). */
 .metas .card h2,
 .metas-inicio h2 {
   display: flex;
@@ -4135,25 +4137,61 @@ i.cal-cel {
 .metas-inicio h2 svg {
   color: var(--ink-2);
 }
-.metas-totales {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-  gap: 16px;
-  margin-bottom: 16px;
+.metas-selector button .num {
+  margin-left: 4px;
 }
-.metas-total {
+@media (min-width: 900px) {
+  .metas-selector {
+    display: none;
+  }
+}
+@media (max-width: 899px) {
+  .metas-columna.oculta-movil {
+    display: none;
+  }
+}
+.metas-columnas {
+  display: grid;
+  align-items: start;
+  gap: 16px;
+}
+@media (min-width: 900px) {
+  .metas-columnas {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+  }
+}
+.metas-columna {
   display: grid;
   align-content: start;
-  gap: 8px;
+  gap: 12px;
+  min-width: 0;
 }
-.metas-total .quiet {
+.metas-columna[data-ambito='personal'] {
+  --ambito: var(--s3);
+}
+.metas-columna[data-ambito='negocio'] {
+  --ambito: var(--brand);
+}
+/* La franja de color solo adorna: el nombre del ámbito va en el texto. */
+.metas .metas-columna-cabeza {
+  display: grid;
+  gap: 10px;
+  padding: 18px 18px 16px;
+  box-shadow:
+    inset 0 4px 0 var(--ambito),
+    var(--shadow);
+}
+.metas .metas-columna-cabeza h2 {
+  font-size: 1.1rem;
+}
+.metas-total {
   margin: 0;
 }
 .metas-total-dl {
   display: grid;
   grid-template-columns: auto 1fr;
   gap: 6px 16px;
-  margin: 0;
 }
 .metas-total-dl dt {
   color: var(--ink-2);
@@ -4165,51 +4203,154 @@ i.cal-cel {
   text-align: right;
   overflow-wrap: anywhere;
 }
+/* Si no cabe, se corta antes de la cifra, nunca dentro de ella. */
+.metas-cifra {
+  white-space: nowrap;
+}
 .metas-total-dl dd .chip {
   margin-left: 8px;
   vertical-align: 1px;
 }
+.metas-columna-vacia {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  padding: 4px 2px;
+}
+.metas-columna-vacia p {
+  margin: 0;
+}
 .metas-grupo {
-  margin-bottom: 16px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.metas-grupo h3 {
+  margin: 6px 2px 0;
+  color: var(--ink-2);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.metas-grupo-n {
+  font-weight: 500;
+  letter-spacing: 0;
 }
 .metas-lista {
+  display: grid;
+  gap: 10px;
   list-style: none;
-  margin: 8px 0 0;
+  margin: 0;
   padding: 0;
 }
-.meta-fila {
+.meta-tarjeta {
   display: grid;
   gap: 6px;
   min-width: 0;
-  padding: 14px 0;
-  border-top: 1px solid var(--line);
+  padding: 10px 10px 16px 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
 }
-.metas-lista > .meta-fila:first-child {
-  border-top: 0;
+/* Lograda o cumplida: atenuada con el fondo (el texto conserva su contraste) y
+   con su chip «Lograda»/«Cumplida»; nunca solo con color. */
+.meta-tarjeta.hecha {
+  background: var(--surface-2);
+  box-shadow: none;
 }
 .meta-cabeza {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 40px;
+  align-items: start;
+  gap: 0 8px;
   min-width: 0;
+}
+.meta-marca {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+}
+.meta-casilla {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  gap: 0;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.meta-casilla input {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--good);
+  cursor: pointer;
+}
+.meta-casilla input:disabled {
+  cursor: progress;
+}
+@media (hover: hover) and (pointer: fine) {
+  .meta-casilla:hover {
+    background: var(--surface-2);
+  }
+  .meta-tarjeta.hecha .meta-casilla:hover,
+  .meta-tarjeta.hecha .meta-lapiz:hover {
+    background: var(--surface);
+  }
+}
+.meta-palomita {
+  color: var(--good);
 }
 .meta-nombre {
   min-width: 0;
+  padding-top: 9px;
+  font-weight: 650;
+  line-height: 1.4;
   overflow-wrap: anywhere;
 }
-.meta-fila p {
+.meta-nombre.tachada {
+  color: var(--ink-2);
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+}
+.meta-lapiz {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  color: var(--ink-2);
+}
+.meta-cuerpo {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 6px 0 48px;
+}
+.meta-cuerpo p {
   margin: 0;
 }
 .meta-sub {
   color: var(--ink-2);
   font-size: 0.86rem;
 }
+.meta-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .meta-avance {
   font-size: 0.92rem;
   overflow-wrap: anywhere;
 }
+/* Máximo 3 líneas; el texto completo sigue en el DOM. */
 .meta-nota {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
   color: var(--ink-2);
   font-size: 0.86rem;
   overflow-wrap: anywhere;
@@ -4230,6 +4371,10 @@ i.cal-cel {
   border-radius: 99px;
   background: var(--surface-2);
   overflow: hidden;
+}
+.meta-tarjeta.hecha .meta-barra progress,
+.meta-tarjeta.hecha .meta-barra progress::-webkit-progress-bar {
+  background: var(--line);
 }
 .meta-barra progress::-webkit-progress-bar {
   background: var(--surface-2);
@@ -4254,7 +4399,7 @@ i.cal-cel {
   align-items: center;
   gap: 4px;
   justify-self: start;
-  color: var(--brand);
+  color: var(--brand-text);
   font-size: 0.88rem;
   font-weight: 600;
 }
@@ -4273,21 +4418,15 @@ i.cal-cel {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  margin-top: 2px;
 }
 .meta-acciones .secondary {
-  min-height: 36px;
+  min-height: 40px;
   padding: 6px 12px;
 }
 .meta-veces {
   min-width: 48px;
   font-variant-numeric: tabular-nums;
-}
-.meta-acciones .text-btn {
-  min-height: 36px;
-  font-size: 0.88rem;
-}
-.meta-acciones .text-btn:not(:first-child) {
-  margin-left: 4px;
 }
 .meta-medida {
   display: grid;
@@ -4344,4 +4483,13 @@ i.cal-cel {
 }
 .metas-inicio .metas-vacio {
   margin-top: 8px;
+}
+/* En Inicio las tarjetas van dentro de otra: sin sombra, y de lado a lado en escritorio. */
+.metas-lista-inicio {
+  margin-top: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  align-items: start;
+}
+.metas-lista-inicio .meta-tarjeta {
+  box-shadow: none;
 }

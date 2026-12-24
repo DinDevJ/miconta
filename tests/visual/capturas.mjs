@@ -2321,7 +2321,12 @@ async function revisarChipsYEstilos(page, raiz, que, problemas) {
       malos: chips
         .filter((c) => !c.textContent.trim() || parseFloat(getComputedStyle(c).fontSize) < 12)
         .map((c) => `«${c.textContent.trim()}» ${getComputedStyle(c).fontSize}`),
-      estilos: zonas.flatMap((z) => [...z.querySelectorAll('[style]'), ...(z.hasAttribute('style') ? [z] : [])]).map((el) => el.tagName.toLowerCase() + '.' + String(el.className).split(' ')[0]),
+      // `style=""` vacío no cuenta: lo deja la captura de Playwright en los
+      // <input> al ocultar el cursor de texto (la app nunca escribe ese atributo).
+      estilos: zonas
+        .flatMap((z) => [...z.querySelectorAll('[style]'), ...(z.hasAttribute('style') ? [z] : [])])
+        .filter((el) => el.getAttribute('style').trim())
+        .map((el) => el.tagName.toLowerCase() + '.' + String(el.className).split(' ')[0]),
     }
   }, raiz)
   if (!r.chips) problemas.push(`${que}: no hay chips`)
@@ -2329,10 +2334,72 @@ async function revisarChipsYEstilos(page, raiz, que, problemas) {
   if (r.estilos.length) problemas.push(`${que}: elementos con atributo style: ${r.estilos.slice(0, 5).join(', ')}`)
 }
 
-const filaMeta = (page, nombre) => page.locator('.meta-fila').filter({ has: page.locator('.meta-nombre', { hasText: nombre }) })
+const filaMeta = (page, nombre) => page.locator('.meta-tarjeta').filter({ has: page.locator('.meta-nombre', { hasText: nombre }) })
+const textoDe = (loc) => loc.evaluate((el) => el.textContent)
 
-// +1 de «Ir al gimnasio demo» (7 de 12): la fila dice «Vas 8 de 12» con lo que
-// devolvió el PATCH, y la fila guardada también.
+// El texto de las tarjetas de `raiz` contrasta ≥ 4.5:1 con su fondo (el primer
+// fondo opaco hacia arriba, con las capas semitransparentes encima).
+async function revisarContraste(page, raiz, que, problemas) {
+  const malos = await page.evaluate((sel) => {
+    const rgba = (c) => {
+      const n = c.match(/[\d.]+/g)?.map(Number) ?? [0, 0, 0, 0]
+      return [n[0], n[1], n[2], n.length > 3 ? n[3] : 1]
+    }
+    const lum = ([r, g, b]) => {
+      const f = (v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+    }
+    const sobre = (arriba, abajo) => [0, 1, 2].map((i) => arriba[i] * arriba[3] + abajo[i] * (1 - arriba[3])).concat(1)
+    const fondo = (el) => {
+      const capas = []
+      for (let x = el; x; x = x.parentElement) {
+        const c = rgba(getComputedStyle(x).backgroundColor)
+        if (c[3] > 0) capas.push(c)
+        if (c[3] >= 1) break
+      }
+      let f = [255, 255, 255, 1]
+      for (const c of capas.reverse()) f = sobre(c, f)
+      return f
+    }
+    const fuera = []
+    for (const el of document.querySelectorAll(sel)) {
+      if (![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue
+      const caja = el.getBoundingClientRect()
+      if (caja.width <= 1 || caja.height <= 1 || el.closest('.region-vacia')) continue
+      const cs = getComputedStyle(el)
+      const f = fondo(el)
+      const t = sobre(rgba(cs.color), f)
+      const [x, y] = [lum(t), lum(f)].sort((p, q) => q - p)
+      const r = (x + 0.05) / (y + 0.05)
+      if (r < 4.5) fuera.push(`«${el.textContent.trim().slice(0, 30)}» ${r.toFixed(2)}`)
+    }
+    return fuera
+  }, raiz + ' .meta-tarjeta *, ' + raiz + ' .meta-tarjeta')
+  if (malos.length) problemas.push(`${que}: texto con contraste menor a 4.5:1: ${malos.slice(0, 5).join(', ')}`)
+}
+
+// Casillas y lápices visibles de `raiz`: área de clic ≥ 40×40 y la caja de la casilla ≥ 24 px.
+async function revisarTamanos(page, raiz, que, problemas) {
+  const r = await page.evaluate((sel) => {
+    const visibles = (q) => [...document.querySelectorAll(sel + ' ' + q)].filter((el) => el.getClientRects().length)
+    const chicos = [...visibles('.meta-lapiz'), ...visibles('.meta-casilla')]
+      .map((el) => ({ el, c: el.getBoundingClientRect() }))
+      .filter(({ c }) => c.width < 40 || c.height < 40)
+      .map(({ el, c }) => `${el.className} ${Math.round(c.width)}×${Math.round(c.height)}`)
+    const cajas = visibles('.meta-casilla input')
+      .map((el) => el.getBoundingClientRect())
+      .filter((c) => c.width < 24 || c.height < 24)
+      .map((c) => `${Math.round(c.width)}×${Math.round(c.height)}`)
+    return { lapices: visibles('.meta-lapiz').length, casillas: visibles('.meta-casilla').length, chicos, cajas }
+  }, raiz)
+  if (!r.lapices) problemas.push(`${que}: no hay lápiz para editar`)
+  if (!r.casillas) problemas.push(`${que}: no hay casillas`)
+  if (r.chicos.length) problemas.push(`${que}: botones de ícono de menos de 40 px: ${r.chicos.join(', ')}`)
+  if (r.cajas.length) problemas.push(`${que}: casillas de menos de 24 px: ${r.cajas.join(', ')}`)
+}
+
+// +1 de «Ir al gimnasio demo» (7 de 12): la tarjeta dice «Vas 8 de 12» con lo
+// que devolvió el PATCH, y la fila guardada también.
 async function sumarUnaVez(page, estado, problemas, que) {
   const fila = filaMeta(page, 'Ir al gimnasio demo')
   await fila.getByText('Vas 7 de 12').waitFor({ timeout: 5000 })
@@ -2344,61 +2411,172 @@ async function sumarUnaVez(page, estado, problemas, que) {
   if (estado.patchesMetas !== antes + 1 || guardada.hechas !== 8) problemas.push(`${que}: +1 no guardó hechas = 8 (PATCH ${estado.patchesMetas - antes}, hechas ${guardada.hechas})`)
 }
 
-// Vista Metas: grupos en orden, avance con barra y texto, chips, sin style, el
-// enlace en otra pestaña, +1, el filtro Negocio y el diálogo con teclado
-// (error junto al campo con el foco ahí, guardar con Enter y eliminar).
-// Capturas `metas-<tema>-<tamaño>.png` (de la vista) y `metas-dialogo-*`.
+// La casilla de `nombre` (`etiqueta`: «Ya lo compré: …»): marcarla y
+// desmarcarla con clic y con Espacio guarda `logrado`, la casilla queda como se
+// pidió, el foco sigue en ella y, si `grupos`, la tarjeta pasa a «Logradas» y regresa.
+async function revisarCasilla(page, estado, nombre, etiqueta, idFila, grupos, que, problemas) {
+  const grupoDe = (n) => filaMeta(page, n).evaluate((li) => li.closest('.metas-grupo')?.querySelector('h3')?.firstChild?.textContent.trim() ?? '')
+  const inicial = grupos ? await grupoDe(nombre) : ''
+  for (const [paso, marcar, como] of [
+    [1, true, 'clic'],
+    [2, false, 'Espacio'],
+    [3, true, 'Espacio'],
+    [4, false, 'clic'],
+  ]) {
+    const casilla = page.getByRole('checkbox', { name: etiqueta })
+    if (como === 'clic') await casilla.click()
+    else {
+      await casilla.focus()
+      await page.keyboard.press('Space')
+    }
+    const listo = await page
+      .waitForFunction(
+        ({ etiqueta, marcar }) => {
+          const el = document.activeElement
+          return el?.type === 'checkbox' && el.labels?.[0]?.textContent.trim() === etiqueta && el.checked === marcar && !el.disabled
+        },
+        { etiqueta, marcar },
+        { timeout: 5000 },
+      )
+      .then(() => true, () => false)
+    const f = await page.evaluate(() => ({ tipo: document.activeElement?.type, etiqueta: document.activeElement?.labels?.[0]?.textContent.trim(), marcada: document.activeElement?.checked }))
+    if (!listo) problemas.push(`${que}: paso ${paso} (${como}, ${marcar ? 'marcar' : 'desmarcar'}): el foco está en ${f.tipo} «${f.etiqueta}» (marcada ${f.marcada})`)
+    const guardada = JSON.parse(estado.metas().find((r) => r.$id === idFila).payload)
+    if (!!guardada.logrado !== marcar) problemas.push(`${que}: paso ${paso}: no guardó logrado = ${marcar}`)
+    if (marcar && guardada.logrado && Object.keys(guardada.logrado).join() !== 'fecha') problemas.push(`${que}: la casilla guardó algo más que la fecha: ${JSON.stringify(guardada.logrado)}`)
+    if (grupos) {
+      const g = await grupoDe(nombre)
+      const esperado = marcar ? 'Logradas' : inicial
+      if (g !== esperado) problemas.push(`${que}: paso ${paso}: «${nombre}» está en «${g}», no en «${esperado}»`)
+    }
+    const tachada = await filaMeta(page, nombre).locator('.meta-nombre.tachada').count()
+    if (!!tachada !== marcar) problemas.push(`${que}: paso ${paso}: el nombre ${marcar ? 'no ' : ''}se ve tachado`)
+  }
+}
+
+// El lápiz de `nombre` abre «Editar meta» con su nombre; Escape lo cierra y el foco vuelve al lápiz.
+async function revisarLapiz(page, nombre, que, problemas) {
+  const lapiz = filaMeta(page, nombre).getByRole('button', { name: `Editar «${nombre}»` })
+  if ((await lapiz.getAttribute('title')) !== 'Editar') problemas.push(`${que}: el lápiz no lleva title="Editar"`)
+  await lapiz.click()
+  const editar = page.getByRole('dialog', { name: 'Editar meta' })
+  await editar.waitFor({ timeout: 5000 })
+  const valor = await editar.getByLabel('Nombre').inputValue()
+  if (valor !== nombre) problemas.push(`${que}: el lápiz abrió «Editar meta» con el nombre «${valor}», no «${nombre}»`)
+  await page.keyboard.press('Escape')
+  await editar.waitFor({ state: 'hidden', timeout: 5000 })
+  const ok = await page
+    .waitForFunction((n) => document.activeElement?.getAttribute('aria-label') === `Editar «${n}»`, nombre, { timeout: 3000 })
+    .then(() => true, () => false)
+  if (!ok) problemas.push(`${que}: tras Escape el foco no volvió al lápiz de «${nombre}» (está en «${await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent?.trim().slice(0, 30))}»)`)
+}
+
+// Vista Metas: dos columnas (Personal a la izquierda, Negocio a la derecha) en
+// escritorio y una a la vez con su selector en celular; en cada columna los
+// grupos en orden, sin metas del otro ámbito. Avance con barra y texto, chips,
+// sin style, contraste, tamaños, el enlace en otra pestaña, +1, la casilla con
+// clic y Espacio, el lápiz y el diálogo con teclado (error junto al campo con el
+// foco ahí, guardar con Enter y eliminar). Capturas `metas-<tema>-<tamaño>.png`
+// (página completa), `metas-negocio-<tema>-movil.png` y `metas-dialogo-*`.
 async function revisarMetas(page, estado, salida, tema, tam, problemas) {
   const raiz = page.locator('.metas')
   try {
-    await raiz.locator('.metas-grupo').first().waitFor({ timeout: 10000 })
+    await raiz.locator('.meta-tarjeta').first().waitFor({ timeout: 10000 })
     await page.waitForFunction(() => !/Calculando|Cargando/.test(document.querySelector('.metas')?.innerText ?? 'Cargando'), null, { timeout: 10000 })
-    const titulos = await raiz.locator('.metas-grupo h2').evaluateAll((hs) => hs.map((h) => h.firstChild.textContent.trim()))
-    const esperados = ['Este mes', 'Este año', 'Algún día', 'Logradas', 'Pasadas']
-    if (JSON.stringify(titulos) !== JSON.stringify(esperados)) problemas.push(`metas: los grupos son ${titulos.join(', ')}; se esperaba ${esperados.join(', ')}`)
-    const grupoDe = (nombre) => filaMeta(page, nombre).evaluate((li) => li.closest('.metas-grupo').querySelector('h2').firstChild.textContent.trim())
+    if (await raiz.getByRole('group', { name: 'Filtrar metas' }).count()) problemas.push('metas: sigue el filtro Todas/Personal/Negocio')
+    const ambitoDe = Object.fromEntries(estado.metas().map((r) => JSON.parse(r.payload)).map((m) => [m.nombre, m.ambito]))
+    const columnas = await page.evaluate(() =>
+      [...document.querySelectorAll('.metas-columna')].map((c) => {
+        const caja = c.getBoundingClientRect()
+        return {
+          ambito: c.dataset.ambito,
+          titulo: c.querySelector('h2')?.firstChild?.textContent.trim(),
+          visible: c.getClientRects().length > 0,
+          caja: { left: caja.left, right: caja.right, top: caja.top },
+          grupos: [...c.querySelectorAll('.metas-grupo h3')].map((h) => h.firstChild.textContent.trim()),
+          nombres: [...c.querySelectorAll('.meta-nombre')].map((b) => b.textContent.trim()),
+        }
+      }),
+    )
+    if (columnas.map((c) => c.ambito).join() !== 'personal,negocio' || columnas.map((c) => c.titulo).join() !== 'Personal,Negocio')
+      problemas.push(`metas: las columnas son ${columnas.map((c) => c.titulo).join(', ')}; se esperaba Personal, Negocio`)
+    for (const c of columnas) {
+      const ajenas = c.nombres.filter((n) => ambitoDe[n] !== c.ambito)
+      if (ajenas.length) problemas.push(`metas: en la columna ${c.titulo} hay metas de otro ámbito: ${ajenas.join(', ')}`)
+      if (!c.nombres.length) problemas.push(`metas: la columna ${c.titulo} no tiene tarjetas`)
+    }
+    const esperados = { personal: ['Este mes', 'Este año', 'Algún día', 'Logradas'], negocio: ['Este mes', 'Pasadas'] }
+    for (const c of columnas)
+      if (JSON.stringify(c.grupos) !== JSON.stringify(esperados[c.ambito])) problemas.push(`metas: los grupos de ${c.titulo} son ${c.grupos.join(', ')}; se esperaba ${esperados[c.ambito].join(', ')}`)
+    const [per, neg] = columnas
+    const selector = raiz.getByRole('group', { name: 'Ver metas' })
+    if (tam === 'escritorio') {
+      if (!per?.visible || !neg?.visible) problemas.push('metas: en escritorio no se ven las dos columnas')
+      else if (!(per.caja.right <= neg.caja.left) || Math.abs(per.caja.top - neg.caja.top) > 2)
+        problemas.push(`metas: las columnas no van lado a lado (Personal ${JSON.stringify(per.caja)}, Negocio ${JSON.stringify(neg.caja)})`)
+      if (await selector.isVisible()) problemas.push('metas: en escritorio se ve el selector Personal | Negocio')
+    } else {
+      if (!(await selector.isVisible())) problemas.push('metas: en celular no está el selector Personal | Negocio')
+      const botones = await selector.getByRole('button').evaluateAll((bs) => bs.map((b) => [b.textContent.replace(/\s+/g, ' ').trim(), b.getAttribute('aria-pressed')]))
+      if (JSON.stringify(botones) !== JSON.stringify([['Personal 5', 'true'], ['Negocio 3', 'false']])) problemas.push(`metas: el selector es ${JSON.stringify(botones)}`)
+      if (!per?.visible || neg?.visible) problemas.push('metas: en celular, al entrar, no se ve solo la columna Personal')
+    }
+    const grupoDe = (nombre) => filaMeta(page, nombre).evaluate((li) => li.closest('.metas-grupo').querySelector('h3').firstChild.textContent.trim())
     for (const [nombre, grupo] of [['Llamar a clientes demo', 'Pasadas'], ['Terminar un curso demo', 'Logradas'], ['Laptop demo', 'Este año'], ['Viaje demo', 'Algún día']])
       if ((await grupoDe(nombre)) !== grupo) problemas.push(`metas: «${nombre}» no está en ${grupo}`)
     const laptop = filaMeta(page, 'Laptop demo')
     if (!(await laptop.locator('progress').count())) problemas.push('metas: la compra con apartado no lleva barra de avance')
     if (!/Te faltan \$[\d,]+\.\d\d/.test(await laptop.innerText())) problemas.push('metas: la compra con apartado no dice «Te faltan $X»')
     if (!(await laptop.locator('.chip').filter({ hasText: /^(estimado|capturado|desactualizado)$/ }).count())) problemas.push('metas: la compra con apartado no lleva el chip del saldo')
-    if (!/Vas en \$/.test(await filaMeta(page, 'Ganancia del mes demo').innerText())) problemas.push('metas: la ganancia del mes no dice «Vas en $X de $Y»')
-    if (!/Vas en 4 km · te faltan 1 km/.test(await filaMeta(page, 'Correr más lejos demo').innerText())) problemas.push('metas: la medida no dice «Vas en 4 km · te faltan 1 km»')
-    const enlace = filaMeta(page, 'Letrero demo').getByRole('link', { name: /Ver enlace/ })
+    if (await raiz.locator('.meta-tarjeta .chip').filter({ hasText: /^(Personal|Negocio)$/ }).count()) problemas.push('metas: las tarjetas de la vista llevan el chip de ámbito')
+    if (!/Vas en \$/.test(await textoDe(filaMeta(page, 'Ganancia del mes demo')))) problemas.push('metas: la ganancia del mes no dice «Vas en $X de $Y»')
+    if (!/Vas en 4 km · te faltan 1 km/.test(await textoDe(filaMeta(page, 'Correr más lejos demo')))) problemas.push('metas: la medida no dice «Vas en 4 km · te faltan 1 km»')
+    // Lograda: casilla marcada, nombre tachado, chip «Lograda»; sin «Pendiente» en ningún lado.
+    const curso = filaMeta(page, 'Terminar un curso demo')
+    if (!(await curso.getByRole('checkbox', { name: 'Ya lo logré: Terminar un curso demo' }).isChecked())) problemas.push('metas: la meta lograda no lleva la casilla marcada')
+    if (!(await curso.locator('.meta-nombre.tachada').count()) || !(await curso.locator('.chip', { hasText: /^Lograda$/ }).count())) problemas.push('metas: la meta lograda no va tachada con su chip «Lograda»')
+    if (/\bPendiente\b/.test(await textoDe(raiz))) problemas.push('metas: alguna tarjeta dice «Pendiente»')
+    // Lo calculado (hábito con veces, ganancia, medida) no lleva casilla.
+    for (const n of ['Ir al gimnasio demo', 'Ganancia del mes demo', 'Correr más lejos demo'])
+      if (await filaMeta(page, n).getByRole('checkbox').count()) problemas.push(`metas: «${n}» lleva casilla y su estado se calcula`)
+    // Con `locator` (no por rol): en celular la columna del negocio está oculta.
+    const enlace = filaMeta(page, 'Letrero demo').locator('a.meta-enlace', { hasText: 'Ver enlace' })
     if ((await enlace.getAttribute('rel')) !== 'noopener noreferrer' || (await enlace.getAttribute('target')) !== '_blank') problemas.push('metas: el enlace no lleva rel="noopener noreferrer" target="_blank"')
-    if (!(await page.locator('.metas-total').filter({ hasText: /Te faltan \$[\d,]+\.\d\d/ }).count())) problemas.push('metas: no hay totales por ámbito')
+    if (!(await page.locator('.metas-columna-cabeza').filter({ hasText: /Te faltan \$[\d,]+\.\d\d/ }).count())) problemas.push('metas: no hay totales en el encabezado de las columnas')
     await revisarChipsYEstilos(page, '.metas', 'metas', problemas)
+    await revisarContraste(page, '.metas', 'metas', problemas)
+    await revisarTamanos(page, '.metas', 'metas', problemas)
+    await revisarDesborde(page, problemas)
     await page.evaluate(() => window.scrollTo(0, 0))
     const archivo = join(salida, `metas-${tema}-${tam}.png`)
     await page.screenshot({ path: archivo, fullPage: true })
     console.log(`ok ${archivo} (vista)`)
 
+    // Celular: «Negocio» muestra solo la columna del negocio.
+    if (tam === 'movil') {
+      await selector.getByRole('button', { name: /^Negocio/ }).click()
+      if ((await selector.getByRole('button', { name: /^Negocio/ }).getAttribute('aria-pressed')) !== 'true') problemas.push('metas: «Negocio» no queda con aria-pressed')
+      const vis = await page.evaluate(() => [...document.querySelectorAll('.metas-columna')].map((c) => [c.dataset.ambito, c.getClientRects().length > 0]))
+      if (JSON.stringify(vis) !== JSON.stringify([['personal', false], ['negocio', true]])) problemas.push(`metas: con «Negocio» las columnas visibles son ${JSON.stringify(vis)}`)
+      if (await filaMeta(page, 'Ir al gimnasio demo').isVisible()) problemas.push('metas: con «Negocio» se ven las personales')
+      if (!(await filaMeta(page, 'Letrero demo').isVisible())) problemas.push('metas: con «Negocio» no se ven las del negocio')
+      await revisarContraste(page, '.metas', 'metas negocio', problemas)
+      await revisarTamanos(page, '.metas', 'metas negocio', problemas)
+      await revisarDesborde(page, problemas)
+      await page.evaluate(() => window.scrollTo(0, 0))
+      const nArchivo = join(salida, `metas-negocio-${tema}-movil.png`)
+      await page.screenshot({ path: nArchivo, fullPage: true })
+      console.log(`ok ${nArchivo} (columna Negocio)`)
+      await selector.getByRole('button', { name: /^Personal/ }).click()
+      await filaMeta(page, 'Ir al gimnasio demo').waitFor({ timeout: 5000 })
+    }
+
     await sumarUnaVez(page, estado, problemas, 'metas')
+    // La casilla: a «Logradas» y de regreso, con clic y con Espacio, y el foco en ella.
+    await revisarCasilla(page, estado, 'Laptop demo', 'Ya lo compré: Laptop demo', 'meta-laptop-demo', true, 'metas', problemas)
+    await revisarLapiz(page, 'Viaje demo', 'metas', problemas)
 
-    // Filtro Negocio: las personales no se ven.
-    const filtros = page.getByRole('group', { name: 'Filtrar metas' })
-    await filtros.getByRole('button', { name: 'Negocio' }).click()
-    if ((await filtros.getByRole('button', { name: 'Negocio' }).getAttribute('aria-pressed')) !== 'true') problemas.push('metas: «Negocio» no queda con aria-pressed')
-    if (await filaMeta(page, 'Ir al gimnasio demo').count()) problemas.push('metas: el filtro Negocio no oculta las personales')
-    if (!(await filaMeta(page, 'Letrero demo').count())) problemas.push('metas: el filtro Negocio oculta las del negocio')
-    await filtros.getByRole('button', { name: 'Todas' }).click()
-    await filaMeta(page, 'Ir al gimnasio demo').waitFor({ timeout: 5000 })
-
-    // El foco sigue a la fila cuando cambia de grupo: «Ya lo compré» la lleva a
-    // Logradas con el foco en «Deshacer», y «Deshacer» la regresa.
-    const enfocado = () => page.evaluate(() => ({ texto: document.activeElement?.textContent?.trim(), grupo: document.activeElement?.closest('.metas-grupo')?.querySelector('h2')?.firstChild?.textContent?.trim() }))
-    await filaMeta(page, 'Laptop demo').getByRole('button', { name: 'Ya lo compré' }).focus()
-    await page.keyboard.press('Enter')
-    await filaMeta(page, 'Laptop demo').getByRole('button', { name: 'Deshacer' }).waitFor({ timeout: 5000 })
-    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Deshacer', null, { timeout: 3000 }).catch(() => {})
-    let f = await enfocado()
-    if (f.texto !== 'Deshacer' || f.grupo !== 'Logradas') problemas.push(`metas: tras «Ya lo compré» el foco está en «${f.texto}» (${f.grupo}), no en «Deshacer» de Logradas`)
-    await page.keyboard.press('Enter')
-    await filaMeta(page, 'Laptop demo').getByRole('button', { name: 'Ya lo compré' }).waitFor({ timeout: 5000 })
-    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Ya lo compré', null, { timeout: 3000 }).catch(() => {})
-    f = await enfocado()
-    if (f.texto !== 'Ya lo compré' || f.grupo !== 'Este año') problemas.push(`metas: tras «Deshacer» el foco está en «${f.texto}» (${f.grupo}), no en «Ya lo compré» de Este año`)
+    const enfocado = () => page.evaluate(() => ({ texto: document.activeElement?.textContent?.trim() }))
     // «Anotar medida»: el error se liga al campo y Cancelar regresa el foco.
     const medida = filaMeta(page, 'Correr más lejos demo')
     await medida.getByRole('button', { name: 'Anotar medida' }).click()
@@ -2408,11 +2586,11 @@ async function revisarMetas(page, estado, salida, tema, tam, problemas) {
     if (campo.invalido !== 'true' || !campo.describe) problemas.push('metas: el error de «Anotar medida» no queda en el campo con aria-invalid y aria-describedby')
     await medida.getByRole('button', { name: 'Cancelar' }).click()
     await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Anotar medida', null, { timeout: 3000 }).catch(() => {})
-    f = await enfocado()
+    const f = await enfocado()
     if (f.texto !== 'Anotar medida') problemas.push(`metas: tras Cancelar en «Anotar medida» el foco está en «${f.texto}»`)
 
-    // El diálogo con teclado: Enter abre, Escape cierra.
-    const agregar = raiz.getByRole('button', { name: 'Agregar meta' })
+    // El diálogo con teclado: Enter abre, Escape cierra (y el foco vuelve al botón).
+    const agregar = raiz.locator('.fin-title-acciones').getByRole('button', { name: 'Agregar meta' })
     await agregar.focus()
     await page.keyboard.press('Enter')
     const dialogo = page.getByRole('dialog', { name: 'Agregar meta' })
@@ -2442,10 +2620,11 @@ async function revisarMetas(page, estado, salida, tema, tam, problemas) {
     if (estado.postsMetas !== posts + 1 || !nueva) problemas.push('metas: guardar con Enter no creó la fila')
     else if (!nueva.$permissions.includes(`delete("user:${usuario.$id}")`)) problemas.push('metas: la fila nueva no lleva los permisos del dueño')
     if ((await grupoDe('Meta de teclado demo').catch(() => '')) !== 'Este mes') problemas.push('metas: la meta nueva no está en «Este mes»')
+    if ((await filaMeta(page, 'Meta de teclado demo').evaluate((li) => li.closest('.metas-columna')?.dataset.ambito).catch(() => '')) !== 'personal') problemas.push('metas: la meta nueva no está en la columna Personal')
     console.log(`ok ${dArchivo} (diálogo con teclado)`)
 
-    // Eliminar desde «Editar meta», con confirmación.
-    await filaMeta(page, 'Meta de teclado demo').getByRole('button', { name: 'Editar Meta de teclado demo' }).click()
+    // Eliminar desde el lápiz, con confirmación.
+    await filaMeta(page, 'Meta de teclado demo').getByRole('button', { name: 'Editar «Meta de teclado demo»' }).click()
     const editar = page.getByRole('dialog', { name: 'Editar meta' })
     await editar.waitFor({ timeout: 5000 })
     page.once('dialog', (d) => d.accept())
@@ -2459,23 +2638,32 @@ async function revisarMetas(page, estado, salida, tema, tam, problemas) {
 }
 
 // Inicio: «Tus metas de <mes>» debajo de la tarjeta del SAT (no la mueve ni la
-// tapa), con hasta 3 metas del mes y el +1 del hábito. Captura `inicio-metas-*`.
+// tapa), con hasta 3 tarjetas del mes (casilla, lápiz y chip de ámbito), la
+// casilla que se queda en su lugar, el lápiz y el +1 del hábito. Captura `inicio-metas-*`.
 async function revisarMetasInicio(page, estado, salida, tema, tam, problemas) {
   const tarjeta = page.locator('.metas-inicio')
   try {
-    await tarjeta.locator('.meta-fila').first().waitFor({ timeout: 10000 })
+    await tarjeta.locator('.meta-tarjeta').first().waitFor({ timeout: 10000 })
     await page.waitForFunction(() => !/Calculando|Cargando/.test(document.querySelector('.metas-inicio')?.innerText ?? 'Cargando'), null, { timeout: 10000 })
-    const filas = await tarjeta.locator('.meta-fila').count()
+    const filas = await tarjeta.locator('.meta-tarjeta').count()
     if (filas < 1 || filas > 3) problemas.push(`inicio: la tarjeta de metas muestra ${filas} metas (de 1 a 3)`)
     const cajas = await page.evaluate(() => {
       const caja = (el) => el?.getBoundingClientRect()
       return { sat: caja(document.querySelector('section[aria-labelledby="pago-titulo"]')), metas: caja(document.querySelector('.metas-inicio')) }
     })
     if (!cajas.sat || !cajas.metas || cajas.metas.top < cajas.sat.bottom) problemas.push('inicio: la tarjeta de metas no va debajo de la del SAT')
+    const sinAmbito = await tarjeta.locator('.meta-tarjeta').evaluateAll((ts) => ts.filter((t) => ![...t.querySelectorAll('.chip')].some((c) => /^(Personal|Negocio)$/.test(c.textContent.trim()))).length)
+    if (sinAmbito) problemas.push(`inicio: ${sinAmbito} tarjetas de metas sin chip de ámbito`)
     await revisarChipsYEstilos(page, '.metas-inicio', 'inicio-metas', problemas)
+    await revisarContraste(page, '.metas-inicio', 'inicio-metas', problemas)
+    await revisarTamanos(page, '.metas-inicio', 'inicio-metas', problemas)
     await tarjeta.scrollIntoViewIfNeeded()
     const archivo = join(salida, `inicio-metas-${tema}-${tam}.png`)
     await tarjeta.screenshot({ path: archivo })
+    // Palomeada aquí, «Letrero demo» se queda (marcada) para poder desmarcarla.
+    await revisarCasilla(page, estado, 'Letrero demo', 'Ya lo compré: Letrero demo', 'meta-letrero-demo', false, 'inicio-metas', problemas)
+    if ((await tarjeta.locator('.meta-tarjeta').count()) !== filas) problemas.push('inicio: palomear una meta cambió cuántas se ven')
+    await revisarLapiz(page, 'Letrero demo', 'inicio-metas', problemas)
     await sumarUnaVez(page, estado, problemas, 'inicio-metas')
     console.log(`ok ${archivo} (tarjeta de metas)`)
     await page.evaluate(() => window.scrollTo(0, 0))
