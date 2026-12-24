@@ -106,9 +106,9 @@ export function vasParaArriba(
   }
 }
 
-export function notaExcluidas(n: number): string | null {
+// `fuera`: de qué quedan fuera (la gráfica de «¿Vas para arriba?» o, en
+// Metas, que no tiene gráfica, el cálculo).
+export function notaExcluidas(n: number, fuera = 'fuera de la gráfica'): string | null {
   if (n <= 0) return null
-  return n === 1
-    ? '1 factura sin tipo de cambio fuera de la gráfica'
-    : n + ' facturas sin tipo de cambio fuera de la gráfica'
+  return (n === 1 ? '1 factura' : n + ' facturas') + ' sin tipo de cambio ' + fuera
 }

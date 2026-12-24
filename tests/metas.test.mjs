@@ -473,8 +473,11 @@ test('ganancia medida en cobrado usa lo cobrado', () => {
 test('ganancia: una factura sin tipo de cambio pone el aviso', () => {
   const rows = [...ventas, entry({ paidOn: '2026-12-03', total: '100', currency: 'USD' })]
   const a = avanceMeta(meta({ tipo: 'ganancia', ambito: 'negocio', para: '2026-12', monto: '10000' }), ctx({ rows }))
-  assert.equal(a.aviso, notaExcluidas(1))
+  // Metas no tiene gráfica: la nota habla del cálculo.
+  assert.equal(a.aviso, '1 factura sin tipo de cambio fuera del cálculo')
   assert.equal(a.texto, 'Vas en $5,000.00 MXN de $10,000.00 MXN')
+  assert.equal(notaExcluidas(2, 'fuera del cálculo'), '2 facturas sin tipo de cambio fuera del cálculo')
+  assert.equal(notaExcluidas(1), '1 factura sin tipo de cambio fuera de la gráfica')
 })
 
 // ---------------------------------------------------------------- avance: hábito
@@ -551,6 +554,41 @@ test('medida: dos registros el mismo día, gana el último agregado', () => {
   assert.equal(avanceMeta(m, ctx()).texto, 'Vas en 26.5 min · te faltan 3.5 min')
 })
 
+test('medida: un registro corregido el mismo día no la cumple', () => {
+  // El 2.3 era un error de dedo; el 25 del mismo día lo corrige y es el que cuenta.
+  const m = tiempo({
+    registros: [
+      { fecha: '2026-12-10', valor: 2.3 },
+      { fecha: '2026-12-10', valor: 25 },
+    ],
+  })
+  const a = avanceMeta(m, ctx())
+  assert.equal(a.estado, 'en-curso')
+  assert.equal(a.texto, 'Vas en 25 min · te faltan 2 min')
+  assert.notEqual(grupoMeta(m, a, HOY), 'logradas')
+  // Un día que sí llegó sigue contando aunque otro día posterior no llegue.
+  const llego = tiempo({
+    registros: [
+      { fecha: '2026-12-05', valor: 22 },
+      { fecha: '2026-12-10', valor: 25 },
+    ],
+  })
+  const b = avanceMeta(llego, ctx())
+  assert.equal(b.estado, 'cumplida')
+  assert.equal(b.texto, 'Llegaste a 22 min el 5 dic')
+})
+
+test('medida con el inicio igual al objetivo (fila tolerada): sin porcentaje', () => {
+  const sin = meta({ tipo: 'medida', inicial: 5, objetivo: 5, unidad: 'km' })
+  const con = meta({ tipo: 'medida', inicial: 5, objetivo: 5, unidad: 'km', registros: [{ fecha: '2026-12-05', valor: 4 }] })
+  for (const m of [sin, con]) {
+    const a = avanceMeta(m, ctx())
+    assert.equal(a.estado, 'sin-avance')
+    assert.equal(a.porcentaje, null)
+    assert.equal(a.texto, 'El objetivo es igual a donde partes; edita la meta.')
+  }
+})
+
 test('medida al subir y avance acotado', () => {
   const m = meta({ tipo: 'medida', inicial: 3, objetivo: 5, unidad: 'km', registros: [{ fecha: '2026-12-05', valor: 4 }] })
   const a = avanceMeta(m, ctx())
@@ -608,6 +646,11 @@ test('grupoMeta: cada meta en su grupo', () => {
     ),
     'logradas',
   )
+  // Una ganancia de un periodo terminado sin cifras (cargando o con error)
+  // no es «Pasadas» ni «Logradas» todavía.
+  const gan = meta({ tipo: 'ganancia', ambito: 'negocio', para: '2026-11', monto: '1000' })
+  assert.equal(grupoMeta(gan, { estado: 'sin-avance', texto: 'Calculando…', porcentaje: null }, HOY), 'por-calcular')
+  assert.equal(grupoMeta(gan, { estado: 'sin-avance', texto: 'No pude calcular el avance.', porcentaje: null }, HOY), 'por-calcular')
   // Diciembre visto en enero sale de «Este mes».
   assert.equal(g(meta({ tipo: 'habito', veces: 4, hechas: 1, para: '2026-12' }), '2027-01-03'), 'pasadas')
   // Un mes posterior del año en curso.
@@ -629,8 +672,9 @@ test('totalesPorAmbito: un apartado se cuenta una vez y aporta como máximo sus 
   assert.equal(t.personal.ano, 5000n * M)
   // Mes: 3000 − min(20000, 3000) = 0.
   assert.equal(t.personal.mes, 0n)
-  assert.equal(t.personal.estimado, true)
-  assert.deepEqual(t.negocio, { mes: 0n, ano: 0n, estimado: false })
+  assert.equal(t.personal.estimadoMes, true)
+  assert.equal(t.personal.estimadoAno, true)
+  assert.deepEqual(t.negocio, { mes: 0n, ano: 0n, estimadoMes: false, estimadoAno: false })
 })
 
 test('totalesPorAmbito: solo compras con precio no logradas, por ámbito y periodo', () => {
@@ -648,7 +692,26 @@ test('totalesPorAmbito: solo compras con precio no logradas, por ámbito y perio
   ]
   const t = totalesPorAmbito(metas, ctx({ estimados: new Map([['ap1', est(20000, 'capturado')]]), metas }))
   assert.equal(t.personal.ano, 0n)
-  assert.equal(t.personal.estimado, false)
+  assert.equal(t.personal.estimadoMes, false)
+  assert.equal(t.personal.estimadoAno, false)
   assert.equal(t.negocio.mes, 1900n * M)
   assert.equal(t.negocio.ano, 3900n * M)
+})
+
+test('totalesPorAmbito: el chip «estimado» de cada cifra solo por los saldos que usa', () => {
+  const metas = [
+    meta({ monto: '3000', para: '2026-12', apartadoId: 'ap1' }),
+    meta({ monto: '2000', para: '2026-12' }),
+    meta({ monto: '4000', para: '2026-06', apartadoId: 'ap2' }),
+  ]
+  const estimados = new Map([
+    ['ap1', est(3000, 'capturado')],
+    ['ap2', est(500)],
+  ])
+  const t = totalesPorAmbito(metas, ctx({ estimados, metas }))
+  assert.equal(t.personal.mes, 2000n * M)
+  assert.equal(t.personal.ano, 5500n * M)
+  // El mes solo usa ap1 (capturado); el año también ap2 (estimado).
+  assert.equal(t.personal.estimadoMes, false)
+  assert.equal(t.personal.estimadoAno, true)
 })

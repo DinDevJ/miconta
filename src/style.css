@@ -4165,6 +4165,10 @@ i.cal-cel {
   text-align: right;
   overflow-wrap: anywhere;
 }
+.metas-total-dl dd .chip {
+  margin-left: 8px;
+  vertical-align: 1px;
+}
 .metas-grupo {
   margin-bottom: 16px;
 }
@@ -4288,6 +4292,11 @@ i.cal-cel {
 .meta-medida {
   display: grid;
   gap: 8px;
+}
+@media (max-width: 620px) {
+  .two.meta-cuando {
+    grid-template-columns: 1fr;
+  }
 }
 .meta-medida-campos {
   display: flex;

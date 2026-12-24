@@ -2385,6 +2385,32 @@ async function revisarMetas(page, estado, salida, tema, tam, problemas) {
     await filtros.getByRole('button', { name: 'Todas' }).click()
     await filaMeta(page, 'Ir al gimnasio demo').waitFor({ timeout: 5000 })
 
+    // El foco sigue a la fila cuando cambia de grupo: «Ya lo compré» la lleva a
+    // Logradas con el foco en «Deshacer», y «Deshacer» la regresa.
+    const enfocado = () => page.evaluate(() => ({ texto: document.activeElement?.textContent?.trim(), grupo: document.activeElement?.closest('.metas-grupo')?.querySelector('h2')?.firstChild?.textContent?.trim() }))
+    await filaMeta(page, 'Laptop demo').getByRole('button', { name: 'Ya lo compré' }).focus()
+    await page.keyboard.press('Enter')
+    await filaMeta(page, 'Laptop demo').getByRole('button', { name: 'Deshacer' }).waitFor({ timeout: 5000 })
+    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Deshacer', null, { timeout: 3000 }).catch(() => {})
+    let f = await enfocado()
+    if (f.texto !== 'Deshacer' || f.grupo !== 'Logradas') problemas.push(`metas: tras «Ya lo compré» el foco está en «${f.texto}» (${f.grupo}), no en «Deshacer» de Logradas`)
+    await page.keyboard.press('Enter')
+    await filaMeta(page, 'Laptop demo').getByRole('button', { name: 'Ya lo compré' }).waitFor({ timeout: 5000 })
+    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Ya lo compré', null, { timeout: 3000 }).catch(() => {})
+    f = await enfocado()
+    if (f.texto !== 'Ya lo compré' || f.grupo !== 'Este año') problemas.push(`metas: tras «Deshacer» el foco está en «${f.texto}» (${f.grupo}), no en «Ya lo compré» de Este año`)
+    // «Anotar medida»: el error se liga al campo y Cancelar regresa el foco.
+    const medida = filaMeta(page, 'Correr más lejos demo')
+    await medida.getByRole('button', { name: 'Anotar medida' }).click()
+    await medida.getByRole('button', { name: 'Guardar medida' }).click()
+    await medida.getByRole('alert').waitFor({ timeout: 5000 })
+    const campo = await page.evaluate(() => ({ invalido: document.activeElement?.getAttribute('aria-invalid'), describe: document.activeElement?.getAttribute('aria-describedby') }))
+    if (campo.invalido !== 'true' || !campo.describe) problemas.push('metas: el error de «Anotar medida» no queda en el campo con aria-invalid y aria-describedby')
+    await medida.getByRole('button', { name: 'Cancelar' }).click()
+    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Anotar medida', null, { timeout: 3000 }).catch(() => {})
+    f = await enfocado()
+    if (f.texto !== 'Anotar medida') problemas.push(`metas: tras Cancelar en «Anotar medida» el foco está en «${f.texto}»`)
+
     // El diálogo con teclado: Enter abre, Escape cierra.
     const agregar = raiz.getByRole('button', { name: 'Agregar meta' })
     await agregar.focus()

@@ -49,6 +49,7 @@ export const TITULOS: Record<Grupo, string> = {
   'este-ano': 'Este año',
   'mas-adelante': 'Más adelante',
   'algun-dia': 'Algún día',
+  'por-calcular': 'Por calcular',
   logradas: 'Logradas',
   pasadas: 'Pasadas',
 }

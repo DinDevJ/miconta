@@ -149,6 +149,9 @@ function conCampos(base: Partial<Meta>, cuerpo: Cuerpo, cuentas: Cuenta[], hoy: 
           : v
         break
       case 'apartado': {
+        // Como cualquier campo de otro tipo: no se guarda, así que tampoco se
+        // resuelve (un nombre desconocido no es error fuera de una compra).
+        if (m.tipo !== 'compra') break
         if (typeof v !== 'string') return { error: 'El apartado es el nombre de una cuenta o un apartado de Finanzas.' }
         const r = resolverApartado(v, cuentas)
         if ('error' in r) return r
@@ -298,6 +301,9 @@ async function atender(req: Request, cuentas: Cuenta[], deps: DepsMetas): Promis
     const id = idDe(req)
     if (id === 'no-existe') return noEncontrada()
     if ('error' in id) return json({ error: id.error }, 400)
+    // Sin la tabla, leer la fila da 404 como si no existiera: listar primero
+    // da el 500 «Falta crear la tabla…», como en GET, POST y PATCH.
+    await deps.listar()
     return borrar(id.ok, deps)
   }
   return json({ error: 'Método no permitido; usa GET, POST, PATCH o DELETE.' }, 405, { Allow: PERMITIDOS })

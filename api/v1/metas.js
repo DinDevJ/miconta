@@ -827,6 +827,7 @@ function conCampos(base, cuerpo, cuentas, hoy, acciones) {
         m.registros = Array.isArray(v) ? v.map((r) => r && typeof r === "object" ? { fecha: r.fecha, valor: numero(r.valor) } : r) : v;
         break;
       case "apartado": {
+        if (m.tipo !== "compra") break;
         if (typeof v !== "string") return { error: "El apartado es el nombre de una cuenta o un apartado de Finanzas." };
         const r = resolverApartado(v, cuentas);
         if ("error" in r) return r;
@@ -960,6 +961,7 @@ async function atender(req, cuentas, deps) {
     const id = idDe(req);
     if (id === "no-existe") return noEncontrada();
     if ("error" in id) return json({ error: id.error }, 400);
+    await deps.listar();
     return borrar(id.ok, deps);
   }
   return json({ error: "M\xE9todo no permitido; usa GET, POST, PATCH o DELETE." }, 405, { Allow: PERMITIDOS });

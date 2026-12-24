@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { ChevronRight, ExternalLink, Plus, Target } from 'lucide-react'
 import { CHIP_ESTADO } from './DeboCard'
 import { fechaValida, conRegistro, sumarVeces, type Ambito, type Meta } from './metas'
@@ -44,32 +44,50 @@ function AnotarMedida({
   const [fecha, setFecha] = useState(hoy),
     [valor, setValor] = useState(''),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState('')
+    // El campo del error (para aria-invalid y el foco); null si es de la red.
+    [error, setError] = useState<{ texto: string; campo: 'valor' | 'fecha' | null } | null>(null)
+  const valorRef = useRef<HTMLInputElement>(null),
+    fechaRef = useRef<HTMLInputElement>(null)
+  const errorId = 'meta-medida-error-' + meta.id
+  function fallo(texto: string, campo: 'valor' | 'fecha') {
+    setError({ texto, campo })
+    ;(campo === 'valor' ? valorRef : fechaRef).current?.focus()
+  }
   async function enviar(e: FormEvent) {
     e.preventDefault()
     const v = valorDeMedida(valor)
-    if (v === null) return setError('Escribe un número de 0 a 1,000,000, con hasta 2 decimales.')
-    if (!fechaValida(fecha) || fecha > hoy) return setError('Elige una fecha de hoy o de antes.')
+    if (v === null) return fallo('Escribe un número de 0 a 1,000,000, con hasta 2 decimales.', 'valor')
+    if (!fechaValida(fecha) || fecha > hoy) return fallo('Elige una fecha de hoy o de antes.', 'fecha')
     setBusy(true)
-    setError('')
+    setError(null)
     try {
       await guardar({ tipo: 'editar', id: meta.id, cambio: (m) => conRegistro(m, { fecha, valor: v }) })
       cerrar()
     } catch (err) {
       setBusy(false)
-      setError(message(err))
+      setError({ texto: message(err), campo: null })
     }
   }
+  const delCampo = (campo: 'valor' | 'fecha') =>
+    error?.campo === campo ? { 'aria-invalid': true, 'aria-describedby': errorId } : {}
   return (
     <form className="meta-medida" onSubmit={enviar} noValidate>
       <fieldset disabled={busy} className="meta-medida-campos">
         <label>
           Medida ({meta.unidad})
-          <input autoFocus inputMode="decimal" autoComplete="off" value={valor} onChange={(e) => setValor(e.target.value)} />
+          <input
+            ref={valorRef}
+            autoFocus
+            inputMode="decimal"
+            autoComplete="off"
+            value={valor}
+            onChange={(e) => setValor(e.target.value)}
+            {...delCampo('valor')}
+          />
         </label>
         <label>
           Fecha
-          <input type="date" max={hoy} value={fecha} onChange={(e) => setFecha(e.target.value)} />
+          <input ref={fechaRef} type="date" max={hoy} value={fecha} onChange={(e) => setFecha(e.target.value)} {...delCampo('fecha')} />
         </label>
         <button type="submit" className="primary">
           Guardar medida
@@ -79,13 +97,18 @@ function AnotarMedida({
         </button>
       </fieldset>
       {error && (
-        <p role="alert" className="error">
-          {error}
+        <p id={errorId} role="alert" className="error">
+          {error.texto}
         </p>
       )}
     </form>
   )
 }
+
+// A qué fila regresar el foco del teclado (la vista la guarda porque «Ya lo
+// compré», «Deshacer» o una medida que llega al objetivo mueven la fila a otro
+// grupo y React la monta de nuevo).
+export type FocoMetas = { id: string | null; pedir(id: string): void; listo(): void }
 
 // Una meta: nombre, chip de ámbito, monto, avance (barra con texto) y su chip,
 // y sus acciones. `compacta` (Inicio) solo deja el +1 de un hábito con veces.
@@ -96,6 +119,7 @@ export function FilaMeta({
   guardar,
   editar,
   compacta = false,
+  foco,
 }: {
   meta: Meta
   avance: Avance
@@ -103,16 +127,27 @@ export function FilaMeta({
   guardar: (g: Guardado) => Promise<Meta | null>
   editar?: (m: Meta) => void
   compacta?: boolean
+  foco?: FocoMetas
 }) {
   const [error, setError] = useState(''),
     [busy, setBusy] = useState(0),
     [anotando, setAnotando] = useState(false)
+  const fila = useRef<HTMLLIElement>(null)
   const { chip, texto } = chipDeAvance(m, a)
-  async function hacer(g: Guardado) {
+  const conFoco = foco?.id === m.id
+  // Tras una acción que quita el botón enfocado: el foco va a la primera
+  // acción disponible de la fila (en su grupo nuevo, si se movió).
+  useEffect(() => {
+    if (!conFoco || anotando) return
+    fila.current?.querySelector<HTMLButtonElement>('.meta-acciones button:not(:disabled)')?.focus()
+    foco?.listo()
+  }, [conFoco, anotando, foco])
+  async function hacer(g: Guardado, volverFoco = false) {
     setError('')
     setBusy((n) => n + 1)
     try {
       await guardar(g)
+      if (volverFoco) foco?.pedir(m.id)
     } catch (err) {
       setError(message(err))
     } finally {
@@ -120,23 +155,26 @@ export function FilaMeta({
     }
   }
   const sumar = (n: 1 | -1) => hacer({ tipo: 'editar', id: m.id, cambio: (x) => sumarVeces(x, n) })
-  const lograr = () => hacer({ tipo: 'editar', id: m.id, cambio: (x) => ({ ...x, logrado: { fecha: hoy } }) })
+  const lograr = () => hacer({ tipo: 'editar', id: m.id, cambio: (x) => ({ ...x, logrado: { fecha: hoy } }) }, true)
   const deshacer = () =>
-    hacer({
-      tipo: 'editar',
-      id: m.id,
-      cambio: (x) => {
-        const resto = { ...x }
-        delete resto.logrado
-        return resto
+    hacer(
+      {
+        tipo: 'editar',
+        id: m.id,
+        cambio: (x) => {
+          const resto = { ...x }
+          delete resto.logrado
+          return resto
+        },
       },
-    })
+      true,
+    )
   const sumable = puedeSumar(m, hoy)
   const palomeable = (m.tipo === 'compra' || (m.tipo === 'habito' && m.veces === undefined)) && !compacta
   const anotable = m.tipo === 'medida' && !compacta && (!m.para || fasePeriodo(m.para, hoy) !== 'terminado') && a.estado !== 'cumplida'
   const historial = m.tipo === 'medida' && !compacta ? ultimosRegistros(m) : []
   return (
-    <li className="meta-fila" aria-busy={busy > 0 || undefined}>
+    <li ref={fila} className="meta-fila" aria-busy={busy > 0 || undefined}>
       <div className="meta-cabeza">
         <b className="meta-nombre">{m.nombre}</b>
         <span className={'chip ' + (m.ambito === 'negocio' ? 'brand' : 'plain')}>{AMBITOS_TEXTO[m.ambito]}</span>
@@ -177,7 +215,15 @@ export function FilaMeta({
         </details>
       )}
       {anotando ? (
-        <AnotarMedida meta={m} hoy={hoy} guardar={guardar} cerrar={() => setAnotando(false)} />
+        <AnotarMedida
+          meta={m}
+          hoy={hoy}
+          guardar={guardar}
+          cerrar={() => {
+            setAnotando(false)
+            foco?.pedir(m.id)
+          }}
+        />
       ) : (
         <div className="meta-acciones">
           {sumable && !compacta && (
@@ -239,7 +285,6 @@ function Totales({
   ambitos: Ambito[]
   estado: 'cargando' | 'listo' | 'error'
 }) {
-  const listo = estado === 'listo'
   const t = totalesPorAmbito(metas, ctx)
   const mes = ctx.hoy.slice(0, 7)
   const ano = ctx.hoy.slice(0, 4)
@@ -252,10 +297,7 @@ function Totales({
         const hayMes = compras.some((m) => m.para === mes)
         return (
           <section key={amb} className="card metas-total" aria-labelledby={'metas-total-' + amb}>
-            <h2 id={'metas-total-' + amb}>
-              {AMBITOS_TEXTO[amb]}
-              {listo && compras.length > 0 && t[amb].estimado && <span className={'chip ' + CHIP_ESTADO.estimado}>estimado</span>}
-            </h2>
+            <h2 id={'metas-total-' + amb}>{AMBITOS_TEXTO[amb]}</h2>
             {!compras.length ? (
               <p className="quiet">Sin compras con precio para {ano}.</p>
             ) : estado === 'cargando' ? (
@@ -269,11 +311,17 @@ function Totales({
                 {hayMes && (
                   <>
                     <dt>Compras de {monthLabel(mes).split(' de ')[0]}</dt>
-                    <dd className="num">Te faltan {mxn(t[amb].mes)}</dd>
+                    <dd className="num">
+                      Te faltan {mxn(t[amb].mes)}
+                      {t[amb].estimadoMes && <span className={'chip ' + CHIP_ESTADO.estimado}>estimado</span>}
+                    </dd>
                   </>
                 )}
                 <dt>Compras de {ano}</dt>
-                <dd className="num">Te faltan {mxn(t[amb].ano)}</dd>
+                <dd className="num">
+                  Te faltan {mxn(t[amb].ano)}
+                  {t[amb].estimadoAno && <span className={'chip ' + CHIP_ESTADO.estimado}>estimado</span>}
+                </dd>
               </dl>
             )}
           </section>
@@ -291,6 +339,8 @@ export function Metas({ settings }: { settings: Settings }) {
   // null: cerrado; 'nueva': agregar; una meta: editarla.
   const [dialogo, setDialogo] = useState<Meta | 'nueva' | null>(null)
   const [aviso, setAviso] = useState('')
+  const [focoId, setFocoId] = useState<string | null>(null)
+  const foco = useMemo<FocoMetas>(() => ({ id: focoId, pedir: setFocoId, listo: () => setFocoId(null) }), [focoId])
   const visibles = filtrar(metas, filtro)
   const grupos = gruposDeMetas(visibles, av.avance, hoy)
   const ambitos: Ambito[] = filtro === 'todas' ? ['personal', 'negocio'] : [filtro]
@@ -373,6 +423,7 @@ export function Metas({ settings }: { settings: Settings }) {
                       avance={avance}
                       hoy={hoy}
                       guardar={guardar}
+                      foco={foco}
                       editar={(m) => {
                         setAviso('')
                         setDialogo(m)
@@ -414,54 +465,69 @@ export function MetasInicio({ settings, verTodas }: { settings: Settings; verTod
   const delMes = useMemo(() => metas.filter((m) => m.para === mes), [metas, mes])
   const av = useAvanceMetas(delMes, settings, hoy, metas)
   const [agregando, setAgregando] = useState(false)
+  const [aviso, setAviso] = useState('')
   const { items, total } = metasDeInicio(delMes, av.avance, hoy)
   const nombreMes = monthLabel(mes).split(' de ')[0]
   return (
-    <section className="card metas-inicio" aria-labelledby="inicio-metas">
-      <div className="recent-head">
-        <h2 id="inicio-metas">
-          <Target size={18} aria-hidden="true" />
-          Tus metas de {nombreMes}
-        </h2>
-        <button className="text-btn" onClick={verTodas}>
-          Ver todas
-          <ChevronRight size={14} aria-hidden="true" />
-        </button>
-      </div>
-      {estado === 'cargando' ? (
-        <p className="quiet" role="status">
-          Cargando metas…
-        </p>
-      ) : estado === 'error' ? (
-        <div className="g-error">
-          <p role="alert">{error}</p>
-          <button className="secondary" onClick={recargar}>
-            Reintentar
+    <>
+      <section className="card metas-inicio" aria-labelledby="inicio-metas">
+        <div className="recent-head">
+          <h2 id="inicio-metas">
+            <Target size={18} aria-hidden="true" />
+            Tus metas de {nombreMes}
+          </h2>
+          <button className="text-btn" onClick={verTodas}>
+            Ver todas
+            <ChevronRight size={14} aria-hidden="true" />
           </button>
         </div>
-      ) : !metas.length ? (
-        <div className="metas-vacio">
-          <p className="quiet">Anota una compra que planeas, cuánto quieres ganar, un hábito o un número al que quieres llegar.</p>
-          <button className="primary" onClick={() => setAgregando(true)}>
-            <Plus size={16} aria-hidden="true" /> Agrega tu primera meta
-          </button>
-        </div>
-      ) : !items.length ? (
-        <p className="quiet">No tienes metas pendientes para {nombreMes}.</p>
-      ) : (
-        <>
-          <ul className="metas-lista">
-            {items.map(({ meta, avance }) => (
-              <FilaMeta key={meta.id} meta={meta} avance={avance} hoy={hoy} guardar={guardar} compacta />
-            ))}
-          </ul>
-          {total > items.length && (
-            <p className="hint">
-              Y {total - items.length} más en {nombreMes}.
-            </p>
-          )}
-        </>
-      )}
+        {aviso && (
+          <p role="status" className="notice">
+            {aviso}
+          </p>
+        )}
+        {estado === 'cargando' ? (
+          <p className="quiet" role="status">
+            Cargando metas…
+          </p>
+        ) : estado === 'error' ? (
+          <div className="g-error">
+            <p role="alert">{error}</p>
+            <button className="secondary" onClick={recargar}>
+              Reintentar
+            </button>
+          </div>
+        ) : !metas.length ? (
+          <div className="metas-vacio">
+            <p className="quiet">Anota una compra que planeas, cuánto quieres ganar, un hábito o un número al que quieres llegar.</p>
+            <button
+              className="primary"
+              onClick={() => {
+                setAviso('')
+                setAgregando(true)
+              }}
+            >
+              <Plus size={16} aria-hidden="true" /> Agrega tu primera meta
+            </button>
+          </div>
+        ) : !items.length ? (
+          <p className="quiet">No tienes metas pendientes para {nombreMes}.</p>
+        ) : (
+          <>
+            <ul className="metas-lista">
+              {items.map(({ meta, avance }) => (
+                <FilaMeta key={meta.id} meta={meta} avance={avance} hoy={hoy} guardar={guardar} compacta />
+              ))}
+            </ul>
+            {total > items.length && (
+              <p className="hint">
+                Y {total - items.length} más en {nombreMes}.
+              </p>
+            )}
+          </>
+        )}
+      </section>
+      {/* Fuera de la tarjeta: su título no toma el tamaño de los de Inicio. */}
       {agregando && (
         <MetaDialog
           metas={metas}
@@ -469,9 +535,13 @@ export function MetasInicio({ settings, verTodas }: { settings: Settings; verTod
           hoy={hoy}
           guardar={guardar}
           close={() => setAgregando(false)}
-          listo={() => setAgregando(false)}
+          listo={(m) => {
+            // Una meta de otro periodo no sale en la tarjeta: se dice dónde está.
+            if (m) setAviso(`Agregaste la meta «${m.nombre}».` + (m.para === mes ? '' : ' La ves en «Ver todas».'))
+            setAgregando(false)
+          }}
         />
       )}
-    </section>
+    </>
   )
 }

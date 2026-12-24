@@ -28,8 +28,18 @@ export type CtxAvance = {
   receipts: Receipt[]
   metas: Meta[]
 }
-export type Grupo = 'este-mes' | 'este-ano' | 'mas-adelante' | 'algun-dia' | 'logradas' | 'pasadas'
-export const GRUPOS: readonly Grupo[] = ['este-mes', 'este-ano', 'mas-adelante', 'algun-dia', 'logradas', 'pasadas']
+// `por-calcular`: una ganancia de un periodo terminado mientras sus cifras
+// cargan o si no se pudieron leer (aún no se sabe si es lograda o pasada).
+export type Grupo = 'este-mes' | 'este-ano' | 'mas-adelante' | 'algun-dia' | 'por-calcular' | 'logradas' | 'pasadas'
+export const GRUPOS: readonly Grupo[] = [
+  'este-mes',
+  'este-ano',
+  'mas-adelante',
+  'algun-dia',
+  'por-calcular',
+  'logradas',
+  'pasadas',
+]
 
 const mxn = (v: bigint) => money(v, 'MXN')
 const ordinal = (mes: string) => +mes.slice(0, 4) * 12 + +mes.slice(5, 7) - 1
@@ -128,7 +138,7 @@ function avanceGanancia(m: Meta, ctx: CtxAvance): Avance {
   if (fase === 'futuro') return { estado: 'aun-no', texto: `Aún no empieza · objetivo ${mxn(objetivo)}`, porcentaje: null }
   const f = flujoDe(m.para, ctx)
   const valor = m.medida === 'cobrado' ? f.cobrado : f.libre
-  const nota = notaExcluidas(f.excluded)
+  const nota = notaExcluidas(f.excluded, 'fuera del cálculo')
   const aviso = nota ? { aviso: nota } : {}
   const de = `${mxn(valor)} de ${mxn(objetivo)}`
   const porcentaje = pct(valor, objetivo)
@@ -163,16 +173,21 @@ function avanceMedida(m: Meta, ctx: CtxAvance): Avance {
   // En centésimos enteros: los valores tienen hasta 2 decimales.
   const inicial = Math.round(m.inicial * 100)
   const objetivo = Math.round(m.objetivo * 100)
+  // `metaError` lo rechaza, pero `readMeta` tolera una fila así: sin dirección
+  // ni porcentaje que calcular.
+  if (inicial === objetivo)
+    return { estado: 'sin-avance', texto: 'El objetivo es igual a donde partes; edita la meta.', porcentaje: null }
   const baja = objetivo < inicial
   const alcanza = (v: number) => (baja ? v <= objetivo : v >= objetivo)
   const fase = m.para ? fasePeriodo(m.para, ctx.hoy) : 'en-curso'
   const fin = m.para ? periodoMeta(m.para).fin : null
-  // Solo cuentan los registros hasta el fin del periodo. Por fecha; el mismo
-  // día, el último agregado.
-  const registros = (m.registros ?? [])
-    .map((r, i) => ({ fecha: r.fecha, valor: Math.round(r.valor * 100), i }))
-    .filter((r) => fin === null || r.fecha.slice(0, 7) <= fin)
-    .sort((a, b) => a.fecha.localeCompare(b.fecha) || a.i - b.i)
+  // Solo cuentan los registros hasta el fin del periodo, uno por día: el último
+  // agregado ese día (corrige a los anteriores del mismo día). Por fecha.
+  const porDia = new Map<string, { fecha: string; valor: number }>()
+  ;(m.registros ?? []).forEach((r) => {
+    if (fin === null || r.fecha.slice(0, 7) <= fin) porDia.set(r.fecha, { fecha: r.fecha, valor: Math.round(r.valor * 100) })
+  })
+  const registros = [...porDia.values()].sort((a, b) => a.fecha.localeCompare(b.fecha))
   const u = m.unidad
   const logro = registros.find((r) => alcanza(r.valor))
   if (logro)
@@ -199,12 +214,14 @@ export function avanceMeta(m: Meta, ctx: CtxAvance): Avance {
 
 // El grupo de la vista. Logradas: las palomeadas y las cumplidas (calculadas).
 // Pasadas: las que terminaron sin cumplirse o vencieron sin lograrse.
+// Por calcular: una ganancia terminada sin cifras (cargando o con error).
 export function grupoMeta(m: Meta, a: Avance, hoy: string): Grupo {
   if (a.estado === 'logrado' || a.estado === 'cumplida') return 'logradas'
   if (a.estado === 'no-cumplida') return 'pasadas'
   if (!m.para) return 'algun-dia'
   const mes = hoy.slice(0, 7)
-  if (periodoMeta(m.para).fin < mes) return 'pasadas'
+  if (periodoMeta(m.para).fin < mes)
+    return a.estado === 'sin-avance' && m.tipo === 'ganancia' && !!m.monto ? 'por-calcular' : 'pasadas'
   if (m.para === mes) return 'este-mes'
   if (m.para.slice(0, 4) === hoy.slice(0, 4)) return 'este-ano'
   return 'mas-adelante'
@@ -214,11 +231,12 @@ export function grupoMeta(m: Meta, a: Avance, hoy: string): Grupo {
 // las del mes en curso; `ano`, las del año en curso (el año o cualquiera de sus
 // meses). Se suman los precios y se restan los saldos de sus apartados, cada
 // apartado una vez y como máximo la suma de los precios de sus metas en ese
-// grupo; nunca menos de 0. `estimado` si algún saldo usado no es capturado.
+// grupo; nunca menos de 0. `estimadoMes`/`estimadoAno`: si algún saldo usado en
+// esa cifra no es capturado.
 export function totalesPorAmbito(
   metas: Meta[],
   ctx: CtxAvance,
-): Record<Ambito, { mes: bigint; ano: bigint; estimado: boolean }> {
+): Record<Ambito, { mes: bigint; ano: bigint; estimadoMes: boolean; estimadoAno: boolean }> {
   const mes = ctx.hoy.slice(0, 7)
   const ano = ctx.hoy.slice(0, 4)
   const apartado = (m: Meta): Estimado | null => {
@@ -228,9 +246,9 @@ export function totalesPorAmbito(
     return ctx.estimados.get(c.id) ?? null
   }
   const total = (ambito: Ambito) => {
-    let estimado = false
-    const falta = (grupo: Meta[]) => {
+    const falta = (grupo: Meta[]): { falta: bigint; estimado: boolean } => {
       let suma = 0n
+      let estimado = false
       const porApartado = new Map<string, { e: Estimado; precios: bigint }>()
       for (const m of grupo) {
         const precio = units(m.monto!)
@@ -244,14 +262,16 @@ export function totalesPorAmbito(
         suma -= e.monto < precios ? e.monto : precios
         if (e.estado !== 'capturado') estimado = true
       }
-      return suma > 0n ? suma : 0n
+      return { falta: suma > 0n ? suma : 0n, estimado }
     }
     const compras = metas.filter(
       (m) => m.ambito === ambito && m.tipo === 'compra' && !m.logrado && !!m.monto && !!m.para,
     )
     const delAno = compras.filter((m) => m.para!.slice(0, 4) === ano)
     const delMes = delAno.filter((m) => m.para === mes)
-    return { mes: falta(delMes), ano: falta(delAno), estimado }
+    const m = falta(delMes)
+    const a = falta(delAno)
+    return { mes: m.falta, ano: a.falta, estimadoMes: m.estimado, estimadoAno: a.estimado }
   }
   return { personal: total('personal'), negocio: total('negocio') }
 }

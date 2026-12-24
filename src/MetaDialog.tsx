@@ -145,7 +145,8 @@ export function MetaDialog({
             />
             {errorDe('nombre')}
           </label>
-          <div className="two">
+          {/* En celular va en una columna: «Este mes (diciembre de 2026)» no cabe en media. */}
+          <div className="two meta-cuando">
             <label>
               Es
               <select

@@ -207,6 +207,19 @@ test('gruposDeMetas: en orden y sin los vacíos', () => {
   ])
 })
 
+test('gruposDeMetas: una ganancia terminada sin cifras va en «Por calcular»', () => {
+  const gan = meta({ tipo: 'ganancia', ambito: 'negocio', para: '2026-11', monto: '1000' })
+  const logrado = meta({ logrado: { fecha: '2026-12-01' } })
+  for (const texto of ['Calculando…', 'No pude calcular el avance.']) {
+    const avance = (m) => (m === gan ? { estado: 'sin-avance', texto, porcentaje: null } : { estado: 'logrado', texto: '', porcentaje: null })
+    const grupos = gruposDeMetas([gan, logrado], avance, HOY)
+    assert.deepEqual(grupos.map((g) => [g.grupo, g.titulo]), [
+      ['por-calcular', 'Por calcular'],
+      ['logradas', 'Logradas'],
+    ])
+  }
+})
+
 test('metasDeInicio: hasta 3 del mes en curso', () => {
   const delMes = [1, 2, 3, 4].map(() => meta({ tipo: 'habito', veces: 4, para: '2026-12' }))
   const otra = meta({ para: '2027' })

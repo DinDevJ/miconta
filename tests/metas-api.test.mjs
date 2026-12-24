@@ -444,6 +444,20 @@ test('PATCH con apartado por nombre lo resuelve; con null lo quita; una tarjeta 
   assert.ok(!('apartadoId' in no.cuerpo.meta))
 })
 
+test('apartado en una meta que no es compra: no se resuelve y no se guarda, como otro campo ajeno', async () => {
+  const { deps } = memoria([habito({ id: 'h1' })])
+  for (const apartado of ['nada', 'Ahorro Demo']) {
+    const r = await llamar(deps, 'PATCH', { query: '?id=h1', cuerpo: { apartado } })
+    assert.equal(r.status, 200, apartado)
+    assert.ok(!('apartadoId' in r.cuerpo.meta), apartado)
+  }
+  const nuevo = await llamar(memoria().deps, 'POST', {
+    cuerpo: { nombre: 'Correr demo', tipo: 'habito', ambito: 'personal', apartado: 'nada' },
+  })
+  assert.equal(nuevo.status, 201)
+  assert.ok(!('apartadoId' in nuevo.cuerpo.meta))
+})
+
 test('PATCH que duplica el nombre de otra meta del mismo periodo: 422', async () => {
   const { deps } = memoria([meta({ id: 'a', nombre: 'Laptop demo', para: '2027' }), meta({ id: 'b', nombre: 'Silla demo', para: '2027' })])
   const r = await llamar(deps, 'PATCH', { query: '?id=b', cuerpo: { nombre: 'LAPTOP demo' } })
@@ -519,17 +533,27 @@ test('un error de Appwrite es 502 y el registro solo dice método y estado', asy
   assert.deepEqual(log, ['Metas: POST 502'])
 })
 
-test('sin la tabla metas: 500 con el aviso de crearla', async () => {
+test('sin la tabla metas: 500 con el aviso de crearla, también en DELETE', async () => {
   const { deps } = memoria()
   deps.listar = async () => {
     throw new Error(SIN_TABLA_METAS)
   }
+  // Sin la tabla, leer o borrar una fila da 404 como si no existiera.
+  deps.leer = async () => null
+  deps.borrar = async () => false
   const antes = console.error
   console.error = () => {}
   try {
-    const r = await llamar(deps, 'GET')
-    assert.equal(r.status, 500)
-    assert.equal(r.cuerpo.error, SIN_TABLA_METAS)
+    for (const [metodo, o] of [
+      ['GET', {}],
+      ['POST', { cuerpo: { nombre: 'Silla demo', tipo: 'compra', ambito: 'personal' } }],
+      ['PATCH', { query: '?id=c1', cuerpo: { nota: 'Demo' } }],
+      ['DELETE', { query: '?id=c1' }],
+    ]) {
+      const r = await llamar(deps, metodo, o)
+      assert.equal(r.status, 500, metodo)
+      assert.equal(r.cuerpo.error, SIN_TABLA_METAS, metodo)
+    }
   } finally {
     console.error = antes
   }
