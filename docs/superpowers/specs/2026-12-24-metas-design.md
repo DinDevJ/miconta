@@ -4,11 +4,12 @@ Fecha: 2026-12-24. Estado: borrador para aprobación del dueño (revisado por un
 
 ## Intención
 
-El dueño quiere anotar en miconta lo que quiere lograr en el año o en un mes y ver qué tan cerca va. Hay tres clases de metas en lo que dijo:
+El dueño quiere anotar en miconta lo que quiere lograr en el año o en un mes y ver qué tan cerca va. Hay cuatro clases de metas en lo que dijo:
 
 - **Compras con precio** (lista de deseos): constituir la empresa, registrar su marca en el IMPI, una Mac mini. Unas son del negocio y otras personales.
 - **Ganancias del mes o del año**: «meta mensual es haberla cumplido al final del mes; esto incluye ganancias».
-- **Logros sin monto** que se palomean.
+- **Hábitos y logros personales** sin dinero, como «hacer más ejercicio» o «mejorar mi físico»: algo que se cumple una vez (se palomea) o que se repite cierto número de veces en el mes o el año (botón +1; «Vas 7 de 12»).
+- **Llegar a un número** que el dueño va actualizando, como su peso («bajar de 82 a 75 kg») o una distancia («correr 5 km»).
 
 Cada meta es **Personal** o **Negocio**, porque hoy todo está mezclado y quiere empezar a distinguirlo.
 
@@ -20,7 +21,7 @@ Por qué (lectura confirmada en la conversación): planear sus compras grandes y
 
 **Metas**
 
-- Sección «Metas» con metas de tipo compra, ganancia u otra, cada una para un mes, para un año o para «algún día».
+- Sección «Metas» con metas de tipo compra, ganancia, hábito o medida, cada una para un mes, para un año o para «algún día».
 - Avance automático cuando hay con qué medirlo: el saldo de un apartado ligado para las compras, y el flujo libre o lo cobrado para las ganancias.
 - Separación Personal / Negocio, con totales por lado.
 - API `/api/v1/metas` para Muse (listar, crear sin duplicar, editar, borrar) con el mismo token de Muse.
@@ -84,16 +85,24 @@ Tabla `metas` en la base `miconta`, en `infra/resources.json` con los mismos per
 Meta = {
   id: string              // $id de la fila
   nombre: string          // 1–80 caracteres, sin espacios a los lados
-  tipo: 'compra' | 'ganancia' | 'otra'
+  tipo: 'compra' | 'ganancia' | 'habito' | 'medida'
   ambito: 'personal' | 'negocio'   // ganancia → siempre 'negocio'
   para?: string           // 'AAAA-MM' (meta del mes) | 'AAAA' (meta del año); ausente = «algún día»
   monto?: string          // MXN normalizado > 0. compra: precio (opcional: «precio por definir»);
-                          // ganancia: objetivo (obligatorio); otra: nunca
+                          // ganancia: objetivo (obligatorio); habito y medida: nunca
   medida?: 'flujoLibre' | 'cobrado'   // solo ganancia; ausente = 'flujoLibre'
   apartadoId?: string     // solo compra: id de una cuenta de Finanzas que no sea tarjeta
   nota?: string           // ≤ 500
   enlace?: string         // solo http(s), ≤ 300 (la página de la Mac mini)
-  logrado?: { fecha: 'AAAA-MM-DD', monto?: string }   // compra u otra; monto = lo que costó
+  logrado?: { fecha: 'AAAA-MM-DD', monto?: string }   // compra o hábito «una vez»; monto solo en compra = lo que costó
+  // Hábito:
+  veces?: number          // solo habito: objetivo de veces en el periodo, entero 1–1000; ausente = «una vez»
+  hechas?: number         // solo habito con veces: entero 0–10000 (se suma con +1 y se corrige con −1)
+  // Medida (llegar a un número):
+  inicial?: number        // solo medida: de dónde parte (0–1,000,000, hasta 2 decimales), obligatorio
+  objetivo?: number       // solo medida: a dónde quiere llegar, obligatorio y distinto de inicial
+  unidad?: string         // solo medida: 1–12 caracteres («kg», «km», «min»), obligatorio
+  registros?: { fecha: 'AAAA-MM-DD', valor: number }[]   // solo medida: máximo 100, se van los más viejos
   creada: string          // instante ISO UTC
   origen?: 'muse'         // si la creó Muse
 }
@@ -102,6 +111,8 @@ Meta = {
 Reglas:
 
 - **Ganancia** exige `para`, porque una ganancia «algún día» no se puede medir.
+- **Hábito con `veces`** exige `para` (las veces se cuentan dentro de un mes o un año). Sin `veces` es «una vez» y puede ser «algún día».
+- **Medida**: `para` opcional. La dirección se deduce: si `objetivo` < `inicial`, hay que bajar; si no, subir. Los valores son números con hasta 2 decimales.
 - **Lectura tolerante** (`readMeta(fila)` por fila, como `readFinanzas`):
   - una fila con `payload` ilegible se omite de la lista sin tronar;
   - recorta nombres largos a 80 caracteres;
@@ -142,13 +153,27 @@ Reglas:
 - Si hay facturas fuera del cálculo (sin tipo de cambio), se usa la `notaExcluidas` existente (`tendencia.ts`). El flujo usa `total` con IVA, así que los impuestos pendientes no cambian la cifra y no llevan nota.
 - Las metas de ganancia **no** se marcan como logradas a mano: su estado se calcula siempre.
 
-**Otra**
+**Hábito**
 
-- Sin avance: «Ya lo logré».
+- «Una vez»: sin avance; «Ya lo logré».
+- Con `veces`: «Vas N de M» con +1 y −1 (nunca menos de 0).
+  - En curso: chip «en curso».
+  - Periodo terminado: «Cumplida» si `hechas` ≥ `veces`; si no, «N de M».
+  - El estado se calcula, no se marca a mano.
+  - Un periodo futuro dice «Aún no empieza» y no ofrece +1.
+
+**Medida (llegar a un número)**
+
+- Actual = el último registro por fecha (si hay dos el mismo día, el último agregado), o `inicial` sin registros.
+- Avance = (inicial − actual) ÷ (inicial − objetivo), entre 0 % y 100 %.
+- Texto: «Vas en 78.5 kg · te faltan 3.5 kg», o «Llegaste a 75 kg» cuando alcanza el objetivo (≤ al bajar, ≥ al subir).
+- «Anotar medida» agrega un registro con la fecha de hoy en México (editable). Se muestra el historial de los últimos registros.
+- Cumplida: se calcula al alcanzar el objetivo, con la fecha del registro que lo alcanzó. Un periodo vencido sin alcanzarlo va a «Pasadas»: «No se cumplió · llegaste a X».
+- Datos de salud (peso): son privados como todo lo demás (filas con permisos del dueño). Nunca en registros del servidor ni en pruebas; el arnés usa valores falsos.
 
 **Lograda**
 
-- Una compra u otra con `logrado` pasa a «Logradas», con la fecha y lo que costó, si se anotó.
+- Una compra o un hábito «una vez» con `logrado` pasa a «Logradas», con la fecha y lo que costó si se anotó. También van a «Logradas» los hábitos con veces y las medidas cumplidas (calculadas) cuyo periodo ya terminó o, en medidas, que alcanzaron su objetivo.
 - «Deshacer» la regresa.
 
 **Totales por ámbito**
@@ -178,12 +203,12 @@ Ejemplo: «Negocio: te faltan $X para tus compras de 2027». Si algún saldo usa
   3. **Más adelante** (meses o años posteriores).
   4. **Algún día**.
   5. **Logradas**.
-  6. **Pasadas** (ganancias de periodos terminados y compras u otras no logradas de periodos vencidos, con «venció en <mes>»).
+  6. **Pasadas** (ganancias, hábitos y medidas de periodos terminados sin cumplir, y compras u hábitos «una vez» no logrados de periodos vencidos, con «venció en <mes>»). Las ganancias cumplidas de periodos terminados van a Logradas.
 - **Diálogo** «Agregar meta» / «Editar meta»:
   - tipo, nombre, ámbito, para (Este mes / mes elegido / Este año / año elegido / Algún día);
-  - monto (precio u objetivo), medida (solo ganancia), apartado (solo compra; lista de cuentas y apartados de Finanzas), nota, enlace;
+  - monto (precio u objetivo), medida (solo ganancia), apartado (solo compra; lista de cuentas y apartados de Finanzas), veces (solo hábito: «Una vez» o «N veces»), inicial/objetivo/unidad (solo medida), nota, enlace;
   - «Eliminar meta» al editar.
-- **Inicio**: tarjeta «Tus metas de <mes>» con hasta 3 metas del mes en curso y su avance, y el enlace «Ver todas». Sin metas: «Agrega tu primera meta» con el botón. Se puede ocultar si el dueño nunca usa Metas: lo decide quien construye, sin estorbar la tarjeta del SAT.
+- **Inicio**: tarjeta «Tus metas de <mes>» con hasta 3 metas del mes en curso y su avance (un hábito con veces lleva su +1 ahí mismo), y el enlace «Ver todas». Sin metas: «Agrega tu primera meta» con el botón. Se puede ocultar si el dueño nunca usa Metas: lo decide quien construye, sin estorbar la tarjeta del SAT.
 - **Guardado**:
   - desde el navegador, en `api.ts`: `listMetas`, `crearMeta` (id pedido una vez al abrir el diálogo y reutilizado en reintentos; un 409 es que ya se guardó, como en los gastos manuales), `editarMeta` (actualiza solo el `payload` de esa fila) y `borrarMeta`;
   - las filas se crean con `ownerPermissions`.
@@ -214,6 +239,8 @@ Archivo `api-src/v1/metas.ts`, con la lógica en `server/metas.ts` (puro e inyec
 
 - Sin `id` en POST: el servidor lo genera. Al crear, `origen: 'muse'`.
 - En PATCH no se puede cambiar el `tipo`. `logrado` acepta `{ fecha, monto? }` o `null` para deshacer.
+- Hábito con veces: PATCH `{"sumar": 1}` (o −1) suma a `hechas` sobre lo guardado justo antes, sin bajar de 0; `hechas` también se puede fijar.
+- Medida: PATCH `{"registro": {"fecha": "AAAA-MM-DD", "valor": 78.5}}` agrega un registro (fecha opcional: hoy en México).
 - En vez de `apartadoId`, POST y PATCH aceptan `apartado` (nombre). Se resuelve contra las cuentas de Finanzas que no son tarjeta, sin distinguir mayúsculas, acentos ni espacios. Si no existe o es ambiguo: 422 con los nombres disponibles.
 - Más de 200 metas: 422 «Ya tienes 200 metas; borra alguna antes de agregar otra.»
 
@@ -250,7 +277,7 @@ Archivo `api-src/v1/metas.ts`, con la lógica en `server/metas.ts` (puro e inyec
 
 ## Prompt para Muse (borrador; se ajusta al API final)
 
-> Tienes acceso a la API de metas de miconta en `https://miconta.danaus.dev/api/v1/metas` con el mismo token de miconta que usas para facturas (`Authorization: Bearer <token>`). Antes de crear, haz `GET` para ver las que ya existen. Crea cada meta con `POST` y JSON: `nombre`, `tipo` (`compra` con `monto` = precio si lo sabes; `ganancia` con `monto` = objetivo y `para` obligatorio; `otra` sin monto), `ambito` (`personal` o `negocio`), `para` (`AAAA-MM` para una meta del mes, `AAAA` para el año; omítelo para «algún día»), y opcionalmente `nota`, `enlace` y `apartado` (nombre del apartado de Finanzas con el que ahorra para esa compra). Si responde `exists`, ya estaba: no insistas. Para cambiar algo usa `PATCH ?id=` y para marcarla lograda manda `logrado: {"fecha":"AAAA-MM-DD","monto":"…"}`. No inventes precios: si no lo sabes, omite `monto`. Respeta los mensajes de error en español y corrige el dato que piden.
+> Tienes acceso a la API de metas de miconta en `https://miconta.danaus.dev/api/v1/metas` con el mismo token de miconta que usas para facturas (`Authorization: Bearer <token>`). Antes de crear, haz `GET` para ver las que ya existen. Crea cada meta con `POST` y JSON: `nombre`, `tipo` (`compra` con `monto` = precio si lo sabes; `ganancia` con `monto` = objetivo y `para` obligatorio; `habito` para algo personal como hacer ejercicio, con `veces` si se repite en el periodo, y entonces `para` obligatorio; `medida` para llegar a un número, con `inicial`, `objetivo` y `unidad`, como el peso en kg), `ambito` (`personal` o `negocio`), `para` (`AAAA-MM` para una meta del mes, `AAAA` para el año; omítelo para «algún día»), y opcionalmente `nota`, `enlace` y `apartado` (nombre del apartado de Finanzas con el que ahorra para esa compra). Si responde `exists`, ya estaba: no insistas. Para cambiar algo usa `PATCH ?id=`; para sumar una vez a un hábito manda `{"sumar":1}` y para anotar una medida `{"registro":{"valor":78.5}}`; para marcarla lograda manda `logrado: {"fecha":"AAAA-MM-DD","monto":"…"}`. No inventes precios: si no lo sabes, omite `monto`. Respeta los mensajes de error en español y corrige el dato que piden.
 
 ## Pruebas
 
@@ -259,13 +286,15 @@ Archivo `api-src/v1/metas.ts`, con la lógica en `server/metas.ts` (puro e inyec
   - `metaError`: cada regla y la de duplicados;
   - avance de compra con apartado (estimado, tope en el precio, «al mes» con meses que quedan, apartado compartido, apartado borrado);
   - ganancia del mes y del año con `flujoLibre` y con `cobrado`, sus cuatro estados y la nota de excluidas;
+  - hábito una vez y con veces (en curso, cumplido, no cumplido, futuro; −1 sin bajar de 0);
+  - medida al bajar y al subir (actual, avance acotado, cumplida con la fecha del registro, registros del mismo día, máximo 100);
   - agrupación (este mes, este año, más adelante, algún día, logradas, pasadas) y totales por ámbito, incluido un apartado compartido por dos metas (contado una vez y con tope).
 - `tests/metas-api.test.mjs`, con prefs simuladas:
   - 401 sin token, con token de otro usuario y con el token de notificaciones o del MCP;
   - GET;
   - POST 201, `exists` y 422;
   - `apartado` por nombre: resuelto, desconocido y ambiguo;
-  - PATCH y DELETE con 404;
+  - PATCH y DELETE con 404; `sumar` y `registro` en el tipo correcto y 422 en otro tipo;
   - 413, 415 y 405;
   - que nunca se escriban prefs;
   - que antes de autenticar solo se lea el hash;
