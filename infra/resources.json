@@ -127,6 +127,16 @@
       }
     ]
   },
+  "metasTable": {
+    "tableId": "metas",
+    "name": "Metas",
+    "rowSecurity": true,
+    "permissions": ["create(\"users\")"],
+    "columns": [
+      { "key": "creada", "type": "string", "size": 30, "required": true },
+      { "key": "payload", "type": "mediumtext", "required": true }
+    ]
+  },
   "bucket": {
     "bucketId": "comprobantes",
     "name": "Comprobantes",

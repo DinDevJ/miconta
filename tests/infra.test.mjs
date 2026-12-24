@@ -19,3 +19,20 @@ test('facturas y acuses siguen dejando crear a los usuarios (filas con permisos 
   assert.deepEqual(resources.table.permissions, ['create("users")'])
   assert.deepEqual(resources.receiptTable.permissions, ['create("users")'])
 })
+
+test('metas: el navegador y la API crean filas con permisos del dueño; solo create("users") en la tabla', () => {
+  const t = resources.metasTable
+  assert.equal(t.tableId, 'metas')
+  assert.deepEqual(t.permissions, ['create("users")'])
+  assert.equal(t.rowSecurity, true)
+  assert.deepEqual(
+    t.columns.map((c) => [c.key, c.type, c.size, c.required]),
+    [
+      ['creada', 'string', 30, true],
+      ['payload', 'mediumtext', undefined, true],
+    ],
+  )
+  // setup.mjs la crea y revisa sus permisos igual que las demás tablas.
+  const setup = readFileSync(new URL('../infra/setup.mjs', import.meta.url), 'utf8')
+  assert.match(setup, /resources\.metasTable/)
+})

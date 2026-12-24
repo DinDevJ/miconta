@@ -36,6 +36,8 @@ import { avisoDeFila, compararMovimientos, enMexico, filaDelDueno, leerPayload, 
 import { crearGasto, filaGastoManual, type DatosGasto } from './gastoManual'
 import { importZip, zipInvoice, type ZipSummary } from './masivo'
 import { leerPush, prefsConPush, type PushPrefs, type Suscripcion } from './push'
+import type { DatosMeta, Meta } from './metas'
+import { SIN_TABLA_METAS, crearMetaCon, editarMetaCon, filasDeMetas, type PasosMeta } from './metasGuardado'
 import {
   complementName,
   planComplement,
@@ -863,4 +865,100 @@ export async function responderCajita(a: Aviso, r: RespuestaCajita): Promise<Avi
   const aviso = avisoDeFila(row)
   if (!aviso) throw new Error('No pude leer este aviso tras guardarlo.')
   return aviso
+}
+
+// ---------------------------------------------------------------- metas
+
+// Una fila por meta (tabla `metas`), con los permisos del dueño: editar o
+// borrar una meta toca solo su fila, así que Muse y el navegador no se pisan.
+const metasTable = { databaseId: table.databaseId, tableId: 'metas' }
+
+// Todas las metas del dueño, paginando como `listMovimientosDonde` y solo con
+// sus filas (`filaDelDueno`); en orden de creación.
+export async function listMetas(): Promise<Meta[]> {
+  const userId = await idUsuario()
+  const rows: Models.DefaultRow[] = []
+  let cursor = ''
+  for (;;) {
+    const queries = [Query.orderAsc('$id'), Query.limit(100)]
+    if (cursor) queries.push(Query.cursorAfter(cursor))
+    let page: Models.DefaultRow[]
+    try {
+      page = (await db.listRows({ ...metasTable, queries, total: false })).rows
+    } catch (err) {
+      if (isCode(err, 404)) throw new Error(SIN_TABLA_METAS)
+      throw err
+    }
+    rows.push(...page)
+    if (page.length < 100) break
+    cursor = page[page.length - 1].$id
+  }
+  return filasDeMetas(rows, userId)
+}
+
+// El id de una meta nueva: se pide UNA vez al abrir el diálogo y se reutiliza
+// en cada reintento, para que un doble clic o una respuesta perdida no creen
+// dos filas.
+export const nuevoIdMeta = (): string => ID.unique()
+
+// La fila `id` como meta, leída de lo guardado; null si no existe o no es del
+// dueño.
+async function metaGuardada(id: string): Promise<Meta | null> {
+  const userId = await idUsuario()
+  let row: Models.DefaultRow
+  try {
+    row = await db.getRow({ ...metasTable, rowId: id })
+  } catch (err) {
+    if (isCode(err, 404)) return null
+    throw err
+  }
+  return filasDeMetas([row], userId)[0] ?? null
+}
+
+function metaDeFila(row: Models.DefaultRow, userId: string): Meta {
+  const m = filasDeMetas([row], userId)[0]
+  if (!m) throw new Error('No pude leer la meta tras guardarla.')
+  return m
+}
+
+// Los pasos de Appwrite sobre la fila `id` (`metasGuardado.ts`).
+function pasosMeta(id: string): PasosMeta {
+  return {
+    listar: listMetas,
+    cuentas: async () => (await loadSettings()).finanzas.cuentas,
+    crear: async (data) => {
+      const userId = await idUsuario()
+      return metaDeFila(await db.createRow({ ...metasTable, rowId: id, permissions: ownerPermissions(userId), data }), userId)
+    },
+    leer: () => metaGuardada(id),
+    escribir: async (payload) => {
+      const userId = await idUsuario()
+      return metaDeFila(await db.updateRow({ ...metasTable, rowId: id, data: { payload } }), userId)
+    },
+    sinPermiso,
+  }
+}
+
+// Crea la meta `id` (de `nuevoIdMeta`) con los permisos del dueño, validada
+// contra `listMetas()` y las cuentas de Finanzas guardadas. Un 409, o un error
+// tras el que la fila sí quedó guardada, cuenta como «ya guardada».
+export async function crearMeta(id: string, d: DatosMeta): Promise<Meta> {
+  return crearMetaCon(id, d, new Date().toISOString(), pasosMeta(id))
+}
+
+// Aplica `cambio` a la meta tal como está guardada ahora (`db.getRow`, nunca a
+// la copia de esta pestaña: un +1 hecho en Inicio, en otra pestaña o por Muse
+// no se pierde), la valida y escribe solo su `payload`. Lanza `MetaBorrada` si
+// ya no existe.
+export async function editarMeta(id: string, cambio: (m: Meta) => Meta): Promise<Meta> {
+  return editarMetaCon(id, cambio, pasosMeta(id))
+}
+
+// Borra la meta para siempre; si ya no existía, no hay nada que hacer.
+export async function borrarMeta(id: string): Promise<void> {
+  try {
+    await db.deleteRow({ ...metasTable, rowId: id })
+  } catch (err) {
+    if (!isCode(err, 404)) throw err
+  }
 }
