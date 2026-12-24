@@ -219,7 +219,8 @@ export function metaError(d: DatosMeta, otras: Meta[], cuentas: Cuenta[], idProp
     }
     if (d.logrado !== undefined) {
       if (!fechaValida(d.logrado?.fecha)) return 'La fecha en que lo lograste debe ser AAAA-MM-DD.'
-      if (d.logrado.monto !== undefined && !montoValido(d.logrado.monto)) return MONTO_ERROR
+      if (d.logrado.monto !== undefined && !montoValido(d.logrado.monto))
+        return 'Lo que costó debe ser una cifra mayor que 0, con hasta 2 decimales.'
     }
   }
   if (d.tipo === 'ganancia') {

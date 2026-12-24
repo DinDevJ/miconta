@@ -7,6 +7,7 @@ import {
   conMeta,
   datosDeFormulario,
   dependeDeDatos,
+  estadosDeCarga,
   describirMeta,
   etiquetaPara,
   filtrar,
@@ -18,6 +19,7 @@ import {
   necesitaDatos,
   sinMeta,
   ultimosRegistros,
+  valorDeMedida,
 } from '../src/metasVista.ts'
 
 const HOY = '2026-12-15'
@@ -89,11 +91,11 @@ test('formulario: hábito una vez o con veces', () => {
 })
 
 test('formulario: medida con decimales con coma o punto', () => {
-  const f = { ...formularioVacio(HOY), tipo: 'medida', nombre: 'Peso demo', inicial: '82,5', objetivo: '75', unidad: ' kg ', cuando: 'algun-dia' }
+  const f = { ...formularioVacio(HOY), tipo: 'medida', nombre: 'Distancia demo', inicial: '3,5', objetivo: '5', unidad: ' km ', cuando: 'algun-dia' }
   const d = datosDeFormulario(f, HOY)
-  assert.equal(d.inicial, 82.5)
-  assert.equal(d.objetivo, 75)
-  assert.equal(d.unidad, 'kg')
+  assert.equal(d.inicial, 3.5)
+  assert.equal(d.objetivo, 5)
+  assert.equal(d.unidad, 'km')
   assert.equal(metaError(d, [], cuentas), null)
   assert.equal(datosDeFormulario({ ...f, inicial: '1,000.25' }, HOY).inicial, 1000.25)
   assert.equal(datosDeFormulario({ ...f, inicial: '' }, HOY).inicial, undefined)
@@ -103,17 +105,17 @@ test('formulario: nota y enlace vacíos no se guardan', () => {
   const d = datosDeFormulario({ ...formularioVacio(HOY), nombre: 'X', nota: '  ', enlace: ' ' }, HOY)
   assert.equal('nota' in d, false)
   assert.equal('enlace' in d, false)
-  const con = datosDeFormulario({ ...formularioVacio(HOY), nombre: 'X', nota: 'Ver modelo', enlace: ' https://ejemplo.test/mac ' }, HOY)
+  const con = datosDeFormulario({ ...formularioVacio(HOY), nombre: 'X', nota: 'Ver modelo', enlace: ' https://ejemplo.test/equipo ' }, HOY)
   assert.equal(con.nota, 'Ver modelo')
-  assert.equal(con.enlace, 'https://ejemplo.test/mac')
+  assert.equal(con.enlace, 'https://ejemplo.test/equipo')
 })
 
 test('formulario: editar conserva los registros de una medida y lo logrado', () => {
-  const m = meta({ tipo: 'medida', inicial: 82, objetivo: 75, unidad: 'kg', para: '2027', registros: [{ fecha: '2026-12-01', valor: 80 }] })
+  const m = meta({ tipo: 'medida', inicial: 3, objetivo: 5, unidad: 'km', para: '2027', registros: [{ fecha: '2026-12-01', valor: 4 }] })
   const f = formularioDeMeta(m, HOY)
   assert.equal(f.cuando, 'ano')
   assert.equal(f.ano, '2027')
-  assert.equal(f.inicial, '82')
+  assert.equal(f.inicial, '3')
   assert.deepEqual(datosDeFormulario(f, HOY, m).registros, m.registros)
 
   const c = meta({ monto: '9000', para: '2026-12', logrado: { fecha: '2026-12-10', monto: '8500' } })
@@ -154,11 +156,18 @@ test('campoDelError: cada mensaje de metaError va junto a su campo', () => {
     assert.ok(msg, campo)
     assert.equal(campoDelError(msg), campo, msg)
   }
-  const dup = meta({ nombre: 'Mac mini', para: '2026-12' })
-  const msg = metaError(datosDeFormulario({ ...formularioVacio(HOY), nombre: 'mac  MINI' }, HOY), [dup], cuentas)
+  const dup = meta({ nombre: 'Equipo demo', para: '2026-12' })
+  const msg = metaError(datosDeFormulario({ ...formularioVacio(HOY), nombre: 'equipo  DEMO' }, HOY), [dup], cuentas)
   assert.equal(campoDelError(msg), 'nombre')
   assert.equal(campoDelError('Ya tienes 200 metas; borra alguna antes de agregar otra.'), null)
   assert.equal(campoDelError('Error de red'), null)
+  // Lo que costó va junto a «Costó», no junto a «Precio».
+  const comprada = meta({ monto: '9000', para: '2026-12', logrado: { fecha: '2026-12-10' } })
+  const fl = { ...formularioDeMeta(comprada, HOY), logradoMonto: 'abc' }
+  const costo = metaError(datosDeFormulario(fl, HOY, comprada), [], cuentas)
+  assert.equal(costo, 'Lo que costó debe ser una cifra mayor que 0, con hasta 2 decimales.')
+  assert.equal(campoDelError(costo), 'logradoMonto')
+  assert.equal(campoDelError(metaError(datosDeFormulario({ ...fl, logradoMonto: '', monto: 'abc' }, HOY, comprada), [], cuentas)), 'monto')
 })
 
 // ---------------------------------------------------------------- lista
@@ -238,7 +247,7 @@ test('etiquetaPara y describirMeta', () => {
   assert.equal(describirMeta(meta({ tipo: 'habito' })), 'Una vez')
   assert.equal(describirMeta(meta({ tipo: 'habito', veces: 12, para: '2026' })), '12 veces')
   assert.equal(describirMeta(meta({ tipo: 'habito', veces: 1, para: '2026' })), '1 vez')
-  assert.equal(describirMeta(meta({ tipo: 'medida', inicial: 82.5, objetivo: 75, unidad: 'kg' })), 'De 82.5 a 75 kg')
+  assert.equal(describirMeta(meta({ tipo: 'medida', inicial: 3.5, objetivo: 5, unidad: 'km' })), 'De 3.5 a 5 km')
 })
 
 test('ultimosRegistros: los más recientes primero; el mismo día, el último agregado', () => {
@@ -283,6 +292,47 @@ test('chipDeAvance: el chip lleva el estado y el texto no lo repite', () => {
   assert.equal(chipDeAvance({ ...m, para: '2026-12' }, { estado: 'en-curso', texto: 'Vas en $1 de $5', porcentaje: 20 }).chip.texto, 'en curso')
   assert.equal(chipDeAvance(meta({}), { estado: 'en-curso', texto: 'Llevas', porcentaje: 20 }).chip, null)
   assert.equal(chipDeAvance(meta({}), { estado: 'sin-avance', texto: 'Precio por definir', porcentaje: null }).chip, null)
+  // Una compra con apartado lleva el chip del saldo, no «en curso», aunque su
+  // periodo vaya en curso o sea futuro (grupo «Más adelante»).
+  for (const para of ['2026-12', '2026', '2028']) {
+    const c = meta({ monto: '9000', apartadoId: 'ap1', para })
+    assert.equal(chipDeAvance(c, { estado: 'en-curso', texto: 'Llevas $1 de $9', porcentaje: 0, chip: 'estimado' }).chip, null, para)
+  }
+  // Un hábito y una medida en curso sí lo llevan.
+  assert.equal(chipDeAvance(meta({ tipo: 'habito', veces: 4, para: '2026-12' }), { estado: 'en-curso', texto: 'Vas 1 de 4', porcentaje: 25 }).chip.texto, 'en curso')
+  assert.equal(
+    chipDeAvance(meta({ tipo: 'medida', inicial: 3, objetivo: 5, unidad: 'km', para: '2026' }), { estado: 'en-curso', texto: 'Vas en 4 km', porcentaje: 50 }).chip.texto,
+    'en curso',
+  )
+})
+
+test('valorDeMedida: lee la coma igual que el formulario', () => {
+  assert.equal(valorDeMedida('1,250'), 1250)
+  assert.equal(valorDeMedida('1,000.5'), 1000.5)
+  assert.equal(valorDeMedida(' 3,5 '), 3.5)
+  assert.equal(valorDeMedida('4.25'), 4.25)
+  assert.equal(valorDeMedida('1,000,000'), 1000000)
+  assert.equal(valorDeMedida('0'), 0)
+  // Lo que no es un número válido de medida: null.
+  for (const t of ['', '  ', 'abc', '-1', '1.234', '1000001']) assert.equal(valorDeMedida(t), null, t)
+  // Y es lo mismo que guarda el diálogo en «Partes de».
+  const f = { ...formularioVacio(HOY), tipo: 'medida', nombre: 'X', objetivo: '5', unidad: 'km' }
+  for (const t of ['1,250', '1,000.5', '3,5']) assert.equal(datosDeFormulario({ ...f, inicial: t }, HOY).inicial, valorDeMedida(t), t)
+})
+
+test('estadosDeCarga: los totales solo esperan los avisos', () => {
+  const nada = { flujo: false, avisos: false }
+  assert.deepEqual(estadosDeCarga(nada, 'cargando', 'cargando'), { estado: 'listo', totales: 'listo' })
+  // Solo facturas (una ganancia): los totales no las esperan ni fallan con ellas.
+  const flujo = { flujo: true, avisos: false }
+  assert.deepEqual(estadosDeCarga(flujo, 'cargando', 'cargando'), { estado: 'cargando', totales: 'listo' })
+  assert.deepEqual(estadosDeCarga(flujo, 'error', 'listo'), { estado: 'error', totales: 'listo' })
+  // Facturas y avisos: los totales siguen a los avisos.
+  const ambos = { flujo: true, avisos: true }
+  assert.deepEqual(estadosDeCarga(ambos, 'error', 'cargando'), { estado: 'error', totales: 'cargando' })
+  assert.deepEqual(estadosDeCarga(ambos, 'error', 'listo'), { estado: 'error', totales: 'listo' })
+  assert.deepEqual(estadosDeCarga(ambos, 'listo', 'error'), { estado: 'error', totales: 'error' })
+  assert.deepEqual(estadosDeCarga(ambos, 'listo', 'listo'), { estado: 'listo', totales: 'listo' })
 })
 
 test('hoyEnMexico: UTC−6 fija', () => {

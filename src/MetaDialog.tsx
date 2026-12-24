@@ -305,7 +305,7 @@ export function MetaDialog({
                     {...props('inicial')}
                     inputMode="decimal"
                     autoComplete="off"
-                    placeholder="82"
+                    placeholder="3"
                     value={f.inicial}
                     onChange={(e) => cambiar({ inicial: e.target.value })}
                   />
@@ -317,7 +317,7 @@ export function MetaDialog({
                     {...props('objetivo')}
                     inputMode="decimal"
                     autoComplete="off"
-                    placeholder="75"
+                    placeholder="5"
                     value={f.objetivo}
                     onChange={(e) => cambiar({ objetivo: e.target.value })}
                   />
@@ -361,6 +361,7 @@ export function MetaDialog({
                     value={f.logradoMonto}
                     onChange={(e) => cambiar({ logradoMonto: e.target.value })}
                   />
+                  {errorDe('logradoMonto')}
                 </label>
               )}
             </div>

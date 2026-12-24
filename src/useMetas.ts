@@ -11,7 +11,7 @@ import { mesMenos } from './inicio'
 import type { DatosMeta, Meta } from './metas'
 import { avanceMeta, type Avance, type CtxAvance } from './metasAvance'
 import { MetaBorrada } from './metasGuardado'
-import { conMeta, dependeDeDatos, necesitaDatos, sinMeta } from './metasVista'
+import { conMeta, dependeDeDatos, estadosDeCarga, necesitaDatos, sinMeta, type EstadoCarga } from './metasVista'
 import { message } from './model'
 import { estimados, type Estimado } from './rendimiento'
 import type { Settings } from './settings'
@@ -104,7 +104,9 @@ export function useAvanceMetas(
   hoy: string,
   todas: Meta[] = metas,
 ): {
-  estado: 'cargando' | 'listo' | 'error'
+  estado: EstadoCarga
+  // El de los totales por ámbito: solo dependen de los avisos.
+  estadoTotales: EstadoCarga
   error: string
   reintentar(): void
   ctx: CtxAvance
@@ -126,11 +128,11 @@ export function useAvanceMetas(
     () => ({ hoy, finanzas, estimados: est, rows: flujo.rows, receipts: flujo.receipts, metas: todas }),
     [hoy, finanzas, est, flujo.rows, flujo.receipts, todas],
   )
-  const fuentes = [...(nec.flujo ? [flujo.state] : []), ...(nec.avisos ? [mov.state] : [])]
-  const estado = fuentes.includes('error') ? 'error' : fuentes.includes('cargando') ? 'cargando' : 'listo'
+  const { estado, totales: estadoTotales } = estadosDeCarga(nec, flujo.state, mov.state)
   const estadoDe = (m: Meta) => (m.tipo === 'ganancia' ? flujo.state : mov.state)
   return {
     estado,
+    estadoTotales,
     error: (nec.flujo ? flujo.error : '') || (nec.avisos ? mov.error : ''),
     reintentar: () => {
       if (flujo.state === 'error') flujo.retry()

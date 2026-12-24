@@ -4,7 +4,7 @@
 // los textos cortos. Puro y probado (`tests/metas-vista.test.mjs`).
 import type { Cuenta } from './finanzas.ts'
 import { mesMenos } from './inicio.ts'
-import type { Ambito, DatosMeta, Meta, Registro, TipoMeta } from './metas.ts'
+import { numeroMedida, type Ambito, type DatosMeta, type Meta, type Registro, type TipoMeta } from './metas.ts'
 import { fasePeriodo, grupoMeta, GRUPOS, type Avance, type Grupo } from './metasAvance.ts'
 import { money, monthLabel, units } from './model.ts'
 import { enMexico, normalizarMonto } from './movimientos.ts'
@@ -122,12 +122,19 @@ export function formularioDeMeta(m: Meta, hoy: string): FormMeta {
   }
 }
 
-// Un número tecleado: '' = sin dato; «82,5» y «1,000.25» también valen. Lo que
+// Un número tecleado: '' = sin dato; «3,5» y «1,000.25» también valen. Lo que
 // no es número queda NaN y `metaError` lo rechaza.
 function numero(s: string): number | undefined {
   const t = s.trim().replace(/\s/g, '')
   if (!t) return undefined
   return Number(/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(t) ? t.replace(/,/g, '') : t.replace(',', '.'))
+}
+
+// El valor de «Anotar medida», leído como «Partes de» del diálogo; null si no
+// es un número de medida válido (de 0 a 1,000,000, con hasta 2 decimales).
+export function valorDeMedida(texto: string): number | null {
+  const v = numero(texto)
+  return v !== undefined && numeroMedida(v) ? v : null
 }
 
 // Los datos de la meta que pide el formulario. Al editar, `previa` es la meta
@@ -207,6 +214,7 @@ export function campoDelError(msg: string): CampoMeta | null {
     [/^El monto|^Escribe cuánto/, 'monto'],
     [/tarjeta\.$|^Ese apartado/, 'apartadoId'],
     [/^La fecha en que lo lograste/, 'logradoFecha'],
+    [/^Lo que costó/, 'logradoMonto'],
     [/^La ganancia se mide/, 'medida'],
     [/^Las veces hechas/, 'hechas'],
     [/^Las veces/, 'veces'],
@@ -290,10 +298,11 @@ export function describirMeta(m: Meta): string {
 
 export type Tono = 'brand' | 'good' | 'warn' | 'plain'
 // El chip del estado (con texto, nunca solo color) y el texto del avance sin
-// repetir lo que ya dice el chip.
+// repetir lo que ya dice el chip. «en curso» solo en ganancias, hábitos y
+// medidas: una compra con apartado ya lleva el chip de su saldo.
 export function chipDeAvance(m: Meta, a: Avance): { chip: { texto: string; tono: Tono } | null; texto: string } {
   const sin = (prefijo: string) => (a.texto.startsWith(prefijo) ? a.texto.slice(prefijo.length) : a.texto)
-  if (a.estado === 'en-curso' && m.para) return { chip: { texto: 'en curso', tono: 'brand' }, texto: a.texto }
+  if (a.estado === 'en-curso' && m.para && m.tipo !== 'compra') return { chip: { texto: 'en curso', tono: 'brand' }, texto: a.texto }
   if (a.estado === 'cumplida') return { chip: { texto: 'Cumplida', tono: 'good' }, texto: sin('Cumplida · ') }
   if (a.estado === 'logrado') return { chip: { texto: 'Lograda', tono: 'good' }, texto: a.texto }
   if (a.estado === 'aun-no') return { chip: { texto: 'Aún no empieza', tono: 'plain' }, texto: sin('Aún no empieza · ') }
@@ -312,4 +321,18 @@ export function ultimosRegistros(m: Meta, n = 5): Registro[] {
     .sort((a, b) => b.r.fecha.localeCompare(a.r.fecha) || b.i - a.i)
     .slice(0, n)
     .map(({ r }) => r)
+}
+
+export type EstadoCarga = 'cargando' | 'listo' | 'error'
+// El estado de lo que cargan las metas (`nec`: facturas y avisos que hacen
+// falta) y el de los totales por ámbito, que solo usan los saldos de los
+// apartados: esperan solo a los avisos y solo fallan con ellos.
+export function estadosDeCarga(
+  nec: { flujo: boolean; avisos: boolean },
+  flujo: EstadoCarga,
+  avisos: EstadoCarga,
+): { estado: EstadoCarga; totales: EstadoCarga } {
+  const fuentes = [...(nec.flujo ? [flujo] : []), ...(nec.avisos ? [avisos] : [])]
+  const estado = fuentes.includes('error') ? 'error' : fuentes.includes('cargando') ? 'cargando' : 'listo'
+  return { estado, totales: nec.avisos ? avisos : 'listo' }
 }

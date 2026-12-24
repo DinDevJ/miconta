@@ -173,13 +173,13 @@ test('GET lista las metas guardadas', async () => {
 test('POST válido: 201 created, con origen muse, id nuevo, creada de ahora y monto normalizado', async () => {
   const { deps, creadas } = memoria()
   const r = await llamar(deps, 'POST', {
-    cuerpo: { nombre: ' Mac Mini Demo ', tipo: 'compra', ambito: 'negocio', para: '2027', monto: '$15,000.00' },
+    cuerpo: { nombre: ' Equipo Nuevo Demo ', tipo: 'compra', ambito: 'negocio', para: '2027', monto: '$15,000.00' },
   })
   assert.equal(r.status, 201)
   assert.equal(r.cuerpo.status, 'created')
   const esperada = {
     id: 'nuevo1',
-    nombre: 'Mac Mini Demo',
+    nombre: 'Equipo Nuevo Demo',
     tipo: 'compra',
     ambito: 'negocio',
     para: '2027',
@@ -192,9 +192,9 @@ test('POST válido: 201 created, con origen muse, id nuevo, creada de ahora y mo
 })
 
 test('POST repetido con otras mayúsculas, acentos o espacios: 200 exists con la guardada, sin crear', async () => {
-  const guardada = meta({ id: 'g1', nombre: 'Mac mini demo', para: '2027', monto: '15000' })
+  const guardada = meta({ id: 'g1', nombre: 'Equipo nuevo demo', para: '2027', monto: '15000' })
   const { deps, llamadas } = memoria([guardada])
-  for (const nombre of ['Mac mini demo', 'MAC  MÍNI demo ', 'mac mini DEMO']) {
+  for (const nombre of ['Equipo nuevo demo', 'EQUÍPO  NUEVO demo ', 'equipo nuevo DEMO']) {
     const r = await llamar(deps, 'POST', { cuerpo: { nombre, tipo: 'compra', ambito: 'personal', para: '2027', monto: '20000' } })
     assert.equal(r.status, 200)
     assert.deepEqual(r.cuerpo, { status: 'exists', meta: guardada })
@@ -222,7 +222,7 @@ test('POST inválido: 422 con el mensaje de metaError, sin crear', async () => {
   const casos = [
     [{ nombre: 'Ganar demo', tipo: 'ganancia', monto: '50000' }, 'Una meta de ganancia necesita el mes o el año.'],
     [{ nombre: 'Correr demo', tipo: 'habito', ambito: 'personal', veces: 12 }, 'Un hábito con veces necesita el mes o el año.'],
-    [{ nombre: 'Peso demo', tipo: 'medida', ambito: 'personal', inicial: 80, objetivo: 80, unidad: 'kg' }, 'El objetivo debe ser distinto de donde partes.'],
+    [{ nombre: 'Distancia demo', tipo: 'medida', ambito: 'personal', inicial: 5, objetivo: 5, unidad: 'km' }, 'El objetivo debe ser distinto de donde partes.'],
     [{ nombre: 'Laptop demo', tipo: 'compra', ambito: 'personal', enlace: 'javascript:alert(1)' }, 'El enlace debe empezar con http:// o https://.'],
     [{ nombre: 'Laptop demo', tipo: 'compra', ambito: 'personal', apartadoId: 'tj1' }, 'Liga la meta a una cuenta o un apartado, no a una tarjeta.'],
     [{ nombre: 'Laptop demo', tipo: 'compra', ambito: 'personal', apartadoId: 'borrado' }, 'Ese apartado ya no existe en Finanzas.'],
@@ -396,15 +396,15 @@ test('PATCH hechas fija las veces hechas', async () => {
 })
 
 test('PATCH registro sin fecha usa hoy en México; con fecha la respeta; en otro tipo es 422', async () => {
-  const peso = meta({ id: 'p1', nombre: 'Peso demo', tipo: 'medida', inicial: 90, objetivo: 80, unidad: 'kg', registros: [{ fecha: '2026-12-01', valor: 89 }] })
-  const { deps } = memoria([peso, meta({ id: 'c1' })])
-  const r = await llamar(deps, 'PATCH', { query: '?id=p1', cuerpo: { registro: { valor: 78.5 } } })
+  const tiempo = meta({ id: 'p1', nombre: 'Tiempo demo', tipo: 'medida', inicial: 40, objetivo: 30, unidad: 'min', registros: [{ fecha: '2026-12-01', valor: 39 }] })
+  const { deps } = memoria([tiempo, meta({ id: 'c1' })])
+  const r = await llamar(deps, 'PATCH', { query: '?id=p1', cuerpo: { registro: { valor: 28.5 } } })
   assert.equal(r.status, 200)
-  assert.deepEqual(r.cuerpo.meta.registros, [{ fecha: '2026-12-01', valor: 89 }, { fecha: HOY, valor: 78.5 }])
-  const conFecha = await llamar(deps, 'PATCH', { query: '?id=p1', cuerpo: { registro: { fecha: '2026-12-10', valor: '88.25' } } })
+  assert.deepEqual(r.cuerpo.meta.registros, [{ fecha: '2026-12-01', valor: 39 }, { fecha: HOY, valor: 28.5 }])
+  const conFecha = await llamar(deps, 'PATCH', { query: '?id=p1', cuerpo: { registro: { fecha: '2026-12-10', valor: '38.25' } } })
   assert.equal(conFecha.status, 200)
-  assert.deepEqual(conFecha.cuerpo.meta.registros.at(-1), { fecha: '2026-12-10', valor: 88.25 })
-  const malo = await llamar(deps, 'PATCH', { query: '?id=p1', cuerpo: { registro: { fecha: '2026-02-30', valor: 80 } } })
+  assert.deepEqual(conFecha.cuerpo.meta.registros.at(-1), { fecha: '2026-12-10', valor: 38.25 })
+  const malo = await llamar(deps, 'PATCH', { query: '?id=p1', cuerpo: { registro: { fecha: '2026-02-30', valor: 30 } } })
   assert.equal(malo.status, 422)
   const otro = await llamar(deps, 'PATCH', { query: '?id=c1', cuerpo: { registro: { valor: 3 } } })
   assert.equal(otro.status, 422)

@@ -489,7 +489,8 @@ function metaError(d, otras, cuentas, idPropio) {
     }
     if (d.logrado !== void 0) {
       if (!fechaValida(d.logrado?.fecha)) return "La fecha en que lo lograste debe ser AAAA-MM-DD.";
-      if (d.logrado.monto !== void 0 && !montoValido(d.logrado.monto)) return MONTO_ERROR;
+      if (d.logrado.monto !== void 0 && !montoValido(d.logrado.monto))
+        return "Lo que cost\xF3 debe ser una cifra mayor que 0, con hasta 2 decimales.";
     }
   }
   if (d.tipo === "ganancia") {

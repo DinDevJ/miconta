@@ -1,7 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { ChevronRight, ExternalLink, Plus, Target } from 'lucide-react'
 import { CHIP_ESTADO } from './DeboCard'
-import { fechaValida, numeroMedida, conRegistro, sumarVeces, type Ambito, type Meta } from './metas'
+import { fechaValida, conRegistro, sumarVeces, type Ambito, type Meta } from './metas'
 import { fasePeriodo, puedeSumar, totalesPorAmbito, type Avance, type CtxAvance } from './metasAvance'
 import { MetaDialog } from './MetaDialog'
 import {
@@ -15,6 +15,7 @@ import {
   metasDeInicio,
   numeroTexto,
   ultimosRegistros,
+  valorDeMedida,
   type Filtro,
 } from './metasVista'
 import { dateLabel, message, money, monthLabel } from './model'
@@ -46,8 +47,8 @@ function AnotarMedida({
     [error, setError] = useState('')
   async function enviar(e: FormEvent) {
     e.preventDefault()
-    const v = Number(valor.trim().replace(',', '.'))
-    if (!valor.trim() || !numeroMedida(v)) return setError('Escribe un número de 0 a 1,000,000, con hasta 2 decimales.')
+    const v = valorDeMedida(valor)
+    if (v === null) return setError('Escribe un número de 0 a 1,000,000, con hasta 2 decimales.')
     if (!fechaValida(fecha) || fecha > hoy) return setError('Elige una fecha de hoy o de antes.')
     setBusy(true)
     setError('')
@@ -347,7 +348,7 @@ export function Metas({ settings }: { settings: Settings }) {
               </button>
             </div>
           )}
-          {metas.length > 0 && <Totales metas={metas} ctx={av.ctx} ambitos={ambitos} estado={av.estado} />}
+          {metas.length > 0 && <Totales metas={metas} ctx={av.ctx} ambitos={ambitos} estado={av.estadoTotales} />}
           {!metas.length ? (
             <section className="card metas-vacio">
               <Target size={22} aria-hidden="true" />

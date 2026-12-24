@@ -129,8 +129,8 @@ test('readMeta: ignora los campos que no son de su tipo y los inválidos', () =>
       hechas: 7,
       monto: '500',
       apartadoId: 'ap1',
-      inicial: 82,
-      unidad: 'kg',
+      inicial: 30,
+      unidad: 'min',
       medida: 'cobrado',
       logrado: { fecha: '2026-12-02' },
       enlace: 'javascript:alert(1)',
@@ -165,7 +165,7 @@ test('readMeta: una ganancia siempre es del negocio', () => {
 })
 
 test('payloadMeta: sin id ni creada, y readMeta lo lee igual', () => {
-  const m = meta({ tipo: 'medida', inicial: 82, objetivo: 75, unidad: 'kg', registros: [{ fecha: '2026-12-01', valor: 80 }], monto: '1' })
+  const m = meta({ tipo: 'medida', inicial: 30, objetivo: 23, unidad: 'min', registros: [{ fecha: '2026-12-01', valor: 28 }], monto: '1' })
   const p = JSON.parse(payloadMeta(m))
   assert.equal(p.id, undefined)
   assert.equal(p.creada, undefined)
@@ -181,7 +181,7 @@ test('metaError: una meta válida de cada tipo pasa', () => {
   assert.equal(metaError(datos({ tipo: 'ganancia', ambito: 'negocio', para: '2026', monto: '100000' }), [], cuentas), null)
   assert.equal(metaError(datos({ tipo: 'habito', veces: 12, hechas: 0, para: '2026-12' }), [], cuentas), null)
   assert.equal(metaError(datos({ tipo: 'habito' }), [], cuentas), null)
-  assert.equal(metaError(datos({ tipo: 'medida', inicial: 82, objetivo: 75, unidad: 'kg' }), [], cuentas), null)
+  assert.equal(metaError(datos({ tipo: 'medida', inicial: 30, objetivo: 23, unidad: 'min' }), [], cuentas), null)
 })
 
 test('metaError: nombre', () => {
@@ -210,6 +210,11 @@ test('metaError: montos y periodos mal escritos', () => {
   assert.equal(metaError(datos({ monto: '1.234' }), [], cuentas), msg)
   assert.equal(metaError(datos({ monto: '$1,000' }), [], cuentas), msg)
   assert.equal(metaError(datos({ para: '2026-13' }), [], cuentas), 'El periodo debe ser AAAA-MM (un mes) o AAAA (un año).')
+  // Lo que costó una compra lograda tiene su propio mensaje.
+  assert.equal(
+    metaError(datos({ monto: '9000', logrado: { fecha: '2026-12-10', monto: '0' } }), [], cuentas),
+    'Lo que costó debe ser una cifra mayor que 0, con hasta 2 decimales.',
+  )
 })
 
 test('metaError: hábito con veces sin periodo y veces fuera de rango', () => {
@@ -229,27 +234,27 @@ test('metaError: hábito con veces sin periodo y veces fuera de rango', () => {
 
 test('metaError: medida sin unidad o con objetivo igual al inicial', () => {
   assert.equal(
-    metaError(datos({ tipo: 'medida', inicial: 82, objetivo: 75 }), [], cuentas),
+    metaError(datos({ tipo: 'medida', inicial: 30, objetivo: 23 }), [], cuentas),
     'Escribe la unidad (por ejemplo, kg o km).',
   )
   assert.equal(
-    metaError(datos({ tipo: 'medida', inicial: 82, objetivo: 75, unidad: 'kilogramos demo' }), [], cuentas),
+    metaError(datos({ tipo: 'medida', inicial: 30, objetivo: 23, unidad: 'minutos de demo' }), [], cuentas),
     'La unidad puede tener hasta 12 caracteres.',
   )
   assert.equal(
-    metaError(datos({ tipo: 'medida', inicial: 82, objetivo: 82, unidad: 'kg' }), [], cuentas),
+    metaError(datos({ tipo: 'medida', inicial: 30, objetivo: 30, unidad: 'min' }), [], cuentas),
     'El objetivo debe ser distinto de donde partes.',
   )
-  assert.equal(metaError(datos({ tipo: 'medida', objetivo: 75, unidad: 'kg' }), [], cuentas), 'Escribe de dónde partes.')
+  assert.equal(metaError(datos({ tipo: 'medida', objetivo: 23, unidad: 'min' }), [], cuentas), 'Escribe de dónde partes.')
   assert.equal(
-    metaError(datos({ tipo: 'medida', inicial: 82, unidad: 'kg' }), [], cuentas),
+    metaError(datos({ tipo: 'medida', inicial: 30, unidad: 'min' }), [], cuentas),
     'Escribe a dónde quieres llegar.',
   )
   const rango = 'Los números de una medida van de 0 a 1,000,000, con hasta 2 decimales.'
-  assert.equal(metaError(datos({ tipo: 'medida', inicial: 82.123, objetivo: 75, unidad: 'kg' }), [], cuentas), rango)
-  assert.equal(metaError(datos({ tipo: 'medida', inicial: 1000001, objetivo: 75, unidad: 'kg' }), [], cuentas), rango)
+  assert.equal(metaError(datos({ tipo: 'medida', inicial: 30.123, objetivo: 23, unidad: 'min' }), [], cuentas), rango)
+  assert.equal(metaError(datos({ tipo: 'medida', inicial: 1000001, objetivo: 23, unidad: 'min' }), [], cuentas), rango)
   assert.equal(
-    metaError(datos({ tipo: 'medida', inicial: 82, objetivo: 75, unidad: 'kg', registros: [{ fecha: '2026-12-01', valor: -1 }] }), [], cuentas),
+    metaError(datos({ tipo: 'medida', inicial: 30, objetivo: 23, unidad: 'min', registros: [{ fecha: '2026-12-01', valor: -1 }] }), [], cuentas),
     rango,
   )
 })
@@ -289,19 +294,19 @@ test('metaError: la meta 201 no se puede agregar; editar sí', () => {
 })
 
 test('metaError y duplicada: mismo nombre sin mayúsculas, acentos ni espacios y mismo periodo', () => {
-  const guardada = meta({ id: 'mac', nombre: 'Mac Mini ', para: '2027' })
-  assert.equal(claveMeta('Mac Mini ', '2027'), claveMeta('mac   mini', '2027'))
+  const guardada = meta({ id: 'eq', nombre: 'Equipo Demo ', para: '2027' })
+  assert.equal(claveMeta('Equipo Demo ', '2027'), claveMeta('equipo   demo', '2027'))
   assert.equal(claveMeta('Cámara', undefined), 'camara|algun-dia')
-  assert.equal(duplicada(datos({ nombre: 'mac mini', para: '2027' }), [guardada]), guardada)
+  assert.equal(duplicada(datos({ nombre: 'equipo demo', para: '2027' }), [guardada]), guardada)
   assert.equal(
-    metaError(datos({ nombre: 'mac mini', para: '2027' }), [guardada], cuentas),
-    'Ya tienes la meta «Mac Mini» para el mismo periodo.',
+    metaError(datos({ nombre: 'equipo demo', para: '2027' }), [guardada], cuentas),
+    'Ya tienes la meta «Equipo Demo» para el mismo periodo.',
   )
   // En otro periodo no es duplicado.
-  assert.equal(duplicada(datos({ nombre: 'mac mini', para: '2027-03' }), [guardada]), null)
-  assert.equal(metaError(datos({ nombre: 'mac mini' }), [guardada], cuentas), null)
+  assert.equal(duplicada(datos({ nombre: 'equipo demo', para: '2027-03' }), [guardada]), null)
+  assert.equal(metaError(datos({ nombre: 'equipo demo' }), [guardada], cuentas), null)
   // Editarse a sí misma no es duplicado.
-  assert.equal(duplicada(datos({ nombre: 'MAC MINI', para: '2027' }), [guardada], 'mac'), null)
+  assert.equal(duplicada(datos({ nombre: 'EQUIPO DEMO', para: '2027' }), [guardada], 'eq'), null)
   // Una lograda también cuenta.
   const lograda = meta({ id: 'l', nombre: 'Curso demo', logrado: { fecha: '2026-11-02' } })
   assert.equal(duplicada(datos({ nombre: 'curso demo' }), [lograda]), lograda)
@@ -319,9 +324,9 @@ test('sumarVeces: suma y resta sin bajar de 0', () => {
 })
 
 test('conRegistro: máximo 100, se va el más viejo', () => {
-  let m = meta({ tipo: 'medida', inicial: 82, objetivo: 75, unidad: 'kg' })
-  m = conRegistro(m, { fecha: '2026-01-01', valor: 82 })
-  for (let i = 0; i < 100; i++) m = conRegistro(m, { fecha: '2026-06-' + String((i % 28) + 1).padStart(2, '0'), valor: 80 })
+  let m = meta({ tipo: 'medida', inicial: 30, objetivo: 23, unidad: 'min' })
+  m = conRegistro(m, { fecha: '2026-01-01', valor: 30 })
+  for (let i = 0; i < 100; i++) m = conRegistro(m, { fecha: '2026-06-' + String((i % 28) + 1).padStart(2, '0'), valor: 28 })
   assert.equal(m.registros.length, 100)
   assert.ok(!m.registros.some((r) => r.fecha === '2026-01-01'))
   assert.throws(() => conRegistro(meta({ tipo: 'habito' }), { fecha: '2026-12-01', valor: 1 }))
@@ -514,36 +519,36 @@ test('hábito con veces de un periodo futuro: aún no empieza y sin +1', () => {
 
 // ---------------------------------------------------------------- avance: medida
 
-const peso = (o = {}) => meta({ tipo: 'medida', inicial: 82, objetivo: 75, unidad: 'kg', ...o })
+const tiempo = (o = {}) => meta({ tipo: 'medida', inicial: 30, objetivo: 23, unidad: 'min', ...o })
 
 test('medida al bajar: el último registro por fecha', () => {
-  const m = peso({
+  const m = tiempo({
     registros: [
-      { fecha: '2026-12-10', valor: 78.5 },
-      { fecha: '2026-12-01', valor: 80 },
+      { fecha: '2026-12-10', valor: 26.5 },
+      { fecha: '2026-12-01', valor: 28 },
     ],
   })
   const a = avanceMeta(m, ctx())
   assert.equal(a.estado, 'en-curso')
-  assert.equal(a.texto, 'Vas en 78.5 kg · te faltan 3.5 kg')
+  assert.equal(a.texto, 'Vas en 26.5 min · te faltan 3.5 min')
   assert.equal(a.porcentaje, 50)
 })
 
 test('medida sin registros parte del inicial', () => {
-  const a = avanceMeta(peso(), ctx())
-  assert.equal(a.texto, 'Vas en 82 kg · te faltan 7 kg')
+  const a = avanceMeta(tiempo(), ctx())
+  assert.equal(a.texto, 'Vas en 30 min · te faltan 7 min')
   assert.equal(a.porcentaje, 0)
 })
 
 test('medida: dos registros el mismo día, gana el último agregado', () => {
-  const m = peso({
+  const m = tiempo({
     registros: [
-      { fecha: '2026-12-10', valor: 79 },
-      { fecha: '2026-12-01', valor: 81 },
-      { fecha: '2026-12-10', valor: 78.5 },
+      { fecha: '2026-12-10', valor: 27 },
+      { fecha: '2026-12-01', valor: 29 },
+      { fecha: '2026-12-10', valor: 26.5 },
     ],
   })
-  assert.equal(avanceMeta(m, ctx()).texto, 'Vas en 78.5 kg · te faltan 3.5 kg')
+  assert.equal(avanceMeta(m, ctx()).texto, 'Vas en 26.5 min · te faltan 3.5 min')
 })
 
 test('medida al subir y avance acotado', () => {
@@ -556,27 +561,27 @@ test('medida al subir y avance acotado', () => {
 })
 
 test('medida: alcanzar el objetivo es cumplida con la fecha de ese registro', () => {
-  const m = peso({
+  const m = tiempo({
     para: '2026-12',
     registros: [
-      { fecha: '2026-12-01', valor: 80 },
-      { fecha: '2026-12-12', valor: 74.8 },
+      { fecha: '2026-12-01', valor: 28 },
+      { fecha: '2026-12-12', valor: 22.8 },
     ],
   })
   const a = avanceMeta(m, ctx())
   assert.equal(a.estado, 'cumplida')
-  assert.equal(a.texto, 'Llegaste a 74.8 kg el 12 dic')
+  assert.equal(a.texto, 'Llegaste a 22.8 min el 12 dic')
   assert.equal(a.porcentaje, 100)
   assert.equal(grupoMeta(m, a, HOY), 'logradas')
 })
 
 test('medida vencida sin alcanzar: no se cumplió', () => {
-  const m = peso({ para: '2026-11', registros: [{ fecha: '2026-11-20', valor: 79 }] })
+  const m = tiempo({ para: '2026-11', registros: [{ fecha: '2026-11-20', valor: 27 }] })
   const a = avanceMeta(m, ctx())
   assert.equal(a.estado, 'no-cumplida')
-  assert.equal(a.texto, 'No se cumplió · llegaste a 79 kg')
+  assert.equal(a.texto, 'No se cumplió · llegaste a 27 min')
   // Un registro después del periodo no la cumple.
-  const tarde = peso({ para: '2026-11', registros: [{ fecha: '2026-12-02', valor: 74 }] })
+  const tarde = tiempo({ para: '2026-11', registros: [{ fecha: '2026-12-02', valor: 22 }] })
   assert.equal(avanceMeta(tarde, ctx()).estado, 'no-cumplida')
 })
 
