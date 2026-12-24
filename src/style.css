@@ -4292,6 +4292,12 @@ i.cal-cel {
 .meta-casilla input:disabled {
   cursor: progress;
 }
+/* `input:focus` (más específico que `:focus-visible`) deja solo un halo pálido
+   que no se ve en una casilla: el anillo de foco del teclado va aquí. */
+.meta-casilla input:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
 @media (hover: hover) and (pointer: fine) {
   .meta-casilla:hover {
     background: var(--surface-2);

@@ -2471,6 +2471,56 @@ async function revisarLapiz(page, nombre, que, problemas) {
   if (!ok) problemas.push(`${que}: tras Escape el foco no volvió al lápiz de «${nombre}» (está en «${await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent?.trim().slice(0, 30))}»)`)
 }
 
+// El anillo de foco del teclado en la casilla de `etiqueta` se ve: al menos
+// 2 px y contraste ≥ 3:1 con el fondo de la tarjeta (WCAG 1.4.11). Se llega
+// con Shift+Tab y Tab para que cuente como foco del teclado.
+async function revisarAnilloCasilla(page, etiqueta, que, problemas) {
+  const casilla = page.getByRole('checkbox', { name: etiqueta })
+  await casilla.focus()
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Tab')
+  const r = await casilla.evaluate((el) => {
+    const rgb = (c) => c.match(/[\d.]+/g)?.map(Number) ?? [0, 0, 0]
+    const lum = ([r, g, b]) => {
+      const f = (v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+    }
+    const s = getComputedStyle(el)
+    const fondo = getComputedStyle(el.closest('.meta-tarjeta')).backgroundColor
+    const [a, b] = [lum(rgb(s.outlineColor)), lum(rgb(fondo))].sort((x, y) => y - x)
+    return { enfocada: document.activeElement === el, estilo: s.outlineStyle, ancho: parseFloat(s.outlineWidth), contraste: (a + 0.05) / (b + 0.05) }
+  })
+  if (!r.enfocada) problemas.push(`${que}: con Tab el foco no llega a la casilla «${etiqueta}»`)
+  else if (r.estilo === 'none' || r.ancho < 2 || r.contraste < 3)
+    problemas.push(`${que}: el foco del teclado en la casilla no se ve (${r.estilo} ${r.ancho}px, contraste ${r.contraste.toFixed(2)}:1)`)
+}
+
+// Editar «Viaje demo» y pasarla al otro ámbito: queda en la columna de ese
+// ámbito, a la vista (en celular el selector se pasa a esa columna) y con el
+// foco en su lápiz. Luego la regresa a Personal.
+async function revisarCambioDeAmbito(page, tam, problemas) {
+  for (const [opcion, ambito] of [['Del negocio', 'negocio'], ['Personal', 'personal']]) {
+    await filaMeta(page, 'Viaje demo').getByRole('button', { name: 'Editar «Viaje demo»' }).click()
+    const editar = page.getByRole('dialog', { name: 'Editar meta' })
+    await editar.waitFor({ timeout: 5000 })
+    await editar.locator('select[id$="-ambito"]').selectOption({ label: opcion })
+    await editar.getByRole('button', { name: 'Guardar' }).click()
+    await editar.waitFor({ state: 'hidden', timeout: 5000 })
+    const ok = await page
+      .waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Editar «Viaje demo»', null, { timeout: 3000 })
+      .then(() => true, () => false)
+    if (!ok) problemas.push(`metas: tras pasar «Viaje demo» a ${opcion} el foco no está en su lápiz (está en ${await page.evaluate(() => document.activeElement?.tagName)})`)
+    const fila = filaMeta(page, 'Viaje demo')
+    const col = await fila.evaluate((li) => li.closest('.metas-columna')?.dataset.ambito).catch(() => '')
+    if (col !== ambito) problemas.push(`metas: tras pasar «Viaje demo» a ${opcion} está en la columna «${col}»`)
+    if (!(await fila.isVisible())) problemas.push(`metas: tras pasar «Viaje demo» a ${opcion} no se ve`)
+    if (tam === 'movil') {
+      const pulsado = await page.locator('.metas-selector button[aria-pressed="true"]').textContent()
+      if (!pulsado.startsWith(ambito === 'negocio' ? 'Negocio' : 'Personal')) problemas.push(`metas: tras pasar «Viaje demo» a ${opcion} el selector sigue en «${pulsado}»`)
+    }
+  }
+}
+
 // Vista Metas: dos columnas (Personal a la izquierda, Negocio a la derecha) en
 // escritorio y una a la vez con su selector en celular; en cada columna los
 // grupos en orden, sin metas del otro ámbito. Avance con barra y texto, chips,
@@ -2572,9 +2622,11 @@ async function revisarMetas(page, estado, salida, tema, tam, problemas) {
     }
 
     await sumarUnaVez(page, estado, problemas, 'metas')
+    await revisarAnilloCasilla(page, 'Ya lo compré: Laptop demo', 'metas', problemas)
     // La casilla: a «Logradas» y de regreso, con clic y con Espacio, y el foco en ella.
     await revisarCasilla(page, estado, 'Laptop demo', 'Ya lo compré: Laptop demo', 'meta-laptop-demo', true, 'metas', problemas)
     await revisarLapiz(page, 'Viaje demo', 'metas', problemas)
+    await revisarCambioDeAmbito(page, tam, problemas)
 
     const enfocado = () => page.evaluate(() => ({ texto: document.activeElement?.textContent?.trim() }))
     // «Anotar medida»: el error se liga al campo y Cancelar regresa el foco.
@@ -2665,6 +2717,19 @@ async function revisarMetasInicio(page, estado, salida, tema, tam, problemas) {
     if ((await tarjeta.locator('.meta-tarjeta').count()) !== filas) problemas.push('inicio: palomear una meta cambió cuántas se ven')
     await revisarLapiz(page, 'Letrero demo', 'inicio-metas', problemas)
     await sumarUnaVez(page, estado, problemas, 'inicio-metas')
+    await revisarAnilloCasilla(page, 'Ya lo compré: Letrero demo', 'inicio-metas', problemas)
+    // Pasarla a otro periodo desde su lápiz la saca de la lista: el foco va a «Ver todas».
+    await filaMeta(page, 'Ir al gimnasio demo').getByRole('button', { name: 'Editar «Ir al gimnasio demo»' }).click()
+    const editar = page.getByRole('dialog', { name: 'Editar meta' })
+    await editar.waitFor({ timeout: 5000 })
+    await editar.locator('select[id$="-para"]').selectOption('este-ano')
+    await editar.getByRole('button', { name: 'Guardar' }).click()
+    await editar.waitFor({ state: 'hidden', timeout: 5000 })
+    await tarjeta.getByRole('status').filter({ hasText: 'Ya no es de este mes' }).waitFor({ timeout: 5000 })
+    const aVerTodas = await page
+      .waitForFunction(() => document.activeElement?.textContent?.trim() === 'Ver todas', null, { timeout: 3000 })
+      .then(() => true, () => false)
+    if (!aVerTodas) problemas.push(`inicio-metas: tras pasar una meta a otro periodo el foco está en ${await page.evaluate(() => document.activeElement?.tagName)}, no en «Ver todas»`)
     console.log(`ok ${archivo} (tarjeta de metas)`)
     await page.evaluate(() => window.scrollTo(0, 0))
   } catch (e) {

@@ -569,8 +569,9 @@ export function Metas({ settings }: { settings: Settings }) {
           close={() => cerrar()}
           listo={(m) => {
             setAviso(m ? (typeof dialogo === 'object' ? `Guardé «${m.nombre}».` : `Agregaste la meta «${m.nombre}».`) : 'Eliminé la meta.')
-            // Una meta nueva de la otra columna: en celular se pasa a esa.
-            if (m && typeof dialogo !== 'object') setElegida(m.ambito)
+            // Una meta nueva o editada que quedó en la otra columna: en celular
+            // se pasa a esa (si no, la tarjeta y el foco se irían a la oculta).
+            if (m) setElegida(m.ambito)
             if (m) {
               setDialogo(null)
               foco.pedir(m.id, 'lapiz')
@@ -584,8 +585,10 @@ export function Metas({ settings }: { settings: Settings }) {
 
 // Inicio: «Tus metas de <mes>», hasta 3 metas del mes en curso con la misma
 // tarjeta (casilla, lápiz y el +1 de un hábito con veces, con su chip de
-// ámbito porque aquí no hay columnas) y «Ver todas». Una meta palomeada aquí se
-// queda en su lugar hasta salir de Inicio, para poder desmarcarla. Sin metas
+// ámbito porque aquí no hay columnas) y «Ver todas». Una meta palomeada o
+// editada aquí (aunque el diálogo la marque lograda) se queda en su lugar hasta
+// salir de Inicio, para poder desmarcarla. Si el foco iba a una tarjeta que ya
+// no sale (eliminada, de otro mes o más allá de las 3), va a «Ver todas». Sin metas
 // guardadas, «Agrega tu primera meta» abre el diálogo aquí mismo. Solo carga
 // facturas o avisos si alguna meta del mes los usa.
 export function MetasInicio({ settings, verTodas }: { settings: Settings; verTodas: () => void }) {
@@ -600,7 +603,15 @@ export function MetasInicio({ settings, verTodas }: { settings: Settings; verTod
   const [mantener, setMantener] = useState<ReadonlySet<string>>(() => new Set())
   const foco = useFocoMetas()
   const abridor = useRef<HTMLElement | null>(null)
+  const verTodasRef = useRef<HTMLButtonElement>(null)
   const { items, total } = metasDeInicio(delMes, av.avance, hoy, mantener)
+  const pendiente = foco.id
+  const listada = !!pendiente && items.some((i) => i.meta.id === pendiente)
+  useEffect(() => {
+    if (!pendiente || listada || dialogo) return
+    verTodasRef.current?.focus()
+    foco.listo()
+  }, [pendiente, listada, dialogo, foco])
   const nombreMes = monthLabel(mes).split(' de ')[0]
   const abrir = (d: Meta | 'nueva') => {
     setAviso('')
@@ -612,7 +623,7 @@ export function MetasInicio({ settings, verTodas }: { settings: Settings; verTod
     if (id) foco.pedir(id, 'lapiz')
     else {
       const el = abridor.current
-      requestAnimationFrame(() => (el?.isConnected ? el.focus() : undefined))
+      requestAnimationFrame(() => (el?.isConnected ? el : verTodasRef.current)?.focus())
     }
   }
   return (
@@ -623,7 +634,7 @@ export function MetasInicio({ settings, verTodas }: { settings: Settings; verTod
             <Target size={18} aria-hidden="true" />
             Tus metas de {nombreMes}
           </h2>
-          <button className="text-btn" onClick={verTodas}>
+          <button ref={verTodasRef} className="text-btn" onClick={verTodas}>
             Ver todas
             <ChevronRight size={14} aria-hidden="true" />
           </button>
@@ -695,6 +706,8 @@ export function MetasInicio({ settings, verTodas }: { settings: Settings; verTod
               // Una meta de otro periodo no sale en la tarjeta: se dice dónde está.
               setAviso(`Agregaste la meta «${m.nombre}».` + (m.para === mes ? '' : ' La ves en «Ver todas».'))
             else setAviso(`Guardé «${m.nombre}».` + (m.para === mes ? '' : ' Ya no es de este mes: la ves en «Ver todas».'))
+            // Editada y aún del mes: se queda en la lista aunque ya esté lograda.
+            if (m && m.para === mes && dialogo !== 'nueva') setMantener((s) => new Set(s).add(m.id))
             cerrar(m && m.para === mes ? m.id : undefined)
           }}
         />
