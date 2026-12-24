@@ -66,8 +66,9 @@ const nuevaMeta = (id: string, d: DatosMeta, creada: string): Meta => ({
 
 // Valida `m` como edición de la meta guardada `previa`. Si no cambió su
 // clave (nombre y periodo), un duplicado que ya estaba guardado (dos
-// creaciones simultáneas) no impide guardarla: no es uno nuevo.
-function errorAlEditar(m: Meta, previa: Meta, otras: Meta[], cuentas: Cuenta[]): string | null {
+// creaciones simultáneas) no impide guardarla: no es uno nuevo. La usan
+// `editarMetaCon` y el PATCH de la API para Muse (`server/metas.ts`).
+export function errorAlEditar(m: Meta, previa: Meta, otras: Meta[], cuentas: Cuenta[]): string | null {
   const clave = claveMeta(previa.nombre, previa.para)
   const igual = claveMeta(m.nombre, m.para) === clave
   const lista = [previa, ...otras.filter((o) => o.id !== previa.id && !(igual && claveMeta(o.nombre, o.para) === clave))]

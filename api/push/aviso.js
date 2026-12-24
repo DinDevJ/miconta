@@ -860,9 +860,10 @@ var headers = (env, json2 = false) => ({
   "X-Appwrite-Key": env.key,
   ...json2 ? { "Content-Type": "application/json" } : {}
 });
-var headersJwt = (env, jwt) => ({
+var headersJwt = (env, jwt, json2 = false) => ({
   "X-Appwrite-Project": env.project,
-  "X-Appwrite-JWT": jwt
+  "X-Appwrite-JWT": jwt,
+  ...json2 ? { "Content-Type": "application/json" } : {}
 });
 async function leerJson(res, recurso) {
   if (!res.ok) throw new Error(`No se pudo leer ${recurso} de Appwrite (HTTP ${res.status}).`);

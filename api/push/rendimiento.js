@@ -1113,11 +1113,14 @@ var headers = (env, json2 = false) => ({
   "X-Appwrite-Key": env.key,
   ...json2 ? { "Content-Type": "application/json" } : {}
 });
-var headersJwt = (env, jwt) => ({
+var headersJwt = (env, jwt, json2 = false) => ({
   "X-Appwrite-Project": env.project,
-  "X-Appwrite-JWT": jwt
+  "X-Appwrite-JWT": jwt,
+  ...json2 ? { "Content-Type": "application/json" } : {}
 });
 var consulta = (method, attribute, values) => JSON.stringify({ method, ...attribute ? { attribute } : {}, ...values ? { values } : {} });
+var SinTabla = class extends Error {
+};
 async function leerJson(res, recurso) {
   if (!res.ok) throw new Error(`No se pudo leer ${recurso} de Appwrite (HTTP ${res.status}).`);
   try {
@@ -1148,6 +1151,7 @@ async function filas(env, jwt, tabla, filtros, orden, fetchImpl) {
     params.set("total", "false");
     const url = `${env.endpoint}/tablesdb/${BASE_DATOS}/tables/${tabla}/rows?${params}`;
     const res = await fetchImpl(url, { headers: headersJwt(env, jwt) });
+    if (res.status === 404) throw new SinTabla(`No se pudo leer la tabla ${tabla} de Appwrite (HTTP 404).`);
     const cuerpo = await leerJson(res, `la tabla ${tabla}`);
     const rows = Array.isArray(cuerpo.rows) ? cuerpo.rows : [];
     todas.push(...rows);

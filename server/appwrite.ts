@@ -6,6 +6,8 @@ import type { Receipt } from '../src/api.ts'
 import { readSettings } from '../src/settings.ts'
 import { cleanDetails, type Entry } from '../src/model.ts'
 import { avisoDeFila, filaDelDueno, type Aviso } from '../src/movimientos.ts'
+import { payloadMeta, type Meta } from '../src/metas.ts'
+import { SIN_TABLA_METAS, filasDeMetas } from '../src/metasGuardado.ts'
 import type { Datos } from './panorama.ts'
 
 export type EntornoAppwrite = {
@@ -28,14 +30,19 @@ const headers = (env: EntornoAppwrite, json = false): Record<string, string> => 
 })
 
 // Sin llave: con el JWT Appwrite aplica la seguridad por fila del dueño.
-const headersJwt = (env: EntornoAppwrite, jwt: string): Record<string, string> => ({
+const headersJwt = (env: EntornoAppwrite, jwt: string, json = false): Record<string, string> => ({
   'X-Appwrite-Project': env.project,
   'X-Appwrite-JWT': jwt,
+  ...(json ? { 'Content-Type': 'application/json' } : {}),
 })
 
 // Mismas consultas que serializa el SDK de `appwrite`.
 const consulta = (method: string, attribute?: string, values?: unknown[]) =>
   JSON.stringify({ method, ...(attribute ? { attribute } : {}), ...(values ? { values } : {}) })
+
+// Una tabla que no existe da 404 al listar: `SinTabla` (mismo mensaje que
+// `leerJson`) lo distingue de otro error.
+class SinTabla extends Error {}
 
 async function leerJson(res: Response, recurso: string): Promise<unknown> {
   if (!res.ok) throw new Error(`No se pudo leer ${recurso} de Appwrite (HTTP ${res.status}).`)
@@ -81,6 +88,7 @@ async function filas(
     params.set('total', 'false')
     const url = `${env.endpoint}/tablesdb/${BASE_DATOS}/tables/${tabla}/rows?${params}`
     const res = await fetchImpl(url, { headers: headersJwt(env, jwt) })
+    if (res.status === 404) throw new SinTabla(`No se pudo leer la tabla ${tabla} de Appwrite (HTTP 404).`)
     const cuerpo = (await leerJson(res, `la tabla ${tabla}`)) as { rows?: Fila[] }
     const rows = Array.isArray(cuerpo.rows) ? cuerpo.rows : []
     todas.push(...rows)
@@ -211,4 +219,97 @@ export async function guardarPrefs(
     body: JSON.stringify({ prefs: cambio(actuales) }),
   })
   if (!res.ok) throw new Error(`No se pudieron guardar las preferencias del usuario en Appwrite (HTTP ${res.status}).`)
+}
+
+// ---------------------------------------------------------------- metas
+
+// Las filas de `metas` como el dueño, para la API de Muse (`server/metas.ts`).
+export type FilasMetas = {
+  // Todas sus metas (solo las filas con su permiso de borrar, sin las ilegibles).
+  listar: () => Promise<Meta[]>
+  // La meta `id`; null si no existe o no es suya.
+  leer: (id: string) => Promise<Meta | null>
+  // Crea la fila `m.id` con `creada` y el `payload`, con los permisos del dueño.
+  crear: (m: Meta) => Promise<Meta>
+  // Reescribe solo el `payload` de la fila `m.id`.
+  escribir: (m: Meta) => Promise<Meta>
+  // Borra la meta `id` si es suya; false si no existe o no es suya.
+  borrar: (id: string) => Promise<boolean>
+}
+
+// read, update y delete para el dueño, como `ownerPermissions` en api.ts.
+export const permisosDueno = (userId: string): string[] => [
+  `read("user:${userId}")`,
+  `update("user:${userId}")`,
+  `delete("user:${userId}")`,
+]
+
+// Lee y escribe las filas de `metas` solo con el JWT del dueño (nunca con la
+// llave), creado una vez y solo cuando se usa la primera fila: antes de
+// autenticar no se pide. Los errores dicen el recurso y el estado HTTP, nunca
+// el contenido de una meta.
+export function filasMetas(env: EntornoAppwrite, fetchImpl: FetchImpl = fetch): FilasMetas {
+  let jwt: Promise<string> | null = null
+  const acceso = () => (jwt ??= crearJwt(env, fetchImpl))
+  const base = `${env.endpoint}/tablesdb/${BASE_DATOS}/tables/metas/rows`
+  const urlFila = (id: string) => `${base}/${encodeURIComponent(id)}`
+  const comoMeta = (row: unknown): Meta => {
+    const m = row && typeof row === 'object' ? filasDeMetas([row as Fila], env.userId)[0] : undefined
+    if (!m) throw new Error('Appwrite devolvió una meta ilegible.')
+    return m
+  }
+  const guardada = async (res: Response): Promise<Meta> => {
+    if (!res.ok) throw new Error(`No se pudo guardar la meta en Appwrite (HTTP ${res.status}).`)
+    return comoMeta(await leerJson(res, 'la meta'))
+  }
+  // La fila tal como está, si es del dueño (`filaDelDueno`).
+  const filaPropia = async (id: string): Promise<Fila | null> => {
+    const res = await fetchImpl(urlFila(id), { headers: headersJwt(env, await acceso()) })
+    if (res.status === 404) return null
+    const row = await leerJson(res, 'la meta')
+    if (!row || typeof row !== 'object' || typeof (row as Fila).$id !== 'string') return null
+    return filaDelDueno(row as Fila, env.userId) ? (row as Fila) : null
+  }
+  return {
+    listar: async () => {
+      try {
+        const rows = await filas(env, await acceso(), 'metas', [], consulta('orderAsc', '$id'), fetchImpl)
+        return filasDeMetas(rows, env.userId)
+      } catch (err) {
+        if (err instanceof SinTabla) throw new Error(SIN_TABLA_METAS)
+        throw err
+      }
+    },
+    leer: async (id) => {
+      const row = await filaPropia(id)
+      return row ? (filasDeMetas([row], env.userId)[0] ?? null) : null
+    },
+    crear: async (m) => {
+      const res = await fetchImpl(base, {
+        method: 'POST',
+        headers: headersJwt(env, await acceso(), true),
+        body: JSON.stringify({
+          rowId: m.id,
+          data: { creada: m.creada, payload: payloadMeta(m) },
+          permissions: permisosDueno(env.userId),
+        }),
+      })
+      return guardada(res)
+    },
+    escribir: async (m) => {
+      const res = await fetchImpl(urlFila(m.id), {
+        method: 'PATCH',
+        headers: headersJwt(env, await acceso(), true),
+        body: JSON.stringify({ data: { payload: payloadMeta(m) } }),
+      })
+      return guardada(res)
+    },
+    borrar: async (id) => {
+      if (!(await filaPropia(id))) return false
+      const res = await fetchImpl(urlFila(id), { method: 'DELETE', headers: headersJwt(env, await acceso()) })
+      if (res.status === 404) return false
+      if (!res.ok) throw new Error(`No se pudo borrar la meta en Appwrite (HTTP ${res.status}).`)
+      return true
+    },
+  }
 }
