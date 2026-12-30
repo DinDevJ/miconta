@@ -6,6 +6,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { manejarMcp } from '../server/mcp.ts'
 import { HERRAMIENTAS, ejecutarHerramienta } from '../server/consejero.ts'
+import { consultarMetas, HERRAMIENTA_METAS } from '../server/metasConsulta.ts'
+import { SIN_TABLA_METAS } from '../src/metasGuardado.ts'
 import { readSettings } from '../src/settings.ts'
 import { GET, POST } from '../api-src/mcp.ts'
 
@@ -28,15 +30,20 @@ const datos = {
   ],
   hoy: '2026-12-16',
 }
+const METAS = [
+  { id: 'm1', nombre: 'Correr demo', tipo: 'habito', ambito: 'personal', para: '2026-12', veces: 4, hechas: 1, creada: '2026-12-01T12:00:00.000Z' },
+  { id: 'm2', nombre: 'Equipo demo', tipo: 'compra', ambito: 'negocio', para: '2026', monto: '9000.00', creada: '2026-12-01T12:00:00.000Z' },
+]
 
 // Monta el manejador web (Request → Response) en un servidor HTTP local.
 async function montar(extra = {}) {
-  const registro = { prefs: 0, cargas: [] }
+  const registro = { prefs: 0, cargas: [], metas: 0 }
   const deps = {
     userId: USUARIO,
     hoy: '2026-12-16',
     leerPrefs: async () => { registro.prefs++; return PREFS },
     cargarDatos: async (desde, hasta, hoy) => { registro.cargas.push([desde, hasta, hoy]); return datos },
+    leerMetas: async () => { registro.metas++; return METAS },
     ...extra,
   }
   const servidor = http.createServer(async (req, res) => {
@@ -137,14 +144,14 @@ test('si no se pueden leer las preferencias responde 502 sin detalles', async ()
   }
 })
 
-test('token válido: listTools da las 4 herramientas de solo lectura con el mismo inputSchema', async () => {
+test('token válido: listTools da las 5 herramientas de solo lectura con el mismo inputSchema', async () => {
   const s = await montar()
   try {
     const cliente = await conectar(s.url, TOKEN)
     assert.equal(cliente.getServerVersion().name, 'miconta')
     const { tools } = await cliente.listTools()
-    assert.deepEqual(tools.map((t) => t.name), ['panorama', 'movimientos', 'facturas', 'comparar'])
-    for (const h of HERRAMIENTAS) {
+    assert.deepEqual(tools.map((t) => t.name), ['panorama', 'movimientos', 'facturas', 'comparar', 'metas'])
+    for (const h of [...HERRAMIENTAS, HERRAMIENTA_METAS]) {
       const t = tools.find((x) => x.name === h.name)
       assert.equal(t.description, h.description)
       assert.deepEqual(t.inputSchema, h.input_schema)
@@ -152,8 +159,59 @@ test('token válido: listTools da las 4 herramientas de solo lectura con el mism
     }
     await cliente.close()
     assert.equal(s.registro.cargas.length, 0)
+    assert.equal(s.registro.metas, 0)
   } finally {
     await s.cerrar()
+  }
+})
+
+test('callTool metas: las metas con su avance, con la ventana de avisos de Finanzas', async () => {
+  const s = await montar()
+  try {
+    const cliente = await conectar(s.url, TOKEN)
+    const r = await cliente.callTool({ name: 'metas', arguments: { ambito: 'personal' } })
+    assert.ok(!r.isError)
+    const salida = JSON.parse(r.content[0].text)
+    assert.deepEqual(salida, JSON.parse(JSON.stringify(consultarMetas(METAS, datos, { ambito: 'personal' }))))
+    assert.equal(salida.cuantas, 1)
+    assert.equal(salida.grupos[0].metas[0].avance, 'Vas 1 de 4')
+    assert.equal(s.registro.metas, 1)
+    const [desde, hasta, hoy] = s.registro.cargas.at(-1)
+    assert.ok(desde <= '2025-12')
+    assert.deepEqual([hasta, hoy], ['2026-12', '2026-12-16'])
+    const malo = await cliente.callTool({ name: 'metas', arguments: { ambito: 'otro' } })
+    assert.equal(malo.isError, true)
+    assert.deepEqual(JSON.parse(malo.content[0].text), { error: 'Ámbito inválido' })
+    await cliente.close()
+  } finally {
+    await s.cerrar()
+  }
+})
+
+test('callTool metas: sin la tabla dice qué falta; otro error, sin detalles', async () => {
+  const sinTabla = await montar({ leerMetas: async () => { throw new Error(SIN_TABLA_METAS) } })
+  const errores = console.error
+  console.error = () => {}
+  try {
+    const cliente = await conectar(sinTabla.url, TOKEN)
+    const r = await cliente.callTool({ name: 'metas', arguments: {} })
+    assert.equal(r.isError, true)
+    assert.deepEqual(JSON.parse(r.content[0].text), { error: SIN_TABLA_METAS })
+    await cliente.close()
+  } finally {
+    await sinTabla.cerrar()
+  }
+  const roto = await montar({ leerMetas: async () => { throw new Error('llave-secreta-filtrada') } })
+  try {
+    const cliente = await conectar(roto.url, TOKEN)
+    const r = await cliente.callTool({ name: 'metas', arguments: {} })
+    assert.equal(r.isError, true)
+    assert.match(r.content[0].text, /No se pudieron leer tus metas/)
+    assert.ok(!r.content[0].text.includes('llave-secreta-filtrada'))
+    await cliente.close()
+  } finally {
+    console.error = errores
+    await roto.cerrar()
   }
 })
 

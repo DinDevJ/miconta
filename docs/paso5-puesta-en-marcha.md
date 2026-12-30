@@ -124,7 +124,7 @@ Sobres (limitación de esta versión): cada sobre muestra lo que debió ir segú
 ## 7. Conector en claude.ai
 
 1. En miconta, Configuración › Consejero (Claude), genera el token del conector: `<TU_TOKEN_MCP>`.
-2. En claude.ai, Settings › Connectors › Add custom connector: URL `https://miconta.danaus.dev/api/mcp` y autenticación por encabezado estático `Authorization: Bearer <TU_TOKEN_MCP>`. Son 4 herramientas de solo lectura.
+2. En claude.ai, Settings › Connectors › Add custom connector: URL `https://miconta.danaus.dev/api/mcp` y autenticación por encabezado estático `Authorization: Bearer <TU_TOKEN_MCP>`. Son 5 herramientas de solo lectura: `panorama`, `movimientos`, `facturas`, `comparar` y `metas` (tus metas con su avance, como en la vista Metas). Para conectar tu propio asistente por la API de Claude, ver [mcp-asistente-propio.md](mcp-asistente-propio.md).
 
 El conector solo acepta el token en ese encabezado (no en la URL). Que claude.ai lo mande así sale de su documentación; no está verificado con miconta. Si el conector responde 401 o no te deja poner el encabezado, el conector no funcionará: usa el consejero por Telegram y avísale a Claude para buscar otra vía.
 

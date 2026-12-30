@@ -255,7 +255,7 @@ curl -sS -H "Authorization: Bearer $CRON_SECRET" https://miconta.danaus.dev/api/
 
 1. En miconta, Configuración › **«Consejero (Claude)»** › **«Generar token»** › **«Copiar»** (se muestra una sola vez).
 2. En claude.ai: Configuración › Conectores › Agregar conector personalizado. URL `https://miconta.danaus.dev/api/mcp`, autenticación «Authorization: Bearer» con el token. *(No verificado que claude.ai mande ese encabezado; si no te deja ponerlo o da 401, usa Telegram y avísame.)*
-3. Pídele a Claude: «Dame el panorama de este mes». Tiene 4 herramientas de solo lectura.
+3. Pídele a Claude: «Dame el panorama de este mes». Tiene 5 herramientas de solo lectura (`panorama`, `movimientos`, `facturas`, `comparar` y `metas`).
 
 Prueba opcional en la terminal:
 

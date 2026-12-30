@@ -1,5 +1,6 @@
-// Conector MCP de solo lectura para claude.ai: las mismas herramientas del
-// consejero, servidas por Streamable HTTP sin estado y con respuestas JSON.
+// Conector MCP de solo lectura para claude.ai (o cualquier cliente MCP): las
+// herramientas del consejero más `metas`, servidas por Streamable HTTP sin
+// estado y con respuestas JSON.
 // Cada petición crea su propio servidor y transporte (nada se comparte).
 import { createHash } from 'node:crypto'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
@@ -10,9 +11,12 @@ import {
   type CallToolResult,
   type Tool,
 } from '@modelcontextprotocol/sdk/types.js'
+import { SIN_TABLA_METAS } from '../src/metasGuardado.ts'
 import { readSettings } from '../src/settings.ts'
 import { ventanaAvisos } from './alertas.ts'
 import { HERRAMIENTAS, ejecutarHerramienta } from './consejero.ts'
+import type { Meta } from '../src/metas.ts'
+import { consultarMetas, HERRAMIENTA_METAS, ventanaMetas } from './metasConsulta.ts'
 import type { Datos } from './panorama.ts'
 import { secretoIgual } from './telegram.ts'
 
@@ -21,6 +25,8 @@ export type DepsMcp = {
   hoy: string
   leerPrefs: () => Promise<unknown>
   cargarDatos: (desde: string, hasta: string, hoy: string) => Promise<Datos>
+  // Todas las metas del dueño (solo lectura).
+  leerMetas: () => Promise<Meta[]>
 }
 
 const json = (cuerpo: unknown, status: number, headers: Record<string, string> = {}) =>
@@ -39,7 +45,7 @@ function secretoDe(req: Request, userId: string): string | null {
   return token.startsWith(prefijo) && token.length > prefijo.length ? token.slice(prefijo.length) : null
 }
 
-const HERRAMIENTAS_MCP: Tool[] = HERRAMIENTAS.map((h) => ({
+const HERRAMIENTAS_MCP: Tool[] = [...HERRAMIENTAS, HERRAMIENTA_METAS].map((h) => ({
   name: h.name,
   description: h.description,
   inputSchema: h.input_schema as Tool['inputSchema'],
@@ -63,12 +69,32 @@ const texto = (valor: unknown, isError = false): CallToolResult => ({
   ...(isError ? { isError: true } : {}),
 })
 
+// Las metas con su avance: los mismos avisos que Finanzas (para el saldo de
+// los apartados) y todas las facturas (para las ganancias). Sin la tabla
+// `metas` se dice qué falta; cualquier otro error, sin detalles.
+async function herramientaMetas(args: Record<string, unknown>, deps: DepsMcp): Promise<CallToolResult> {
+  let metas: Meta[]
+  let datos: Datos
+  try {
+    const { desde, hasta } = ventanaMetas(deps.hoy)
+    ;[metas, datos] = await Promise.all([deps.leerMetas(), deps.cargarDatos(desde, hasta, deps.hoy)])
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : ''
+    if (msg === SIN_TABLA_METAS) return texto({ error: SIN_TABLA_METAS }, true)
+    console.error('MCP:', msg || 'error desconocido')
+    return texto({ error: 'No se pudieron leer tus metas de miconta; intenta de nuevo.' }, true)
+  }
+  const salida = consultarMetas(metas, datos, args)
+  return texto(salida, 'error' in salida)
+}
+
 function servidor(deps: DepsMcp): Server {
   const s = new Server({ name: 'miconta', version: '1.0.0' }, { capabilities: { tools: {} } })
   s.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: HERRAMIENTAS_MCP }))
   s.setRequestHandler(CallToolRequestSchema, async ({ params }): Promise<CallToolResult> => {
     if (!HERRAMIENTAS_MCP.some((h) => h.name === params.name)) return texto({ error: 'Herramienta desconocida' }, true)
     const args = params.arguments ?? {}
+    if (params.name === HERRAMIENTA_METAS.name) return herramientaMetas(args, deps)
     let datos: Datos
     try {
       const { desde, hasta } = ventana(args, deps.hoy)
