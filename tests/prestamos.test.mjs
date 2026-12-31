@@ -267,6 +267,13 @@ test('direccionAviso: sentido del lector, si no por tipo; manual y cajita no', (
   assert.equal(direccionAviso(mov({ tipo: 'ignorado', clase: 'cajita', sentido: 'sale' })), null)
 })
 
+test('direccionAviso: una compra con tarjeta de crédito no se liga; con débito sí', () => {
+  assert.equal(direccionAviso(mov({ tipo: 'gasto', medio: 'tarjeta', clase: 'compra' })), null)
+  assert.equal(direccionAviso(mov({ tipo: 'gasto', medio: 'tarjeta', clase: 'compra', terminacion: '1234' })), null)
+  assert.equal(direccionAviso(mov({ tipo: 'gasto', medio: 'tarjeta', clase: 'compra', debito: true, sentido: 'sale' })), 'sale')
+  assert.equal(direccionAviso(mov({ tipo: 'gasto', medio: 'cuenta', clase: 'transferencia', sentido: 'sale' })), 'sale')
+})
+
 test('ligarEntrega pone el aviso como la salida del préstamo', () => {
   const p = ligarEntrega(base, 'a9')
   assert.equal(p.salidaId, 'a9')

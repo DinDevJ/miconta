@@ -301,9 +301,11 @@ export function payloadPrestamo(p: Prestamo | DatosPrestamo): string {
 // Hacia dónde movió el dinero un aviso, para ligarlo a un préstamo: una salida
 // puede ser la entrega y una entrada, un pago. El `sentido` del lector manda; si
 // no lo trae, un gasto sale y un ingreso entra. Sin monto, un gasto anotado a
-// mano o un aviso de cajita no se ligan (null).
+// mano, un aviso de cajita o una compra con tarjeta de crédito no se ligan
+// (null): el dinero del préstamo sale de una cuenta, nunca de una tarjeta.
 export function direccionAviso(m: Movimiento): 'sale' | 'entra' | null {
   if (m.monto === null || m.monto <= 0n || m.manual || m.clase === 'cajita') return null
+  if (m.medio === 'tarjeta' && !m.debito) return null
   if (m.sentido) return m.sentido
   if (m.tipo === 'gasto') return 'sale'
   if (m.tipo === 'ingreso') return 'entra'
