@@ -2499,7 +2499,9 @@ async function revisarCasilla(page, estado, nombre, etiqueta, idFila, grupos, qu
 }
 
 // «Te deben» en Finanzas: la tarjeta de «Préstamo demo» (te deben, avance y
-// próximo pago), «Te deben» aparte en el panel de la deuda, y «Ver tabla» con
+// próximo pago, sin atraso), la de «Préstamo atrasado demo» con el chip
+// «Atrasado» (≥ 12 px y contraste), «Te deben» de los dos aparte en el panel
+// de la deuda, y «Ver tabla» con
 // la tabla del papel: marcar el pago 2 con Espacio guarda 2 pagos y el foco se
 // queda en la casilla; desmarcarlo regresa a 1. Sin atributo style, chips
 // ≥ 12 px (si hay) y contraste ≥ 4.5:1 en la tarjeta. Capturas
@@ -2516,9 +2518,18 @@ async function revisarPrestamos(page, estado, salida, tema, tam, problemas) {
       if (!texto.includes(t)) problemas.push(`${que}: la tarjeta no dice «${t}»: ${texto.slice(0, 200)}`)
     if (/Atrasado|Liquidado/.test(texto)) problemas.push(`${que}: la tarjeta al corriente lleva chip de atraso o liquidado: ${texto.slice(0, 200)}`)
     if ((await tarjeta.locator('progress').getAttribute('value')) !== '16') problemas.push(`${que}: la barra de avance no va en 16`)
+    // «Préstamo atrasado demo»: un pago vencido sin marcar lleva el chip «Atrasado» (sin «N pagos atrasados»).
+    const atrasado = seccion.locator('.prestamo-tarjeta').filter({ hasText: 'Préstamo atrasado demo' })
+    const textoAtrasado = (await atrasado.innerText()).replace(/\s+/g, ' ')
+    if ((await atrasado.locator('.chip.bad', { hasText: 'Atrasado' }).count()) !== 1)
+      problemas.push(`${que}: «Préstamo atrasado demo» no lleva el chip «Atrasado»: ${textoAtrasado.slice(0, 200)}`)
+    if (/pagos atrasados|Liquidado/.test(textoAtrasado)) problemas.push(`${que}: «Préstamo atrasado demo» con un solo pago vencido dice otra cosa: ${textoAtrasado.slice(0, 200)}`)
+    if (!textoAtrasado.includes('Te deben $1,000.00 MXN')) problemas.push(`${que}: «Préstamo atrasado demo» no dice «Te deben $1,000.00 MXN»: ${textoAtrasado.slice(0, 200)}`)
+    // El panel de la deuda suma lo que te deben de los dos préstamos.
     const panel = (await page.locator('section[aria-labelledby="fin-debo"] .debo-panel').innerText().catch(() => '')).replace(/\s+/g, ' ')
-    if (!/Te deben \$8,627\.43 MXN/.test(panel)) problemas.push(`${que}: el panel de la deuda no muestra «Te deben $8,627.43 MXN» aparte: ${panel}`)
-    await revisarChipsYEstilos(page, 'section[aria-labelledby="fin-prestamos"]', que, problemas, { conChips: false })
+    if (!/Te deben \$9,627\.43 MXN/.test(panel)) problemas.push(`${que}: el panel de la deuda no muestra «Te deben $9,627.43 MXN» aparte: ${panel}`)
+    // Chips ≥ 12 px (hay al menos el de «Atrasado») y contraste ≥ 4.5:1 en las tarjetas, chip incluido.
+    await revisarChipsYEstilos(page, 'section[aria-labelledby="fin-prestamos"]', que, problemas)
     await revisarContraste(page, 'section[aria-labelledby="fin-prestamos"]', que, problemas, '.prestamo-tarjeta')
     await seccion.scrollIntoViewIfNeeded()
     await page.waitForTimeout(200)

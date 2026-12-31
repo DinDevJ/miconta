@@ -425,15 +425,22 @@ export function metas(hoy = new Date()) {
 }
 
 // Préstamos (tabla `prestamos`), con los permisos del dueño (`filaDelDueno`).
-// Uno genérico: $10,000 al 12% a 6 meses, pago el último día de cada mes,
+// «Préstamo demo»: $10,000 al 12% a 6 meses, pago el último día de cada mes,
 // el primero el mes pasado (ya marcado) y el segundo a fin de este mes, así
-// «Te deben» y el calendario tienen algo que mostrar sin atrasos. Nada del
-// dueño real: ni nombres ni sus montos o condiciones.
+// «Te deben» y el calendario tienen algo que mostrar sin atrasos.
+// «Préstamo atrasado demo»: $2,000 sin intereses en 2 pagos, el último día de
+// hace dos meses (marcado) y del mes pasado (sin marcar): un solo pago vencido,
+// para el chip «Atrasado», y ninguno de hoy en adelante (no cambia el
+// calendario). Nada del dueño real: ni nombres ni sus montos o condiciones.
 export function prestamos(hoy = new Date()) {
   const [antes, anterior] = mesesRecientes(3, hoy)
-  const [a, m] = anterior.split('-').map(Number)
-  const finAnterior = `${anterior}-${pad(new Date(Date.UTC(a, m, 0)).getUTCDate())}`
+  const finDe = (mes) => {
+    const [a, m] = mes.split('-').map(Number)
+    return `${mes}-${pad(new Date(Date.UTC(a, m, 0)).getUTCDate())}`
+  }
+  const finAnterior = finDe(anterior)
   const creada = `${antes}-15T12:00:00.000Z`
+  const creadaAtrasado = `${antes}-16T12:00:00.000Z`
   return [
     {
       $id: 'prestamo-demo',
@@ -450,6 +457,23 @@ export function prestamos(hoy = new Date()) {
         dia: 'ultimo',
         primerPago: anterior,
         pagos: [{ no: 1, fecha: finAnterior, monto: '1725.48' }],
+      }),
+    },
+    {
+      $id: 'prestamo-atrasado-demo',
+      $permissions: permisosDueno,
+      $createdAt: creadaAtrasado,
+      $updatedAt: creadaAtrasado,
+      creada: creadaAtrasado,
+      payload: JSON.stringify({
+        persona: 'Préstamo atrasado demo',
+        monto: '2000',
+        entregado: `${antes}-01`,
+        tasa: '0',
+        meses: 2,
+        dia: 'ultimo',
+        primerPago: antes,
+        pagos: [{ no: 1, fecha: finDe(antes), monto: '1000' }],
       }),
     },
   ]
