@@ -2,11 +2,17 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   conPagoMarcado,
+  desligarAviso,
   diferenciaPago,
+  direccionAviso,
   estadoPrestamo,
   fechaDelPago,
+  ligarEntrega,
+  ligarPago,
   payloadPrestamo,
+  prestamoDelAviso,
   prestamoError,
+  primerPagoSinMarcar,
   readPrestamo,
   sinPagoMarcado,
   tablaPagos,
@@ -237,4 +243,78 @@ test('payloadPrestamo guarda el monto normalizado y la fila se vuelve a leer', (
   assert.equal(json.monto, '10000.50')
   assert.equal('cuentaId' in json, false)
   assert.equal(readPrestamo({ $id: 'x', payload: payloadPrestamo(d) }).monto, '10000.50')
+})
+
+// ---------------------------------------------------------------- avisos ligados
+
+const base = { ...demo, id: 'p', persona: 'Préstamo demo', entregado: '2026-12-15', creada: '', pagos: [] }
+const mov = (extra) => ({
+  id: 'a1', fecha: '2027-01-30', banco: 'BBVA', tipo: 'ingreso', monto: units('1725.48'), comercio: '', terminacion: '',
+  categoria: '', origen: 'lector', texto: '', nota: '', ...extra,
+})
+
+test('direccionAviso: sentido del lector, si no por tipo; manual y cajita no', () => {
+  assert.equal(direccionAviso(mov({ tipo: 'traspaso', sentido: 'sale' })), 'sale')
+  assert.equal(direccionAviso(mov({ tipo: 'gasto', sentido: 'entra' })), 'entra')
+  assert.equal(direccionAviso(mov({ tipo: 'gasto' })), 'sale')
+  assert.equal(direccionAviso(mov({ tipo: 'ingreso' })), 'entra')
+  assert.equal(direccionAviso(mov({ tipo: 'traspaso' })), null)
+  assert.equal(direccionAviso(mov({ tipo: 'revisar' })), null)
+  assert.equal(direccionAviso(mov({ tipo: 'ingreso', monto: null })), null)
+  assert.equal(direccionAviso(mov({ tipo: 'ingreso', monto: 0n })), null)
+  assert.equal(direccionAviso(mov({ tipo: 'gasto', manual: true, cuentaId: 'c' })), null)
+  assert.equal(direccionAviso(mov({ tipo: 'cajita', clase: 'cajita', direccion: 'entrada' })), null)
+  assert.equal(direccionAviso(mov({ tipo: 'ignorado', clase: 'cajita', sentido: 'sale' })), null)
+})
+
+test('ligarEntrega pone el aviso como la salida del préstamo', () => {
+  const p = ligarEntrega(base, 'a9')
+  assert.equal(p.salidaId, 'a9')
+  assert.deepEqual(p.pagos, [])
+  assert.equal(base.salidaId, undefined)
+})
+
+test('ligarPago marca el pago con la fecha y el monto del aviso', () => {
+  const p = ligarPago(base, 1, mov({}), 'a1')
+  assert.deepEqual(p.pagos, [{ no: 1, fecha: '2027-01-30', monto: '1725.48', movimientoId: 'a1' }])
+  // Un monto distinto queda tal cual (la fila dice lo que falta) y con centavos exactos.
+  const q = ligarPago(p, 2, mov({ id: 'a2', fecha: '2027-03-02', monto: units('1000.5') }), 'a2')
+  assert.deepEqual(q.pagos.map((x) => [x.no, x.monto, x.movimientoId]), [[1, '1725.48', 'a1'], [2, '1000.50', 'a2']])
+  assert.equal(diferenciaPago(tablaPagos(q)[1], q.pagos[1]), 'Pagaron $1,000.50 MXN; faltan $724.98 MXN')
+  // El mismo aviso no queda en dos pagos: ligarlo a otro mueve la marca.
+  const r = ligarPago(q, 3, mov({ id: 'a2', fecha: '2027-03-02', monto: units('1000.5') }), 'a2')
+  assert.deepEqual(r.pagos.map((x) => [x.no, x.movimientoId]), [[1, 'a1'], [3, 'a2']])
+  // Sin monto o con un número fuera del plazo no cambia nada.
+  assert.equal(ligarPago(base, 1, mov({ monto: null }), 'a1'), base)
+  assert.equal(ligarPago(base, 7, mov({}), 'a1'), base)
+})
+
+test('desligarAviso quita la entrega o el pago ligado y nada más', () => {
+  let p = ligarEntrega(base, 's1')
+  p = conPagoMarcado(p, { no: 1, fecha: '2027-01-31', monto: '1725.48' })
+  p = ligarPago(p, 2, mov({ id: 'a2' }), 'a2')
+  const sinPago = desligarAviso(p, 'a2')
+  assert.equal(sinPago.salidaId, 's1')
+  assert.deepEqual(sinPago.pagos.map((x) => x.no), [1])
+  const sinSalida = desligarAviso(p, 's1')
+  assert.equal('salidaId' in sinSalida, false)
+  assert.deepEqual(sinSalida.pagos.map((x) => x.no), [1, 2])
+  assert.deepEqual(desligarAviso(p, 'otro'), p)
+})
+
+test('primerPagoSinMarcar salta los marcados y da null si están todos', () => {
+  assert.equal(primerPagoSinMarcar(base), 1)
+  let p = conPagoMarcado(base, { no: 1, fecha: '2027-01-31', monto: '1725.48' })
+  p = conPagoMarcado(p, { no: 3, fecha: '2027-03-31', monto: '1725.48' })
+  assert.equal(primerPagoSinMarcar(p), 2)
+  const todos = [1, 2, 3, 4, 5, 6].reduce((q, no) => conPagoMarcado(q, { no, fecha: '2027-07-01', monto: '1' }), base)
+  assert.equal(primerPagoSinMarcar(todos), null)
+})
+
+test('prestamoDelAviso encuentra el préstamo que ya tiene el aviso', () => {
+  const otro = { ...base, id: 'q', persona: 'Otro demo' }
+  const p = ligarPago(ligarEntrega(base, 's1'), 2, mov({ id: 'a2' }), 'a2')
+  assert.deepEqual(prestamoDelAviso([otro, p], 's1'), { prestamo: p, tipo: 'entrega' })
+  assert.deepEqual(prestamoDelAviso([otro, p], 'a2'), { prestamo: p, tipo: 'pago', no: 2 })
+  assert.equal(prestamoDelAviso([otro, p], 'a9'), null)
 })

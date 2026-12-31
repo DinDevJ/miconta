@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, PenLine, Smartphone, Trash2 } from 'lucide-react'
-import { borrarMovimiento, corregirMovimiento, saveReglas } from './api'
+import { borrarMovimiento, corregirMovimiento, marcarAvisoPrestamo, saveReglas } from './api'
 import { fullDate } from './inicio'
 import { Modal } from './ImportDialog'
-import { message, money, monthLabel, today } from './model'
+import { message, money, monthLabel, today, units } from './model'
 import {
   CATEGORIAS,
   correccionDe,
   enMexico,
   esManual,
   filtrarMovimientos,
+  marcaPrestamoValida,
   normalizarTexto,
   reglaError,
   TIPOS_ELEGIBLES,
@@ -33,6 +34,21 @@ import { bancoDeFuente, cuentaDelMovimiento, pagosDeTarjeta } from './tarjetas'
 import { InsigniaBanco } from './InsigniaBanco'
 import { abiertaAlSoltar, clicTrasDeslizar, decidirGesto, esTactil, posicion, sePuedeDeslizar } from './deslizar'
 import { useMovimientos } from './useMovimientos'
+import {
+  desligarAviso,
+  direccionAviso,
+  ligarEntrega,
+  ligarPago,
+  prestamoDelAviso,
+  primerPagoSinMarcar,
+  tablaPagos,
+  type Prestamo,
+} from './prestamos'
+import { PrestamoBorrado } from './prestamosGuardado'
+import { quitarMarcaAviso } from './Prestamos'
+import type { GuardadoPrestamo } from './usePrestamos'
+
+type GuardarPrestamo = (g: GuardadoPrestamo) => Promise<Prestamo | null>
 
 const FILTROS: [FiltroMov, string][] = [
   ['todos', 'Todos'],
@@ -132,6 +148,205 @@ function FormularioAMeses({ m, cuentas, volver }: { m: Movimiento; cuentas: Cuen
   )
 }
 
+// «¿Es de un préstamo?» en el detalle de un aviso: una salida se liga como la
+// entrega del préstamo y una entrada como uno de sus pagos (por defecto el
+// primero sin marcar, con la fecha y el monto del aviso). Primero se guarda el
+// préstamo y luego la marca del aviso (`payload.prestamo`), que lo vuelve
+// traspaso; si la marca falla, el préstamo ya lo tiene y aquí se reintenta.
+// Desligar quita las dos marcas; si el préstamo ya no existe, solo la del aviso.
+function PrestamoDelAviso({
+  m,
+  aviso,
+  prestamos,
+  guardar,
+  cambio,
+  ocupado,
+  bloqueado,
+}: {
+  m: Movimiento
+  aviso: Aviso
+  prestamos: Prestamo[]
+  guardar: GuardarPrestamo
+  cambio: () => void
+  ocupado: (v: boolean) => void
+  bloqueado: boolean
+}) {
+  const marca = marcaPrestamoValida(aviso.payload.prestamo)
+  const enPrestamo = prestamoDelAviso(prestamos, aviso.id)
+  const direccion = direccionAviso(m)
+  const [elegido, setElegido] = useState(prestamos[0]?.id ?? ''),
+    [pago, setPago] = useState<number | null>(null),
+    [error, setError] = useState(''),
+    // El préstamo ya lo tiene, pero no se pudo marcar el aviso.
+    [faltaMarca, setFaltaMarca] = useState('')
+  const prestamo = prestamos.find((p) => p.id === elegido) ?? prestamos[0]
+  const filas = prestamo ? tablaPagos(prestamo) : []
+  const sinMarcar = prestamo ? filas.filter((f) => !prestamo.pagos.some((x) => x.no === f.no)) : []
+  const no = pago !== null && sinMarcar.some((f) => f.no === pago) ? pago : prestamo ? primerPagoSinMarcar(prestamo) : null
+
+  async function correr(f: () => Promise<void>) {
+    ocupado(true)
+    setError('')
+    try {
+      await f()
+    } catch (err) {
+      setError(message(err))
+    } finally {
+      ocupado(false)
+    }
+  }
+  // La marca del aviso, después de guardar el préstamo.
+  async function marcar(p: Prestamo, tipo: 'entrega' | 'pago') {
+    try {
+      await marcarAvisoPrestamo(aviso.id, { prestamoId: p.id, persona: p.persona, tipo })
+    } catch (err) {
+      setFaltaMarca(`Se marcó en el préstamo, pero no pude marcar el aviso: ${message(err)}`)
+      return
+    }
+    cambio()
+  }
+  const ligar = () =>
+    correr(async () => {
+      if (!prestamo || !direccion) return
+      const entrega = direccion === 'sale'
+      if (!entrega && no === null) return
+      // Una entrega ligada antes a otro aviso: ese aviso deja de ser del préstamo.
+      if (entrega && prestamo.salidaId && prestamo.salidaId !== aviso.id) await quitarMarcaAviso(prestamo.salidaId)
+      const r = await guardar({
+        tipo: 'editar',
+        id: prestamo.id,
+        cambio: (p) => {
+          if (entrega) return ligarEntrega(p, aviso.id)
+          // Otra sesión marcó ese pago mientras tanto: no se pisa.
+          if (p.pagos.some((x) => x.no === no && x.movimientoId !== aviso.id))
+            throw new Error(`El pago ${no} ya está marcado; elige otro.`)
+          return ligarPago(p, no!, m, aviso.id)
+        },
+      })
+      await marcar(r ?? prestamo, entrega ? 'entrega' : 'pago')
+    })
+  const reintentar = (p: Prestamo, tipo: 'entrega' | 'pago') =>
+    correr(async () => {
+      setFaltaMarca('')
+      await marcar(p, tipo)
+    })
+  const desligar = (prestamoId: string | null) =>
+    correr(async () => {
+      if (prestamoId) {
+        try {
+          await guardar({ tipo: 'editar', id: prestamoId, cambio: (p) => desligarAviso(p, aviso.id) })
+        } catch (err) {
+          // Borrado en otra sesión: solo queda quitar la marca del aviso.
+          if (!(err instanceof PrestamoBorrado)) throw err
+        }
+      }
+      if (marca) await marcarAvisoPrestamo(aviso.id, null)
+      cambio()
+    })
+
+  const errorTexto = error && (
+    <p role="alert" className="error">
+      {error}
+    </p>
+  )
+  if (marca) {
+    const delPago = enPrestamo?.tipo === 'pago' ? ` · Pago ${enPrestamo.no}` : ''
+    return (
+      <section className="mov-prestamo" aria-labelledby="mov-prestamo-titulo">
+        <h3 id="mov-prestamo-titulo">
+          Préstamo · {marca.persona}
+          {marca.tipo === 'entrega' ? ' · Entrega' : delPago}
+        </h3>
+        <p className="help">No cuenta como gasto ni como ingreso.</p>
+        {errorTexto}
+        <div className="actions">
+          <button type="button" className="secondary" disabled={bloqueado} onClick={() => void desligar(marca.prestamoId)}>
+            Desligar
+          </button>
+        </div>
+      </section>
+    )
+  }
+  if (enPrestamo) {
+    const p = enPrestamo.prestamo
+    const que = enPrestamo.tipo === 'entrega' ? 'como la entrega' : `en el pago ${enPrestamo.no}`
+    return (
+      <section className="mov-prestamo" aria-labelledby="mov-prestamo-titulo">
+        <h3 id="mov-prestamo-titulo">Préstamo · {p.persona}</h3>
+        <p role={faltaMarca ? 'alert' : undefined} className={faltaMarca ? 'error' : 'help'}>
+          {faltaMarca || `Este aviso está ${que} del préstamo, pero falta marcarlo.`}
+        </p>
+        {errorTexto}
+        <div className="actions">
+          <button type="button" className="secondary" disabled={bloqueado} onClick={() => void desligar(p.id)}>
+            Desligar
+          </button>
+          <button type="button" className="primary" disabled={bloqueado} onClick={() => void reintentar(p, enPrestamo.tipo)}>
+            {faltaMarca ? 'Reintentar' : 'Marcar el aviso'}
+          </button>
+        </div>
+      </section>
+    )
+  }
+  if (!direccion || prestamos.length === 0 || !prestamo) return null
+  const entrega = direccion === 'sale'
+  const otraEntrega = entrega && !!prestamo.salidaId && prestamo.salidaId !== aviso.id
+  return (
+    <section className="mov-prestamo" aria-labelledby="mov-prestamo-titulo">
+      <h3 id="mov-prestamo-titulo">¿Es de un préstamo?</h3>
+      <p className="help">
+        {entrega
+          ? 'Si con este dinero prestaste, lígalo como la entrega: deja de contar como gasto.'
+          : 'Si es un pago de un préstamo, lígalo: se marca pagado y deja de contar como ingreso.'}
+      </p>
+      <div className="two">
+        <label>
+          Préstamo
+          <select
+            value={prestamo.id}
+            disabled={bloqueado}
+            onChange={(e) => {
+              setElegido(e.target.value)
+              setPago(null)
+            }}
+          >
+            {prestamos.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.persona} · {money(units(p.monto), 'MXN')}
+              </option>
+            ))}
+          </select>
+        </label>
+        {!entrega && sinMarcar.length > 0 && (
+          <label>
+            Pago
+            <select value={no ?? ''} disabled={bloqueado} onChange={(e) => setPago(Number(e.target.value))}>
+              {sinMarcar.map((f) => (
+                <option key={f.no} value={f.no}>
+                  Pago {f.no} · {fullDate(f.fecha)} · {money(f.pago, 'MXN')}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+      {!entrega && sinMarcar.length === 0 && <p className="help">Ya están marcados todos los pagos de este préstamo.</p>}
+      {otraEntrega && <p className="help">Este préstamo ya tiene ligada su entrega; este aviso la reemplaza.</p>}
+      {errorTexto}
+      <div className="actions">
+        <button
+          type="button"
+          className="primary"
+          disabled={bloqueado || (!entrega && no === null)}
+          onClick={() => void ligar()}
+        >
+          Es de este préstamo
+        </button>
+      </div>
+    </section>
+  )
+}
+
 function MovimientoDialog({
   m,
   aviso,
@@ -141,6 +356,8 @@ function MovimientoDialog({
   close,
   guardado,
   reglaGuardada,
+  prestamos,
+  guardarPrestamo,
 }: {
   m: Movimiento
   aviso: Aviso
@@ -150,9 +367,13 @@ function MovimientoDialog({
   close: () => void
   guardado: () => void
   reglaGuardada: (s: Settings) => void
+  prestamos: Prestamo[]
+  guardarPrestamo?: GuardarPrestamo
 }) {
   const previa = aviso.payload.correccion
   const esCajita = m.clase === 'cajita'
+  // Ligado a un préstamo: siempre traspaso; de la corrección solo cuenta la nota.
+  const soloNota = esCajita || !!m.prestamo
   // Un aviso de cajita sin ignorar: aquí se contesta o corrige su monto.
   const pideMonto = esCajita && m.tipo === 'cajita'
   const [tipo, setTipo] = useState<TipoMov>(m.tipo),
@@ -170,7 +391,7 @@ function MovimientoDialog({
     e.preventDefault()
     // Un aviso de cajita solo guarda la nota (ignorarlo es «No era de mis
     // cajitas»): sin tipo, categoría ni regla.
-    const nuevaRegla: Regla | null = regla && !esCajita
+    const nuevaRegla: Regla | null = regla && !soloNota
       ? { texto: clave, tipo, ...(categoria ? { categoria } : {}) }
       : null
     const problema = nuevaRegla ? reglaError(nuevaRegla) : null
@@ -256,9 +477,20 @@ function MovimientoDialog({
           />
         </section>
       )}
+      {guardarPrestamo && (
+        <PrestamoDelAviso
+          m={m}
+          aviso={aviso}
+          prestamos={prestamos}
+          guardar={guardarPrestamo}
+          cambio={guardado}
+          ocupado={setBusy}
+          bloqueado={busy}
+        />
+      )}
       <form onSubmit={guardar}>
         <fieldset disabled={busy} className={'fin-form' + (pideMonto ? ' mov-nota' : '')}>
-          {!esCajita && (
+          {!soloNota && (
             <div className="two">
               <label>
                 Tipo
@@ -287,7 +519,7 @@ function MovimientoDialog({
             Nota (opcional)
             <input maxLength={200} value={nota} onChange={(e) => setNota(e.target.value)} />
           </label>
-          {!esCajita && (
+          {!soloNota && (
             <label className="check fin-check">
               <input
                 type="checkbox"
@@ -324,7 +556,7 @@ function MovimientoDialog({
             <button type="button" className="secondary" onClick={close}>
               Cancelar
             </button>
-            <button className="primary">{esCajita ? 'Guardar nota' : 'Guardar'}</button>
+            <button className="primary">{soloNota ? 'Guardar nota' : 'Guardar'}</button>
           </div>
         </fieldset>
       </form>
@@ -442,6 +674,8 @@ export function Movimientos({
   cuentas = [],
   enTope,
   recarga = 0,
+  prestamos = [],
+  guardarPrestamo,
 }: {
   settings: Settings
   saved: (s: Settings) => void
@@ -451,6 +685,9 @@ export function Movimientos({
   enTope?: Set<string>
   // Sube cuando un aviso cambió fuera de esta lista (Pendientes de cajita): se recarga.
   recarga?: number
+  // Los préstamos («Te deben») y su guardado, para ligar un aviso a uno.
+  prestamos?: Prestamo[]
+  guardarPrestamo?: GuardarPrestamo
 }) {
   const [mes, setMes] = useState(today().slice(0, 7)),
     [filtro, setFiltro] = useState<FiltroMov>('todos'),
@@ -695,6 +932,8 @@ export function Movimientos({
             trasCambio()
           }}
           reglaGuardada={saved}
+          prestamos={prestamos}
+          guardarPrestamo={guardarPrestamo}
         />
       )}
     </section>

@@ -1573,6 +1573,8 @@ export function Finanzas({
         cuentas={finanzas.cuentas}
         enTope={enTope}
         recarga={contestadas}
+        prestamos={prest.estado === 'listo' ? prest.prestamos : []}
+        guardarPrestamo={prest.guardar}
       />
       {editing && (
         <CuentaDialog

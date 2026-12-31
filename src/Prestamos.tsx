@@ -56,9 +56,9 @@ function mesSiguiente(fecha: string): string {
 
 const pagosTexto = (n: number) => (n === 1 ? '1 pago' : `${n} pagos`)
 
-// Quita la marca de préstamo de un aviso. Un aviso que ya no existe (se borró)
-// no tiene marca que quitar.
-async function desligar(avisoId: string): Promise<void> {
+// Quita la marca de préstamo de un aviso (también desde Movimientos). Un aviso
+// que ya no existe (se borró) no tiene marca que quitar.
+export async function quitarMarcaAviso(avisoId: string): Promise<void> {
   try {
     await marcarAvisoPrestamo(avisoId, null)
   } catch (e) {
@@ -368,7 +368,7 @@ export function PrestamoDialog({
       (x): x is string => !!x,
     )
     try {
-      for (const a of avisos) await desligar(a)
+      for (const a of avisos) await quitarMarcaAviso(a)
     } catch (e) {
       setBusy(false)
       setError('No pude quitar la marca de préstamo de sus avisos; no lo eliminé: ' + message(e))
@@ -575,7 +575,7 @@ export function TablaPrestamoDialog({
       } else {
         const ligado = marcados.get(fila.no)?.movimientoId
         if (ligado) {
-          await desligar(ligado)
+          await quitarMarcaAviso(ligado)
           avisosCambiaron?.()
         }
         if (cambiando === fila.no) setCambiando(null)

@@ -7,7 +7,7 @@
 // Nada de esto entra en Tengo, Neto, «Por cobrar» ni en cifras fiscales.
 import type { Cuenta } from './finanzas.ts'
 import { money, units } from './model.ts'
-import { normalizarMonto } from './movimientos.ts'
+import { normalizarMonto, type Movimiento } from './movimientos.ts'
 
 export type PagoMarcado = { no: number; fecha: string; monto: string; movimientoId?: string }
 export type Prestamo = {
@@ -294,4 +294,69 @@ export function payloadPrestamo(p: Prestamo | DatosPrestamo): string {
       : { no: x.no, fecha: x.fecha, monto: x.monto },
   )
   return JSON.stringify(out)
+}
+
+// ---------------------------------------------------------------- avisos del banco
+
+// Hacia dónde movió el dinero un aviso, para ligarlo a un préstamo: una salida
+// puede ser la entrega y una entrada, un pago. El `sentido` del lector manda; si
+// no lo trae, un gasto sale y un ingreso entra. Sin monto, un gasto anotado a
+// mano o un aviso de cajita no se ligan (null).
+export function direccionAviso(m: Movimiento): 'sale' | 'entra' | null {
+  if (m.monto === null || m.monto <= 0n || m.manual || m.clase === 'cajita') return null
+  if (m.sentido) return m.sentido
+  if (m.tipo === 'gasto') return 'sale'
+  if (m.tipo === 'ingreso') return 'entra'
+  return null
+}
+
+// Millonésimas a texto decimal con 2 decimales (centavos a la mitad hacia
+// arriba), el formato de `PagoMarcado.monto`.
+function enCentavos(v: bigint): string {
+  const c = (v + 5_000n) / 10_000n
+  return `${c / 100n}.${String(c % 100n).padStart(2, '0')}`
+}
+
+// El aviso `avisoId` es la transferencia con la que salió el dinero.
+export function ligarEntrega(p: Prestamo, avisoId: string): Prestamo {
+  return { ...p, salidaId: avisoId }
+}
+
+// Marca el pago `no` con la fecha y el monto del aviso, ligado a él. Un aviso
+// va en un solo pago: si ya estaba en otro, se quita de ahí. Sin monto o con
+// un número fuera del plazo, el préstamo no cambia.
+export function ligarPago(p: Prestamo, no: number, m: Movimiento, avisoId: string): Prestamo {
+  if (m.monto === null || m.monto <= 0n || !entero(no, 1, p.meses)) return p
+  const limpio = { ...p, pagos: p.pagos.filter((x) => x.movimientoId !== avisoId) }
+  return conPagoMarcado(limpio, { no, fecha: m.fecha, monto: enCentavos(m.monto), movimientoId: avisoId })
+}
+
+// Quita el aviso del préstamo: si era la entrega, `salidaId`; si era un pago,
+// ese pago deja de estar marcado. Lo demás no cambia.
+export function desligarAviso(p: Prestamo, avisoId: string): Prestamo {
+  const out: Prestamo = { ...p, pagos: p.pagos.filter((x) => x.movimientoId !== avisoId) }
+  if (out.salidaId === avisoId) delete out.salidaId
+  return out
+}
+
+// El número del primer pago sin marcar (el que se propone al ligar un aviso
+// que entra); null si ya están todos.
+export function primerPagoSinMarcar(p: Prestamo): number | null {
+  const marcados = new Set(p.pagos.map((x) => x.no))
+  for (let no = 1; no <= p.meses; no++) if (!marcados.has(no)) return no
+  return null
+}
+
+// El préstamo que ya tiene el aviso (como entrega o en un pago), aunque al
+// aviso le falte su marca (se guardó el préstamo, pero no el aviso).
+export function prestamoDelAviso(
+  prestamos: Prestamo[],
+  avisoId: string,
+): { prestamo: Prestamo; tipo: 'entrega' } | { prestamo: Prestamo; tipo: 'pago'; no: number } | null {
+  for (const prestamo of prestamos) {
+    if (prestamo.salidaId === avisoId) return { prestamo, tipo: 'entrega' }
+    const pago = prestamo.pagos.find((x) => x.movimientoId === avisoId)
+    if (pago) return { prestamo, tipo: 'pago', no: pago.no }
+  }
+  return null
 }

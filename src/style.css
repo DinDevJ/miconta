@@ -4635,3 +4635,26 @@ i.cal-cel {
   margin: 0;
   padding-left: 18px;
 }
+
+/* «¿Es de un préstamo?» en el detalle de un aviso (Movimientos): como el
+   monto de una cajita, sus botones van en línea y no pegados al pie. */
+.mov-prestamo {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--line);
+}
+.mov-prestamo h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.mov-prestamo p {
+  margin: 0;
+}
+.modal-body .mov-prestamo .actions {
+  position: static;
+  margin: 0;
+  padding: 0;
+  background: none;
+}
