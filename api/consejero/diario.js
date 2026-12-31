@@ -1143,6 +1143,12 @@ function readSettings(prefs) {
   };
 }
 
+// src/prestamos.ts
+var MAX_PRESTAMOS = 100;
+
+// src/prestamosGuardado.ts
+var LIMITE_PRESTAMOS = `Ya tienes ${MAX_PRESTAMOS} pr\xE9stamos; borra alguno para agregar otro.`;
+
 // server/appwrite.ts
 var PAGINA = 100;
 var BASE_DATOS = "miconta";

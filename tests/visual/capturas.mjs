@@ -14,6 +14,8 @@
 // `finanzas-tendencia-<tema>-<tamaño>{,-hover}.png`: «¿Vas para arriba?» y el
 // tooltip de una barra, y `finanzas-deuda-abierta-<tema>-<tamaño>.png`:
 // «Tarjetas: por pagar y deuda» con el acordeón de las tarjetas abierto.
+// También `finanzas-prestamos-<tema>-<tamaño>.png` («Te deben») y
+// `finanzas-prestamos-tabla-*` (la tabla del préstamo con el pago 2 marcado).
 // `pendiente` abre el enlace de la notificación (`/?pendiente=<id>`) sin sesión,
 // inicia sesión y comprueba que el formulario de ese aviso de cajita tiene el foco;
 // `pendiente-registrado` abre el de un aviso ya respondido.
@@ -39,7 +41,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
-import { acuses, avisos, filas, metas, preferencias, usuario } from './datos.mjs'
+import { acuses, avisos, filas, metas, preferencias, prestamos, usuario } from './datos.mjs'
 import { SEMANAS_PASADAS, semanasFuturas } from '../../src/calendario.ts'
 import { dueMonth } from '../../src/inicio.ts'
 import { antesDelPrimerCorte, AYUDA_ANTES_DEL_PRIMER_CORTE, limiteDelGasto } from '../../src/gastoManual.ts'
@@ -199,6 +201,8 @@ async function simular(page, sesion, { fallarAvisos = false, mesSatPagado = fals
   const movs = structuredClone(avisos(hoy))
   // Metas (tabla `metas`) en memoria por página: GET, POST, PATCH y DELETE.
   const filasMetas = structuredClone(metas(hoy))
+  // Préstamos (tabla `prestamos`) en memoria por página, igual que las metas.
+  const filasPrestamos = structuredClone(prestamos(hoy))
   // `prefs()` deja ver lo último que guardó la página.
   // `quitarCajitas()` borra las cajitas de Nu (apartados de Cuenta Demo) de lo guardado.
   const estado = {
@@ -215,6 +219,9 @@ async function simular(page, sesion, { fallarAvisos = false, mesSatPagado = fals
     postsMetas: 0,
     patchesMetas: 0,
     metas: () => filasMetas,
+    // PATCH de .../prestamos/rows (con su cuerpo), y los préstamos guardados ahora.
+    patchesPrestamos: [],
+    prestamos: () => filasPrestamos,
     // Milisegundos de espera de GET y PATCH /account/prefs (red lenta).
     latenciaPrefs: 0,
     // Con true, PATCH /account/prefs responde 500 y no guarda.
@@ -343,6 +350,38 @@ async function simular(page, sesion, { fallarAvisos = false, mesSatPagado = fals
       }
       if (metodo === 'DELETE' && fila) {
         filasMetas.splice(filasMetas.indexOf(fila), 1)
+        return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': origen, 'access-control-allow-credentials': 'true' } })
+      }
+      return json(route, 404, { message: 'No existe', code: 404 })
+    }
+    m = ruta.match(/^\/tablesdb\/miconta\/tables\/prestamos\/rows(?:\/([^/]+))?$/)
+    if (m) {
+      const metodo = req.method()
+      const ahora = new Date().toISOString()
+      if (metodo === 'GET' && !m[1]) {
+        const qs = [...url.searchParams].filter(([k]) => /^queries\[\d*\]$/.test(k)).map(([, q]) => JSON.parse(q))
+        let rows = consulta(req.url(), filasPrestamos, true)
+        const limite = qs.find((q) => q.method === 'limit')?.values[0]
+        if (limite !== undefined) rows = rows.slice(0, limite)
+        return json(route, 200, { total: rows.length, rows })
+      }
+      const fila = m[1] && filasPrestamos.find((r) => r.$id === m[1])
+      if (metodo === 'GET' && m[1]) return fila ? json(route, 200, fila) : json(route, 404, { message: 'No existe', code: 404 })
+      if (metodo === 'POST' && !m[1]) {
+        const cuerpo = req.postDataJSON()
+        if (filasPrestamos.some((r) => r.$id === cuerpo.rowId)) return json(route, 409, { message: 'Ya existe', code: 409 })
+        const nueva = { $id: cuerpo.rowId, $permissions: cuerpo.permissions ?? [], $createdAt: ahora, $updatedAt: ahora, ...cuerpo.data }
+        filasPrestamos.push(nueva)
+        return json(route, 201, nueva)
+      }
+      if (metodo === 'PATCH' && fila) {
+        const data = req.postDataJSON().data
+        Object.assign(fila, data, { $updatedAt: ahora })
+        estado.patchesPrestamos.push(data)
+        return json(route, 200, fila)
+      }
+      if (metodo === 'DELETE' && fila) {
+        filasPrestamos.splice(filasPrestamos.indexOf(fila), 1)
         return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': origen, 'access-control-allow-credentials': 'true' } })
       }
       return json(route, 404, { message: 'No existe', code: 404 })
@@ -729,8 +768,11 @@ async function revisarCalendario(page, archivo, tam, problemas) {
     if ((await hoyCel.count()) !== 1) problemas.push('el calendario no marca hoy una sola vez')
     const pago = rejilla.locator('td.cal-pago').first()
     if (!(await pago.count())) problemas.push('el calendario no marca ningún día de pago')
-    else if (!/Toca pagar: |Pago al SAT/.test((await pago.getAttribute('aria-label')) ?? ''))
+    else if (!/Toca pagar: |Pago al SAT|Préstamo: /.test((await pago.getAttribute('aria-label')) ?? ''))
       problemas.push('el día de pago no lo dice en su aria-label')
+    // El pago pendiente de «Préstamo demo» (fin de este mes) se marca como los de tarjeta.
+    if (!(await rejilla.locator('td.cal-pago[aria-label*="Préstamo: Préstamo demo"]').count()))
+      problemas.push('el calendario no marca el pago pendiente de «Préstamo demo»')
     const corte = rejilla.locator('td.cal-corte').first()
     if (!(await corte.count())) problemas.push('el calendario no marca ningún día de corte')
     else if (!/Corte: /.test((await corte.getAttribute('aria-label')) ?? ''))
@@ -838,7 +880,7 @@ async function revisarPorPagar(page, vista, problemas) {
 }
 
 // El orden de Finanzas que pidió el dueño: los 3 KPI arriba, «Tarjetas: por
-// pagar y deuda», el calendario y después lo demás; Movimientos al final. Los
+// pagar y deuda», «Te deben» (préstamos), el calendario y después lo demás; Movimientos al final. Los
 // pendientes de cajita, si los hay, van antes de todo.
 const ORDEN_FINANZAS = [
   'fin-pendientes',
@@ -846,6 +888,7 @@ const ORDEN_FINANZAS = [
   'fin-apartados',
   'fin-impuestos',
   'fin-debo',
+  'fin-prestamos',
   'fin-calendario',
   'fin-tarjetas',
   'fin-sobres',
@@ -2312,7 +2355,8 @@ async function cifras(page) {
 
 // Chips con texto de 12 px o más y ningún atributo `style` dentro de `raiz`
 // (y del diálogo abierto, si hay): la CSP bloquea los estilos en línea.
-async function revisarChipsYEstilos(page, raiz, que, problemas) {
+// `conChips: false`: sin chips no es problema (una tarjeta al corriente no lleva).
+async function revisarChipsYEstilos(page, raiz, que, problemas, { conChips = true } = {}) {
   const r = await page.evaluate((sel) => {
     const zonas = [...document.querySelectorAll(sel + ', dialog[open]')]
     const chips = zonas.flatMap((z) => [...z.querySelectorAll('.chip')])
@@ -2329,7 +2373,7 @@ async function revisarChipsYEstilos(page, raiz, que, problemas) {
         .map((el) => el.tagName.toLowerCase() + '.' + String(el.className).split(' ')[0]),
     }
   }, raiz)
-  if (!r.chips) problemas.push(`${que}: no hay chips`)
+  if (!r.chips && conChips) problemas.push(`${que}: no hay chips`)
   if (r.malos.length) problemas.push(`${que}: chips sin texto o de menos de 12 px: ${r.malos.join(', ')}`)
   if (r.estilos.length) problemas.push(`${que}: elementos con atributo style: ${r.estilos.slice(0, 5).join(', ')}`)
 }
@@ -2337,9 +2381,9 @@ async function revisarChipsYEstilos(page, raiz, que, problemas) {
 const filaMeta = (page, nombre) => page.locator('.meta-tarjeta').filter({ has: page.locator('.meta-nombre', { hasText: nombre }) })
 const textoDe = (loc) => loc.evaluate((el) => el.textContent)
 
-// El texto de las tarjetas de `raiz` contrasta ≥ 4.5:1 con su fondo (el primer
-// fondo opaco hacia arriba, con las capas semitransparentes encima).
-async function revisarContraste(page, raiz, que, problemas) {
+// El texto de las tarjetas (`tarjeta`) de `raiz` contrasta ≥ 4.5:1 con su fondo
+// (el primer fondo opaco hacia arriba, con las capas semitransparentes encima).
+async function revisarContraste(page, raiz, que, problemas, tarjeta = '.meta-tarjeta') {
   const malos = await page.evaluate((sel) => {
     const rgba = (c) => {
       const n = c.match(/[\d.]+/g)?.map(Number) ?? [0, 0, 0, 0]
@@ -2374,7 +2418,7 @@ async function revisarContraste(page, raiz, que, problemas) {
       if (r < 4.5) fuera.push(`«${el.textContent.trim().slice(0, 30)}» ${r.toFixed(2)}`)
     }
     return fuera
-  }, raiz + ' .meta-tarjeta *, ' + raiz + ' .meta-tarjeta')
+  }, `${raiz} ${tarjeta} *, ${raiz} ${tarjeta}`)
   if (malos.length) problemas.push(`${que}: texto con contraste menor a 4.5:1: ${malos.slice(0, 5).join(', ')}`)
 }
 
@@ -2451,6 +2495,87 @@ async function revisarCasilla(page, estado, nombre, etiqueta, idFila, grupos, qu
     }
     const tachada = await filaMeta(page, nombre).locator('.meta-nombre.tachada').count()
     if (!!tachada !== marcar) problemas.push(`${que}: paso ${paso}: el nombre ${marcar ? 'no ' : ''}se ve tachado`)
+  }
+}
+
+// «Te deben» en Finanzas: la tarjeta de «Préstamo demo» (te deben, avance y
+// próximo pago), «Te deben» aparte en el panel de la deuda, y «Ver tabla» con
+// la tabla del papel: marcar el pago 2 con Espacio guarda 2 pagos y el foco se
+// queda en la casilla; desmarcarlo regresa a 1. Sin atributo style, chips
+// ≥ 12 px (si hay) y contraste ≥ 4.5:1 en la tarjeta. Capturas
+// `finanzas-prestamos-<tema>-<tamaño>.png` y `finanzas-prestamos-tabla-*`.
+async function revisarPrestamos(page, estado, salida, tema, tam, problemas) {
+  const que = 'préstamos'
+  const pagosGuardados = () => JSON.parse(estado.prestamos().find((r) => r.$id === 'prestamo-demo').payload).pagos.length
+  try {
+    const seccion = page.locator('section[aria-labelledby="fin-prestamos"]')
+    const tarjeta = seccion.locator('.prestamo-tarjeta').filter({ hasText: 'Préstamo demo' })
+    await tarjeta.waitFor({ timeout: 8000 })
+    const texto = (await tarjeta.innerText()).replace(/\s+/g, ' ')
+    for (const t of ['Te deben $8,627.43 MXN', 'Pagado $1,725.48 MXN (16%)', 'Próximo pago:', '$1,725.48 MXN'])
+      if (!texto.includes(t)) problemas.push(`${que}: la tarjeta no dice «${t}»: ${texto.slice(0, 200)}`)
+    if (/Atrasado|Liquidado/.test(texto)) problemas.push(`${que}: la tarjeta al corriente lleva chip de atraso o liquidado: ${texto.slice(0, 200)}`)
+    if ((await tarjeta.locator('progress').getAttribute('value')) !== '16') problemas.push(`${que}: la barra de avance no va en 16`)
+    const panel = (await page.locator('section[aria-labelledby="fin-debo"] .debo-panel').innerText().catch(() => '')).replace(/\s+/g, ' ')
+    if (!/Te deben \$8,627\.43 MXN/.test(panel)) problemas.push(`${que}: el panel de la deuda no muestra «Te deben $8,627.43 MXN» aparte: ${panel}`)
+    await revisarChipsYEstilos(page, 'section[aria-labelledby="fin-prestamos"]', que, problemas, { conChips: false })
+    await revisarContraste(page, 'section[aria-labelledby="fin-prestamos"]', que, problemas, '.prestamo-tarjeta')
+    await seccion.scrollIntoViewIfNeeded()
+    await page.waitForTimeout(200)
+    const archivo = join(salida, `finanzas-prestamos-${tema}-${tam}.png`)
+    await seccion.screenshot({ path: archivo })
+    console.log(`ok ${archivo}`)
+
+    await tarjeta.getByRole('button', { name: 'Ver tabla' }).click()
+    const dialogo = page.locator('dialog[open]')
+    await dialogo.getByRole('heading', { name: 'Préstamo a Préstamo demo' }).waitFor({ timeout: 5000 })
+    const filas = await dialogo.locator('tbody tr').count()
+    if (filas !== 6) problemas.push(`${que}: la tabla tiene ${filas} filas, no 6`)
+    const tabla = (await dialogo.innerText()).replace(/\s+/g, ' ')
+    for (const t of ['No.', 'Fecha de pago', 'Monto del mes', 'Interés', 'Saldo restante', 'Pagado', '1,725.51', '10,352.91', '352.91'])
+      if (!tabla.includes(t)) problemas.push(`${que}: la tabla no muestra «${t}»`)
+    const casilla1 = dialogo.getByRole('checkbox', { name: 'Pago 1 pagado' })
+    if (!(await casilla1.isChecked())) problemas.push(`${que}: el pago 1 no aparece marcado`)
+    const enfocada = (marcar) =>
+      page
+        .waitForFunction(
+          (marcar) => {
+            const el = document.activeElement
+            return el?.type === 'checkbox' && el.labels?.[0]?.textContent.trim() === 'Pago 2 pagado' && el.checked === marcar && !el.disabled
+          },
+          marcar,
+          { timeout: 5000 },
+        )
+        .then(() => true, () => false)
+    for (const [marcar, n] of [
+      [true, 2],
+      [false, 1],
+    ]) {
+      const antes = estado.patchesPrestamos.length
+      await dialogo.getByRole('checkbox', { name: 'Pago 2 pagado' }).focus()
+      await page.keyboard.press('Space')
+      if (!(await enfocada(marcar))) {
+        const f = await page.evaluate(() => ({ tipo: document.activeElement?.type, etiqueta: document.activeElement?.labels?.[0]?.textContent.trim(), marcada: document.activeElement?.checked }))
+        problemas.push(`${que}: tras ${marcar ? 'marcar' : 'desmarcar'} el pago 2 con Espacio el foco está en ${f.tipo} «${f.etiqueta}» (marcada ${f.marcada})`)
+      }
+      const patch = estado.patchesPrestamos[antes]
+      const enviados = patch ? JSON.parse(patch.payload).pagos.length : null
+      if (estado.patchesPrestamos.length !== antes + 1 || enviados !== n)
+        problemas.push(`${que}: al ${marcar ? 'marcar' : 'desmarcar'} el pago 2 el PATCH no llevó ${n} pagos (${estado.patchesPrestamos.length - antes} PATCH, ${enviados} pagos)`)
+      if (pagosGuardados() !== n) problemas.push(`${que}: quedaron ${pagosGuardados()} pagos guardados, no ${n}`)
+      if (marcar) {
+        await revisarChipsYEstilos(page, 'section[aria-labelledby="fin-prestamos"]', `${que} con la tabla`, problemas, { conChips: false })
+        await page.waitForTimeout(200)
+        const archivoTabla = join(salida, `finanzas-prestamos-tabla-${tema}-${tam}.png`)
+        await dialogo.screenshot({ path: archivoTabla })
+        console.log(`ok ${archivoTabla}`)
+      }
+    }
+    // El botón de texto «Cerrar» (la X del encabezado también se llama así).
+    await dialogo.locator('.actions').getByRole('button', { name: 'Cerrar', exact: true }).click()
+    await dialogo.waitFor({ state: 'detached', timeout: 3000 }).catch(() => {})
+  } catch (e) {
+    problemas.push(`no se pudo revisar «Te deben»: ` + String(e.message).split('\n')[0])
   }
 }
 
@@ -2846,6 +2971,7 @@ try {
         if (vista === 'finanzas') await revisarGastoTitulo(page, estado, salida, tema, tam, problemas)
         if (vista === 'finanzas') await revisarGastoAMeses(page, estado, salida, tema, tam, problemas)
         if (vista === 'finanzas') await revisarFueAMeses(page, estado, salida, tema, tam, problemas)
+        if (vista === 'finanzas') await revisarPrestamos(page, estado, salida, tema, tam, problemas)
         if (vista === 'metas') await revisarMetas(page, estado, salida, tema, tam, problemas)
         if (vista === 'inicio') await revisarMetasInicio(page, estado, salida, tema, tam, problemas)
         if (vista === 'inicio') await revisarGastoInicio(page, estado, salida, tema, tam, problemas)

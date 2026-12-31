@@ -871,6 +871,12 @@ function pendientesCajita(movs, f, hoy) {
   return movs.filter((m) => m.clase === "cajita" && m.tipo === "cajita" && !cajitaRespondida(m) && posterior(m)).sort((a, b) => a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : a.id < b.id ? 1 : -1);
 }
 
+// src/prestamos.ts
+var MAX_PRESTAMOS = 100;
+
+// src/prestamosGuardado.ts
+var LIMITE_PRESTAMOS = `Ya tienes ${MAX_PRESTAMOS} pr\xE9stamos; borra alguno para agregar otro.`;
+
 // server/appwrite.ts
 var BASE_DATOS = "miconta";
 var DURACION_JWT = 900;

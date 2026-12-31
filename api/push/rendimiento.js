@@ -1123,6 +1123,12 @@ function rendimientoDelDia(f, movs, dia) {
   return { total: cuentas.reduce((t, c) => t + c.monto, 0n), cuentas };
 }
 
+// src/prestamos.ts
+var MAX_PRESTAMOS = 100;
+
+// src/prestamosGuardado.ts
+var LIMITE_PRESTAMOS = `Ya tienes ${MAX_PRESTAMOS} pr\xE9stamos; borra alguno para agregar otro.`;
+
 // server/appwrite.ts
 var PAGINA = 100;
 var BASE_DATOS = "miconta";

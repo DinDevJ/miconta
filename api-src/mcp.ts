@@ -1,4 +1,4 @@
-import { cargarDatos, filasMetas, leerPrefs, type EntornoAppwrite } from '../server/appwrite.ts'
+import { cargarDatos, filasMetas, filasPrestamos, leerPrefs, type EntornoAppwrite } from '../server/appwrite.ts'
 import { manejarMcp } from '../server/mcp.ts'
 import { faltante, hoyMexico } from '../server/telegram.ts'
 
@@ -24,6 +24,7 @@ async function manejar(req: Request): Promise<Response> {
     leerPrefs: () => leerPrefs(env),
     cargarDatos: (desde, hasta, hoy) => cargarDatos(env, desde, hasta, hoy),
     leerMetas: () => filasMetas(env).listar(),
+    leerPrestamos: () => filasPrestamos(env).listar(),
   })
 }
 

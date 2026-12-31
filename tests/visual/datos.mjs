@@ -423,3 +423,34 @@ export function metas(hoy = new Date()) {
     }),
   ]
 }
+
+// Préstamos (tabla `prestamos`), con los permisos del dueño (`filaDelDueno`).
+// Uno genérico: $10,000 al 12% a 6 meses, pago el último día de cada mes,
+// el primero el mes pasado (ya marcado) y el segundo a fin de este mes, así
+// «Te deben» y el calendario tienen algo que mostrar sin atrasos. Nada del
+// dueño real: ni nombres ni sus montos o condiciones.
+export function prestamos(hoy = new Date()) {
+  const [antes, anterior] = mesesRecientes(3, hoy)
+  const [a, m] = anterior.split('-').map(Number)
+  const finAnterior = `${anterior}-${pad(new Date(Date.UTC(a, m, 0)).getUTCDate())}`
+  const creada = `${antes}-15T12:00:00.000Z`
+  return [
+    {
+      $id: 'prestamo-demo',
+      $permissions: permisosDueno,
+      $createdAt: creada,
+      $updatedAt: creada,
+      creada,
+      payload: JSON.stringify({
+        persona: 'Préstamo demo',
+        monto: '10000',
+        entregado: `${antes}-15`,
+        tasa: '12',
+        meses: 6,
+        dia: 'ultimo',
+        primerPago: anterior,
+        pagos: [{ no: 1, fecha: finAnterior, monto: '1725.48' }],
+      }),
+    },
+  ]
+}

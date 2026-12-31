@@ -8,6 +8,8 @@ import { cleanDetails, type Entry } from '../src/model.ts'
 import { avisoDeFila, filaDelDueno, type Aviso } from '../src/movimientos.ts'
 import { payloadMeta, type Meta } from '../src/metas.ts'
 import { SIN_TABLA_METAS, filasDeMetas } from '../src/metasGuardado.ts'
+import type { Prestamo } from '../src/prestamos.ts'
+import { SIN_TABLA_PRESTAMOS, filasDePrestamos } from '../src/prestamosGuardado.ts'
 import type { Datos } from './panorama.ts'
 
 export type EntornoAppwrite = {
@@ -310,6 +312,32 @@ export function filasMetas(env: EntornoAppwrite, fetchImpl: FetchImpl = fetch): 
       if (res.status === 404) return false
       if (!res.ok) throw new Error(`No se pudo borrar la meta en Appwrite (HTTP ${res.status}).`)
       return true
+    },
+  }
+}
+
+// ---------------------------------------------------------------- préstamos
+
+// Las filas de `prestamos` como el dueño, para la herramienta MCP (solo lectura).
+export type FilasPrestamos = {
+  // Todos sus préstamos (solo las filas con su permiso de borrar, sin las ilegibles).
+  listar: () => Promise<Prestamo[]>
+}
+
+// Lee las filas de `prestamos` solo con el JWT del dueño (nunca con la llave),
+// creado solo cuando se usa, como `filasMetas`. Sin la tabla lanza
+// `SIN_TABLA_PRESTAMOS`; los errores nunca llevan el contenido de un préstamo.
+export function filasPrestamos(env: EntornoAppwrite, fetchImpl: FetchImpl = fetch): FilasPrestamos {
+  return {
+    listar: async () => {
+      try {
+        const jwt = await crearJwt(env, fetchImpl)
+        const rows = await filas(env, jwt, 'prestamos', [], consulta('orderAsc', '$id'), fetchImpl)
+        return filasDePrestamos(rows, env.userId)
+      } catch (err) {
+        if (err instanceof SinTabla) throw new Error(SIN_TABLA_PRESTAMOS)
+        throw err
+      }
     },
   }
 }

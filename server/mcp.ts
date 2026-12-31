@@ -1,5 +1,5 @@
 // Conector MCP de solo lectura para claude.ai (o cualquier cliente MCP): las
-// herramientas del consejero más `metas`, servidas por Streamable HTTP sin
+// herramientas del consejero más `metas` y `prestamos`, servidas por Streamable HTTP sin
 // estado y con respuestas JSON.
 // Cada petición crea su propio servidor y transporte (nada se comparte).
 import { createHash } from 'node:crypto'
@@ -18,6 +18,9 @@ import { HERRAMIENTAS, ejecutarHerramienta } from './consejero.ts'
 import type { Meta } from '../src/metas.ts'
 import { consultarMetas, HERRAMIENTA_METAS, ventanaMetas } from './metasConsulta.ts'
 import type { Datos } from './panorama.ts'
+import type { Prestamo } from '../src/prestamos.ts'
+import { SIN_TABLA_PRESTAMOS } from '../src/prestamosGuardado.ts'
+import { consultarPrestamos, HERRAMIENTA_PRESTAMOS } from './prestamosConsulta.ts'
 import { secretoIgual } from './telegram.ts'
 
 export type DepsMcp = {
@@ -27,6 +30,8 @@ export type DepsMcp = {
   cargarDatos: (desde: string, hasta: string, hoy: string) => Promise<Datos>
   // Todas las metas del dueño (solo lectura).
   leerMetas: () => Promise<Meta[]>
+  // Todos los préstamos del dueño (solo lectura).
+  leerPrestamos: () => Promise<Prestamo[]>
 }
 
 const json = (cuerpo: unknown, status: number, headers: Record<string, string> = {}) =>
@@ -45,7 +50,7 @@ function secretoDe(req: Request, userId: string): string | null {
   return token.startsWith(prefijo) && token.length > prefijo.length ? token.slice(prefijo.length) : null
 }
 
-const HERRAMIENTAS_MCP: Tool[] = [...HERRAMIENTAS, HERRAMIENTA_METAS].map((h) => ({
+const HERRAMIENTAS_MCP: Tool[] = [...HERRAMIENTAS, HERRAMIENTA_METAS, HERRAMIENTA_PRESTAMOS].map((h) => ({
   name: h.name,
   description: h.description,
   inputSchema: h.input_schema as Tool['inputSchema'],
@@ -88,6 +93,21 @@ async function herramientaMetas(args: Record<string, unknown>, deps: DepsMcp): P
   return texto(salida, 'error' in salida)
 }
 
+// Los préstamos con su tabla y estado; no necesitan avisos ni facturas. Sin la
+// tabla `prestamos` se dice qué falta; cualquier otro error, sin detalles.
+async function herramientaPrestamos(deps: DepsMcp): Promise<CallToolResult> {
+  let prestamos: Prestamo[]
+  try {
+    prestamos = await deps.leerPrestamos()
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : ''
+    if (msg === SIN_TABLA_PRESTAMOS) return texto({ error: SIN_TABLA_PRESTAMOS }, true)
+    console.error('MCP:', msg || 'error desconocido')
+    return texto({ error: 'No se pudieron leer tus préstamos de miconta; intenta de nuevo.' }, true)
+  }
+  return texto(consultarPrestamos(prestamos, deps.hoy))
+}
+
 function servidor(deps: DepsMcp): Server {
   const s = new Server({ name: 'miconta', version: '1.0.0' }, { capabilities: { tools: {} } })
   s.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: HERRAMIENTAS_MCP }))
@@ -95,6 +115,7 @@ function servidor(deps: DepsMcp): Server {
     if (!HERRAMIENTAS_MCP.some((h) => h.name === params.name)) return texto({ error: 'Herramienta desconocida' }, true)
     const args = params.arguments ?? {}
     if (params.name === HERRAMIENTA_METAS.name) return herramientaMetas(args, deps)
+    if (params.name === HERRAMIENTA_PRESTAMOS.name) return herramientaPrestamos(deps)
     let datos: Datos
     try {
       const { desde, hasta } = ventana(args, deps.hoy)
