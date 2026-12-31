@@ -641,9 +641,13 @@ export function TablaPrestamoDialog({
             <tfoot>
               <tr className="total-row">
                 <td colSpan={2}>Total</td>
-                <td className="num">{pesos(e.total)}</td>
-                <td className="num">{pesos(e.intereses)}</td>
-                <td colSpan={2} />
+                <td className="num" data-label="Monto del mes">
+                  {pesos(e.total)}
+                </td>
+                <td className="num" data-label="Interés">
+                  {pesos(e.intereses)}
+                </td>
+                <td colSpan={2} className="prestamo-vacia" />
               </tr>
             </tfoot>
           </table>
@@ -717,8 +721,12 @@ function FilaPago({
   return (
     <>
       <tr className={visto ? 'prestamo-pagada' : undefined}>
-        <td className="num">{fila.no}</td>
+        <td className="num prestamo-no">{fila.no}</td>
         <td className="prestamo-fecha">
+          {/* En celular la tabla va en tarjetas y la columna No. se oculta a la vista. */}
+          <span className="prestamo-no-movil" aria-hidden="true">
+            Pago {fila.no} ·{' '}
+          </span>
           {corta(fila.fecha)}
           {atrasado && (
             <>
@@ -727,10 +735,16 @@ function FilaPago({
             </>
           )}
         </td>
-        <td className="num">{pesos(fila.pago)}</td>
-        <td className="num">{pesos(fila.interes)}</td>
-        <td className="num">{pesos(fila.saldo)}</td>
-        <td className="prestamo-pagado-celda">
+        <td className="num" data-label="Monto del mes">
+          {pesos(fila.pago)}
+        </td>
+        <td className="num" data-label="Interés">
+          {pesos(fila.interes)}
+        </td>
+        <td className="num" data-label="Saldo restante">
+          {pesos(fila.saldo)}
+        </td>
+        <td className={'prestamo-pagado-celda' + (visto ? ' marcada' : '')}>
           <label className="meta-casilla" htmlFor={casillaId}>
             <input
               id={casillaId}

@@ -2566,6 +2566,26 @@ async function revisarPrestamos(page, estado, salida, tema, tam, problemas) {
       if (marcar) {
         await revisarChipsYEstilos(page, 'section[aria-labelledby="fin-prestamos"]', `${que} con la tabla`, problemas, { conChips: false })
         await page.waitForTimeout(200)
+        // En celular la tabla se lee sin desplazarse de lado: cada pago es una tarjeta
+        // y, con la casilla enfocada, su «Pago N · fecha» sigue a la vista.
+        if (tam === 'movil') {
+          const r = await dialogo.evaluate((d) => {
+            const tabla = d.querySelector('.prestamo-tabla table')
+            const envoltura = d.querySelector('.prestamo-tabla .table-wrap')
+            const fecha = document.activeElement?.closest('tr')?.querySelector('.prestamo-fecha')
+            const caja = fecha?.getBoundingClientRect()
+            const dCaja = d.getBoundingClientRect()
+            return {
+              ancho: tabla.scrollWidth,
+              cabe: envoltura.clientWidth,
+              lateral: envoltura.scrollWidth > envoltura.clientWidth + 1 || d.querySelector('.modal-body')?.scrollWidth > d.querySelector('.modal-body')?.clientWidth + 1,
+              fecha: fecha?.innerText.replace(/\s+/g, ' ').trim() ?? '',
+              visible: !!caja && caja.width > 0 && caja.left >= dCaja.left && caja.right <= dCaja.right,
+            }
+          })
+          if (r.lateral || r.ancho > r.cabe + 1) problemas.push(`${que}: en celular la tabla se desplaza de lado (${r.ancho}px en ${r.cabe}px)`)
+          if (!r.visible || !/^Pago 2 · /.test(r.fecha)) problemas.push(`${que}: en celular, con la casilla del pago 2 enfocada no se ve «Pago 2 · fecha» (${r.fecha || 'sin fecha'})`)
+        }
         const archivoTabla = join(salida, `finanzas-prestamos-tabla-${tema}-${tam}.png`)
         await dialogo.screenshot({ path: archivoTabla })
         console.log(`ok ${archivoTabla}`)
