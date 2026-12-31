@@ -126,7 +126,7 @@ test('prestamoError valida cada campo', () => {
   assert.equal(prestamoError({ ...ok, persona: ' ' }, []), 'Escribe a quién le prestaste.')
   assert.equal(prestamoError({ ...ok, monto: '0' }, []), 'El monto debe ser mayor que $0.')
   assert.equal(prestamoError({ ...ok, tasa: '100.5' }, []), 'La tasa debe ser de 0% a 100%, con hasta 2 decimales.')
-  assert.equal(prestamoError({ ...ok, tasa: '8,5' }, []), 'La tasa debe ser de 0% a 100%, con hasta 2 decimales.')
+  assert.equal(prestamoError({ ...ok, tasa: '6,75' }, []), 'La tasa debe ser de 0% a 100%, con hasta 2 decimales.')
   assert.equal(prestamoError({ ...ok, meses: 121 }, []), 'El plazo debe ser de 1 a 120 meses.')
   assert.equal(prestamoError({ ...ok, dia: 30 }, []), 'El día de pago debe ser del 1 al 28 o el último del mes.')
   assert.equal(prestamoError({ ...ok, primerPago: '2026-11' }, []), 'El primer pago no puede ser antes del mes en que prestaste.')
@@ -147,7 +147,7 @@ test('readPrestamo tolera basura y payloadPrestamo no guarda id ni creada', () =
 
 - [ ] **Step 3: Implement `src/prestamos.ts`**
 
-Montos en centavos enteros (`bigint`) para el cálculo y millonésimas en la salida (`× 10_000n`). Con `t` = tasa en centésimas de punto (12 → 1200, 8.5 → 850) y `B = 120000n`, `A = B + t`:
+Montos en centavos enteros (`bigint`) para el cálculo y millonésimas en la salida (`× 10_000n`). Con `t` = tasa en centésimas de punto (12 → 1200, 7.25 → 725) y `B = 120000n`, `A = B + t`:
 
 ```
 pago_c   = redondeoArriba(Pc · t · A^n / (B · (A^n − B^n)))        // t > 0
