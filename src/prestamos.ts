@@ -101,9 +101,13 @@ const deCentavos = (c: bigint) => c * 10_000n
 // meses hacia abajo y el último se lleva el resto. Con t = tasa en centésimas
 // de punto y B = 120000 (12 meses · 100 % · 100), r = t / B y
 // pago = P · t · A^n / (B · (A^n − B^n)) con A = B + t, exacto en enteros.
+// Con datos inválidos (monto sin normalizar como «$10,000», tasa con más de 2
+// decimales, plazo, día o mes fuera de rango) da [] en vez de tronar: la vista
+// previa en vivo puede llamarla con lo que se va tecleando.
 export function tablaPagos(p: Pick<Prestamo, 'monto' | 'tasa' | 'meses' | 'dia' | 'primerPago'>): FilaTabla[] {
   const n = p.meses
   if (!entero(n, 1, MAX_MESES_PRESTAMO)) return []
+  if (!montoValido(p.monto) || !tasaValida(p.tasa) || !diaValido(p.dia) || !mesValido(p.primerPago)) return []
   const capital = aCentavos(units(p.monto))
   const t = units(p.tasa) / 10_000n
   const B = 120_000n
@@ -184,7 +188,7 @@ export function sinPagoMarcado(p: Prestamo, no: number): Prestamo {
 const TASA_ERROR = 'La tasa debe ser de 0% a 100%, con hasta 2 decimales.'
 
 // Null si el préstamo sirve; si no, el motivo en español. El monto se
-// normaliza con `normalizarMonto` (quien guarda debe guardar el normalizado).
+// normaliza con `normalizarMonto` (`payloadPrestamo` guarda el normalizado).
 // `cuentas` son las de Finanzas: el dinero sale de una cuenta o un apartado,
 // nunca de una tarjeta. El plazo no puede quedar por debajo de un pago ya
 // marcado, para no perderlo al editar.
@@ -201,7 +205,8 @@ export function prestamoError(d: DatosPrestamo, cuentas: Cuenta[]): string | nul
   if (!diaValido(d.dia)) return 'El día de pago debe ser del 1 al 28 o el último del mes.'
   if (!mesValido(d.primerPago)) return 'El primer pago debe ser un mes AAAA-MM.'
   if (d.primerPago < d.entregado.slice(0, 7)) return 'El primer pago no puede ser antes del mes en que prestaste.'
-  if (d.cuentaId !== undefined) {
+  // '' (un select en «ninguna») es lo mismo que sin cuenta, como en payloadPrestamo.
+  if (d.cuentaId !== undefined && d.cuentaId !== '') {
     const c = cuentas.find((x) => x.id === d.cuentaId)
     if (!c) return 'Esa cuenta ya no existe; elige otra.'
     if (c.tipo === 'tarjeta') return 'El dinero sale de una cuenta, no de una tarjeta.'
@@ -210,9 +215,12 @@ export function prestamoError(d: DatosPrestamo, cuentas: Cuenta[]): string | nul
     if (typeof d.nota !== 'string') return 'La nota debe ser texto.'
     if (d.nota.length > MAX_NOTA_PRESTAMO) return 'La nota puede tener hasta 500 caracteres.'
   }
+  const vistos = new Set<number>()
   for (const x of d.pagos ?? []) {
     if (!entero(x?.no, 1, Number.MAX_SAFE_INTEGER)) return 'Hay un pago marcado sin número.'
     if (x.no > d.meses) return `Ya marcaste el pago ${x.no}; el plazo no puede ser menor.`
+    if (vistos.has(x.no)) return `El pago ${x.no} está marcado dos veces.`
+    vistos.add(x.no)
     if (!fechaValida(x.fecha)) return `La fecha del pago ${x.no} debe ser AAAA-MM-DD.`
     if (!montoValido(x.monto)) return `El monto del pago ${x.no} debe ser mayor que $0, con hasta 2 decimales.`
   }
@@ -265,11 +273,12 @@ export function readPrestamo(row: { $id: string; creada?: unknown; payload?: unk
 }
 
 // El JSON del `payload` de la fila, sin `id` ni `creada` y sin los opcionales
-// vacíos.
+// vacíos. El monto va normalizado (`normalizarMonto`), para que lo tecleado
+// («$10,000») no dé una fila que `readPrestamo` descarte al leerla.
 export function payloadPrestamo(p: Prestamo | DatosPrestamo): string {
   const out: Record<string, unknown> = {
     persona: p.persona,
-    monto: p.monto,
+    monto: normalizarMonto(p.monto),
     entregado: p.entregado,
     tasa: p.tasa,
     meses: p.meses,

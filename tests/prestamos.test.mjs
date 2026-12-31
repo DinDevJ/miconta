@@ -32,8 +32,8 @@ test('tablaPagos reproduce la tabla de $10,000 al 12% a 6 meses', () => {
 })
 
 test('tablaPagos con tasa de 2 decimales y monto con centavos cierra en $0', () => {
-  const t = tablaPagos({ monto: '25000.50', tasa: '8.5', meses: 12, dia: 'ultimo', primerPago: '2027-01' })
-  assert.equal(t.length, 12)
+  const t = tablaPagos({ monto: '25000.50', tasa: '7.25', meses: 9, dia: 'ultimo', primerPago: '2027-01' })
+  assert.equal(t.length, 9)
   assert.equal(t.at(-1).saldo, 0n)
   // Cada saldo = saldo anterior + interés − pago, al centavo.
   let saldo = units('25000.50')
@@ -149,15 +149,15 @@ test('prestamoError valida cada campo', () => {
   ]
   assert.equal(prestamoError(ok, []), null)
   assert.equal(prestamoError({ ...ok, monto: '$10,000.50' }, []), null)
-  assert.equal(prestamoError({ ...ok, tasa: '8.5', dia: 28, primerPago: '2026-12' }, []), null)
+  assert.equal(prestamoError({ ...ok, tasa: '6.75', dia: 28, primerPago: '2026-12' }, []), null)
   assert.equal(prestamoError({ ...ok, cuentaId: 'c1' }, cuentas), null)
   assert.equal(prestamoError({ ...ok, persona: ' ' }, []), 'Escribe a quién le prestaste.')
   assert.equal(prestamoError({ ...ok, persona: 'x'.repeat(81) }, []), 'El nombre puede tener hasta 80 caracteres.')
   assert.equal(prestamoError({ ...ok, monto: '0' }, []), 'El monto debe ser mayor que $0.')
   assert.equal(prestamoError({ ...ok, entregado: '2026-02-30' }, []), 'La fecha en que prestaste debe ser AAAA-MM-DD.')
   assert.equal(prestamoError({ ...ok, tasa: '100.5' }, []), 'La tasa debe ser de 0% a 100%, con hasta 2 decimales.')
-  assert.equal(prestamoError({ ...ok, tasa: '8,5' }, []), 'La tasa debe ser de 0% a 100%, con hasta 2 decimales.')
-  assert.equal(prestamoError({ ...ok, tasa: '8.555' }, []), 'La tasa debe ser de 0% a 100%, con hasta 2 decimales.')
+  assert.equal(prestamoError({ ...ok, tasa: '6,75' }, []), 'La tasa debe ser de 0% a 100%, con hasta 2 decimales.')
+  assert.equal(prestamoError({ ...ok, tasa: '6.755' }, []), 'La tasa debe ser de 0% a 100%, con hasta 2 decimales.')
   assert.equal(prestamoError({ ...ok, tasa: '100' }, []), null)
   assert.equal(prestamoError({ ...ok, meses: 121 }, []), 'El plazo debe ser de 1 a 120 meses.')
   assert.equal(prestamoError({ ...ok, meses: 0 }, []), 'El plazo debe ser de 1 a 120 meses.')
@@ -207,4 +207,34 @@ test('readPrestamo descarta un día o tasa inválidos', () => {
   assert.equal(readPrestamo({ $id: 'x', payload: { ...base, tasa: '200' } }), null)
   assert.equal(readPrestamo({ $id: 'x', payload: { ...base, meses: 1.5 } }), null)
   assert.ok(readPrestamo({ $id: 'x', payload: base }))
+})
+
+test('tablaPagos con datos sin normalizar o fuera de rango da [] sin tronar', () => {
+  assert.deepEqual(tablaPagos({ ...demo, monto: '$10,000' }), [])
+  assert.deepEqual(tablaPagos({ ...demo, monto: '10,000' }), [])
+  assert.deepEqual(tablaPagos({ ...demo, monto: '0' }), [])
+  assert.deepEqual(tablaPagos({ ...demo, tasa: '6.755' }), [])
+  assert.deepEqual(tablaPagos({ ...demo, tasa: '' }), [])
+  assert.deepEqual(tablaPagos({ ...demo, dia: 30 }), [])
+  assert.deepEqual(tablaPagos({ ...demo, primerPago: '2027-13' }), [])
+  const p = { ...demo, monto: '$10,000', id: 'p', persona: 'x', entregado: '2026-12-15', creada: '', pagos: [] }
+  assert.equal(estadoPrestamo(p, '2027-01-01').total, 0n)
+})
+
+test('prestamoError: cuentaId vacía es sin cuenta y un pago repetido se rechaza', () => {
+  const ok = { persona: 'Préstamo demo', monto: '10000', entregado: '2026-12-31', tasa: '12', meses: 6, dia: 'ultimo', primerPago: '2027-01' }
+  assert.equal(prestamoError({ ...ok, cuentaId: '' }, []), null)
+  assert.equal(prestamoError({ ...ok, pagos: [
+    { no: 1, fecha: '2027-01-31', monto: '100' }, { no: 1, fecha: '2027-02-01', monto: '200' },
+  ] }, []), 'El pago 1 está marcado dos veces.')
+})
+
+test('payloadPrestamo guarda el monto normalizado y la fila se vuelve a leer', () => {
+  const d = { persona: 'Préstamo demo', monto: '$10,000.50', entregado: '2026-12-31', tasa: '12', meses: 6, dia: 'ultimo',
+    primerPago: '2027-01', cuentaId: '' }
+  assert.equal(prestamoError(d, []), null)
+  const json = JSON.parse(payloadPrestamo(d))
+  assert.equal(json.monto, '10000.50')
+  assert.equal('cuentaId' in json, false)
+  assert.equal(readPrestamo({ $id: 'x', payload: payloadPrestamo(d) }).monto, '10000.50')
 })
