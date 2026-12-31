@@ -4499,3 +4499,139 @@ i.cal-cel {
 .metas-lista-inicio .meta-tarjeta {
   box-shadow: none;
 }
+
+/* «Te deben» (Prestamos.tsx): una tarjeta por préstamo y su tabla como la del
+   papel. El estado va siempre en un chip con texto («Atrasado», «Liquidado»);
+   la barra de lo pagado reutiliza `.meta-barra` y lleva el porcentaje en texto. */
+.prestamos-lista {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 10px;
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.prestamo-tarjeta {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  min-width: 0;
+  padding: 12px 14px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.prestamo-tarjeta p {
+  margin: 0;
+}
+.prestamo-cabeza {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+.prestamo-persona {
+  min-width: 0;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.prestamo-atraso {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.prestamo-atrasados {
+  color: var(--bad);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.prestamo-debe b {
+  font-size: 1.15rem;
+}
+.prestamo-pagado {
+  color: var(--ink-2);
+  font-size: 0.84rem;
+}
+.prestamo-proximo {
+  color: var(--ink-2);
+  font-size: 0.9rem;
+}
+.prestamo-previa {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border-radius: 10px;
+  font-weight: 600;
+}
+.prestamo-tabla {
+  display: grid;
+  gap: 12px;
+}
+.prestamo-tabla p {
+  margin: 0;
+}
+.prestamo-condiciones {
+  color: var(--ink-2);
+}
+.prestamo-tabla td {
+  vertical-align: top;
+}
+.prestamo-tabla caption {
+  caption-side: top;
+  padding: 0 0 6px;
+  text-align: left;
+}
+.prestamo-tabla th:first-child,
+.prestamo-tabla td:first-child {
+  padding-left: 10px;
+}
+.prestamo-tabla td.num,
+.prestamo-tabla .prestamo-fecha {
+  white-space: nowrap;
+}
+.prestamo-tabla .prestamo-pagado-celda {
+  min-width: 150px;
+}
+.prestamo-tabla td .meta-casilla {
+  margin: -8px 0 -4px -8px;
+}
+.prestamo-tabla tfoot td {
+  font-weight: 650;
+  background: var(--surface-2);
+}
+.prestamo-diferencia {
+  color: var(--warn);
+  font-weight: 600;
+}
+.prestamo-cambiar {
+  margin-top: 6px;
+  padding: 4px 10px;
+  font-size: 0.8125rem;
+}
+.prestamo-cambio-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.prestamo-cambio-form label {
+  display: grid;
+  gap: 4px;
+}
+.prestamo-cambio-acciones {
+  display: flex;
+  gap: 8px;
+}
+.prestamo-cambio-form .error {
+  flex-basis: 100%;
+  margin: 0;
+}
+.prestamo-intereses ul {
+  margin: 0;
+  padding-left: 18px;
+}

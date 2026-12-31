@@ -27,6 +27,9 @@ import { refreshCierre } from './Cierre'
 import { colaFinanzas } from './colaFinanzas'
 import { CHIP_ESTADO, cuandoPagar, DeboCard, fechaPago, SIN_AJUSTES, SIN_MONTO, SOLO_MANUAL } from './DeboCard'
 import { PendientesCajita } from './PendientesCajita'
+import { PrestamosCard } from './Prestamos'
+import { estadoPrestamo } from './prestamos'
+import { usePrestamos } from './usePrestamos'
 import { cajitasNu, enSuTope, pendientesCajita } from './cajitas'
 import { encabezado } from './deuda'
 import { destinoPendiente } from './enlace'
@@ -1112,6 +1115,13 @@ export function Finanzas({
     mov.recargar()
     setContestadas((n) => n + 1)
   })
+  // Los préstamos que hizo el dueño («Te deben»): su sección, la línea aparte
+  // en `DeboCard` (nunca en Tengo ni en Neto) y sus pagos en el calendario.
+  const prest = usePrestamos()
+  const teDeben = useMemo(
+    () => prest.prestamos.reduce((s, p) => s + estadoPrestamo(p, hoy).teDeben, 0n),
+    [prest.prestamos, hoy],
+  )
   const listo = mov.state === 'listo'
   const movs = mov.movimientos
   const enc = useMemo(() => encabezado(finanzas, movs, hoy, desde), [finanzas, movs, hoy, desde])
@@ -1210,6 +1220,7 @@ export function Finanzas({
         cargadoDesde: desde + '-01',
         cuentas: finanzas.cuentas,
         sinPago: periodosSinPago(sobres.tarjetas),
+        prestamos: prest.prestamos,
         sat:
           pagoState === 'listo'
             ? {
@@ -1221,7 +1232,7 @@ export function Finanzas({
               }
             : null,
       }),
-    [hoy, movs, desde, finanzas.cuentas, sobres.tarjetas, pagoState, pagoMes, pagoAcuse, fechaAlta, impuestos, pagoMotivo],
+    [hoy, movs, desde, finanzas.cuentas, sobres.tarjetas, prest.prestamos, pagoState, pagoMes, pagoAcuse, fechaAlta, impuestos, pagoMotivo],
   )
   // Each change is applied to the finanzas stored now (see `saveFinanzas`),
   // after the ones already in the queue; the queue shows what was saved.
@@ -1489,6 +1500,20 @@ export function Finanzas({
             carga={{ state: mov.state, error: mov.error }}
             abrirMsi={setMsiDe}
             vsMesPasado={textoNetoVsMesPasado(netoVsMesPasado(finanzas, mes))}
+            teDeben={teDeben}
+          />
+          <PrestamosCard
+            prestamos={prest.prestamos}
+            estado={prest.estado}
+            error={prest.error}
+            cuentas={finanzas.cuentas}
+            guardar={prest.guardar}
+            hoy={hoy}
+            recargar={prest.recargar}
+            avisosCambiaron={() => {
+              mov.recargar()
+              setContestadas((n) => n + 1)
+            }}
           />
           <CalendarioCard cal={cal} cuentas={finanzas.cuentas} carga={cargaDeGastos} />
           <TarjetasCard

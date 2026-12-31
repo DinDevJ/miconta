@@ -234,8 +234,12 @@ export function DeboCard({
   carga,
   abrirMsi,
   vsMesPasado,
+  teDeben = 0n,
 }: {
   datos: ReturnType<typeof encabezado>
+  // Lo que te deben de tus préstamos («Te deben»): va aparte, nunca en Tengo
+  // ni en Neto (ese dinero no ha regresado).
+  teDeben?: bigint
   // «+$X vs el mes pasado» (`textoNetoVsMesPasado`), solo con saldos
   // capturados; null si no hay cuentas que comparar.
   vsMesPasado: ReturnType<typeof textoNetoVsMesPasado>
@@ -320,6 +324,13 @@ export function DeboCard({
                 {vsMesPasado && <dd className="debo-vs num">{vsMesPasado.cambio}</dd>}
                 {vsMesPasado?.nota && <dd className="help">{vsMesPasado.nota}</dd>}
               </div>
+              {teDeben > 0n && (
+                <div>
+                  <dt>Te deben</dt>
+                  <dd className="debo-cifra num">{mxn(teDeben)}</dd>
+                  <dd className="help">Préstamos; no entra en Tengo ni en Neto</dd>
+                </div>
+              )}
               {datos.generan30d > 0n && (
                 <div>
                   <dt>Tus cajitas te generan</dt>
