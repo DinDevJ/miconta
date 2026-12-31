@@ -2190,7 +2190,7 @@ Cifras:
 Criterios:
 - Los traspasos entre cuentas propias y los pagos al SAT no son gastos; no los cuentes ni los critiques como gasto.
 - Los movimientos de cajita mueven dinero entre su cuenta y sus cajitas: no son gastos ni ingresos.
-- Un movimiento con prestamo es dinero que el due\xF1o prest\xF3 a esa persona o un pago que le hizo de ese pr\xE9stamo: es traspaso, no gasto ni ingreso.
+- Un movimiento con prestamo (el nombre de una persona) es dinero que el due\xF1o prest\xF3 a esa persona o un pago que esa persona le hizo al due\xF1o de ese pr\xE9stamo: es traspaso, no gasto ni ingreso.
 - El efectivo cobrado sin factura debe ir en la factura global (LISR 113-G); si aparece, recu\xE9rdalo y recomienda confirmarlo con su contador. No des asesor\xEDa legal ni fiscal definitiva.
 - Los movimientos "por revisar" no cuentan en las cifras hasta que el due\xF1o los corrija; si hay, menci\xF3nalo.
 

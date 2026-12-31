@@ -420,7 +420,7 @@ test('movimientos: un aviso ligado a un préstamo es traspaso, trae la persona y
   const fila = todos.filas.find((f) => f.prestamo)
   assert.deepEqual([fila.tipo, fila.monto, fila.prestamo], ['traspaso', '$2,000.00', 'Préstamo demo'])
   assert.equal(todos.filas.filter((f) => 'prestamo' in f).length, 1)
-  assert.ok(SISTEMA.includes('Un movimiento con prestamo es dinero que el dueño prestó'))
+  assert.ok(SISTEMA.includes('es dinero que el dueño prestó a esa persona o un pago que esa persona le hizo al dueño de ese préstamo'))
 })
 
 test('el prompt dice que la cajita no es gasto ni ingreso y panorama trae la deuda total', () => {
