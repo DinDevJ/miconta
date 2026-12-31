@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type ReactNode } from 'react'
-import { ChevronLeft, ChevronRight, PenLine, Smartphone, Trash2 } from 'lucide-react'
+import { ChevronLeft, ChevronRight, HandCoins, PenLine, Smartphone, Trash2 } from 'lucide-react'
 import { borrarMovimiento, corregirMovimiento, marcarAvisoPrestamo, saveReglas } from './api'
 import { fullDate } from './inicio'
 import { Modal } from './ImportDialog'
@@ -909,6 +909,12 @@ export function Movimientos({
                       <span className="chip plain">
                         <PenLine size={12} aria-hidden="true" />
                         Anotado a mano
+                      </span>
+                    )}
+                    {m.prestamo && (
+                      <span className="chip plain">
+                        <HandCoins size={12} aria-hidden="true" />
+                        Préstamo · {m.prestamo}
                       </span>
                     )}
                     {m.categoria && <span className="chip plain">{m.categoria}</span>}
