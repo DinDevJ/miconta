@@ -1080,8 +1080,9 @@ export async function editarPrestamo(id: string, cambio: (p: Prestamo) => Presta
   return editarPrestamoCon(id, cambio, pasosPrestamo(id))
 }
 
-// Borra el préstamo para siempre; si ya no existía, no hay nada que hacer. Los
-// avisos ligados conservan su marca (siguen fuera de gastos e ingresos).
+// Borra el préstamo para siempre; si ya no existía, no hay nada que hacer. No
+// toca los avisos: quien borra quita antes sus marcas (`PrestamoDialog`, con lo
+// que relee de lo guardado).
 export async function borrarPrestamo(id: string): Promise<void> {
   try {
     await db.deleteRow({ ...prestamosTable, rowId: id })
