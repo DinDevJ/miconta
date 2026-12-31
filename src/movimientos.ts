@@ -628,6 +628,19 @@ export function correccionDe(
   }
 }
 
+// Lo que guarda «Guardar nota» en un aviso ligado a un préstamo: solo cambia
+// la nota. El tipo y la categoría corregidos antes se conservan tal cual (el
+// detalle los ve como traspaso por la marca), para que al desligarlo el aviso
+// vuelva a ser lo que el dueño había corregido.
+export function correccionSoloNota(previa: Correccion | undefined, nota: string): Correccion {
+  const n = nota.trim()
+  return {
+    ...(previa?.tipo ? { tipo: previa.tipo } : {}),
+    ...(previa?.categoria !== undefined ? { categoria: previa.categoria } : {}),
+    ...(n ? { nota: n } : {}),
+  }
+}
+
 export function reglaError(r: Regla): string | null {
   const n = r.texto.trim().length
   if (n < 2 || n > 80) return 'El texto de la regla debe tener entre 2 y 80 caracteres.'

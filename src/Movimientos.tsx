@@ -7,6 +7,7 @@ import { message, money, monthLabel, today, units } from './model'
 import {
   CATEGORIAS,
   correccionDe,
+  correccionSoloNota,
   enMexico,
   esManual,
   filtrarMovimientos,
@@ -178,7 +179,9 @@ function PrestamoDelAviso({
     [pago, setPago] = useState<number | null>(null),
     [error, setError] = useState(''),
     // El préstamo ya lo tiene, pero no se pudo marcar el aviso.
-    [faltaMarca, setFaltaMarca] = useState('')
+    [faltaMarca, setFaltaMarca] = useState(''),
+    // Este aviso reemplazó la entrega, pero el aviso anterior sigue marcado.
+    [faltaQuitar, setFaltaQuitar] = useState<{ avisoId: string; error: string } | null>(null)
   const prestamo = prestamos.find((p) => p.id === elegido) ?? prestamos[0]
   const filas = prestamo ? tablaPagos(prestamo) : []
   const sinMarcar = prestamo ? filas.filter((f) => !prestamo.pagos.some((x) => x.no === f.no)) : []
@@ -195,41 +198,58 @@ function PrestamoDelAviso({
       ocupado(false)
     }
   }
-  // La marca del aviso, después de guardar el préstamo.
-  async function marcar(p: Prestamo, tipo: 'entrega' | 'pago') {
+  // Después de guardar el préstamo: la marca de este aviso y, si reemplazó la
+  // entrega, quitar la del aviso anterior (`anterior`). Solo con las dos se
+  // cierra el detalle; si una falla, se dice cuál y se puede reintentar.
+  async function terminar(p: Prestamo, tipo: 'entrega' | 'pago', anterior?: string) {
+    let marcado = true
     try {
       await marcarAvisoPrestamo(aviso.id, { prestamoId: p.id, persona: p.persona, tipo })
+      setFaltaMarca('')
     } catch (err) {
+      marcado = false
       setFaltaMarca(`Se marcó en el préstamo, pero no pude marcar el aviso: ${message(err)}`)
-      return
     }
-    cambio()
+    if (anterior) {
+      try {
+        await quitarMarcaAviso(anterior)
+        setFaltaQuitar(null)
+      } catch (err) {
+        setFaltaQuitar({ avisoId: anterior, error: message(err) })
+        return
+      }
+    }
+    if (marcado) cambio()
   }
   const ligar = () =>
     correr(async () => {
       if (!prestamo || !direccion) return
       const entrega = direccion === 'sale'
       if (!entrega && no === null) return
-      // Una entrega ligada antes a otro aviso: ese aviso deja de ser del préstamo.
-      if (entrega && prestamo.salidaId && prestamo.salidaId !== aviso.id) await quitarMarcaAviso(prestamo.salidaId)
+      // La entrega ligada antes a otro aviso, como está guardada: ese aviso
+      // deja de ser del préstamo y se le quita la marca después de guardar.
+      let anterior: string | undefined
       const r = await guardar({
         tipo: 'editar',
         id: prestamo.id,
         cambio: (p) => {
-          if (entrega) return ligarEntrega(p, aviso.id)
+          if (entrega) {
+            anterior = p.salidaId && p.salidaId !== aviso.id ? p.salidaId : undefined
+            return ligarEntrega(p, aviso.id)
+          }
           // Otra sesión marcó ese pago mientras tanto: no se pisa.
           if (p.pagos.some((x) => x.no === no && x.movimientoId !== aviso.id))
             throw new Error(`El pago ${no} ya está marcado; elige otro.`)
-          return ligarPago(p, no!, m, aviso.id)
+          const q = ligarPago(p, no!, m, aviso.id)
+          // Otra sesión acortó el plazo: el pago ya no existe y no se marca nada.
+          if (!q.pagos.some((x) => x.no === no && x.movimientoId === aviso.id))
+            throw new Error(`El préstamo cambió en otra sesión y ya no tiene el pago ${no}; elige otro.`)
+          return q
         },
       })
-      await marcar(r ?? prestamo, entrega ? 'entrega' : 'pago')
+      await terminar(r ?? prestamo, entrega ? 'entrega' : 'pago', anterior)
     })
-  const reintentar = (p: Prestamo, tipo: 'entrega' | 'pago') =>
-    correr(async () => {
-      setFaltaMarca('')
-      await marcar(p, tipo)
-    })
+  const reintentar = (p: Prestamo, tipo: 'entrega' | 'pago') => correr(() => terminar(p, tipo, faltaQuitar?.avisoId))
   const desligar = (prestamoId: string | null) =>
     correr(async () => {
       if (prestamoId) {
@@ -270,19 +290,28 @@ function PrestamoDelAviso({
   if (enPrestamo) {
     const p = enPrestamo.prestamo
     const que = enPrestamo.tipo === 'entrega' ? 'como la entrega' : `en el pago ${enPrestamo.no}`
+    const problema = faltaMarca || faltaQuitar
     return (
       <section className="mov-prestamo" aria-labelledby="mov-prestamo-titulo">
         <h3 id="mov-prestamo-titulo">Préstamo · {p.persona}</h3>
-        <p role={faltaMarca ? 'alert' : undefined} className={faltaMarca ? 'error' : 'help'}>
-          {faltaMarca || `Este aviso está ${que} del préstamo, pero falta marcarlo.`}
-        </p>
+        {!problema && <p className="help">{`Este aviso está ${que} del préstamo, pero falta marcarlo.`}</p>}
+        {faltaMarca && (
+          <p role="alert" className="error">
+            {faltaMarca}
+          </p>
+        )}
+        {faltaQuitar && (
+          <p role="alert" className="error">
+            {`Ligué este aviso como la entrega, pero no pude quitar la marca del aviso anterior: ${faltaQuitar.error}`}
+          </p>
+        )}
         {errorTexto}
         <div className="actions">
           <button type="button" className="secondary" disabled={bloqueado} onClick={() => void desligar(p.id)}>
             Desligar
           </button>
           <button type="button" className="primary" disabled={bloqueado} onClick={() => void reintentar(p, enPrestamo.tipo)}>
-            {faltaMarca ? 'Reintentar' : 'Marcar el aviso'}
+            {problema ? 'Reintentar' : 'Marcar el aviso'}
           </button>
         </div>
       </section>
@@ -398,7 +427,10 @@ function MovimientoDialog({
     if (problema) return setError(problema)
     // Only what the user changed (or had already corrected) is saved, so an
     // untouched field keeps following the rules; "Sin categoría" is saved too.
-    const c: Correccion = correccionDe(m, previa, { tipo, categoria, nota })
+    // Ligado a un préstamo, solo la nota: lo corregido antes queda igual.
+    const c: Correccion = m.prestamo
+      ? correccionSoloNota(previa, nota)
+      : correccionDe(m, previa, { tipo, categoria, nota })
     setBusy(true)
     setError('')
     try {

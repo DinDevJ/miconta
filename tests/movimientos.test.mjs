@@ -853,3 +853,30 @@ test('un manual o una cajita no toman la marca', () => {
   assert.equal(c.tipo, 'cajita')
   assert.ok(!('prestamo' in c))
 })
+
+test('correccionSoloNota: la nota de un aviso ligado conserva lo corregido antes y al desligar vuelve', async () => {
+  const { correccionSoloNota } = await import('../src/movimientos.ts')
+  // Un aviso por revisar, corregido a ingreso y luego ligado a un préstamo.
+  const previa = { tipo: 'ingreso', categoria: '' }
+  const a = aviso(NU, 'x', 'Recibiste $500.00 en tu Cuenta Nu.', '2026-12-31', {
+    prestamo: { ...MARCA, tipo: 'pago' },
+    correccion: previa,
+  })
+  const [m] = movimientosDe([a], [], [])
+  assert.equal(m.tipo, 'traspaso')
+  // «Guardar nota»: solo cambia la nota; el tipo y la categoría quedan como estaban.
+  const c = correccionSoloNota(previa, ' se lo pagó en efectivo ')
+  assert.deepEqual(c, { tipo: 'ingreso', categoria: '', nota: 'se lo pagó en efectivo' })
+  // Con correccionDe se habría escrito el traspaso de la marca.
+  assert.equal(correccionDe(m, previa, { tipo: m.tipo, categoria: m.categoria, nota: 'x' }).tipo, 'traspaso')
+  // Al desligar (sin marca), el aviso vuelve a ser ingreso con su nota.
+  const desligado = { ...a, payload: { ...a.payload, correccion: c, prestamo: undefined } }
+  delete desligado.payload.prestamo
+  const [d] = movimientosDe([desligado], [], [])
+  assert.equal(d.tipo, 'ingreso')
+  assert.equal(d.nota, 'se lo pagó en efectivo')
+  // Sin corrección previa solo se guarda la nota (o nada).
+  assert.deepEqual(correccionSoloNota(undefined, 'ok'), { nota: 'ok' })
+  assert.deepEqual(correccionSoloNota(undefined, '  '), {})
+  assert.deepEqual(correccionSoloNota({ nota: 'vieja' }, ''), {})
+})
