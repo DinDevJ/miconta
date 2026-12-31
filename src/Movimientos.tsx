@@ -247,7 +247,18 @@ function PrestamoDelAviso({
           return q
         },
       })
-      await terminar(r ?? prestamo, entrega ? 'entrega' : 'pago', anterior)
+      // Lo guardado manda: si no quedó con este aviso (p. ej. el pago quedó fuera
+      // del plazo), el aviso no se marca ni se toca la entrega anterior.
+      const ligado = r ? prestamoDelAviso([r], aviso.id) : null
+      if (!r || !ligado)
+        throw new Error(
+          entrega
+            ? 'El préstamo no quedó con este aviso como la entrega (quizá cambió en otra sesión); no marqué el aviso.'
+            : `El préstamo no quedó con este aviso en el pago ${no} (quizá ese pago ya no está en el plazo); no marqué el aviso.`,
+        )
+      // La entrega anterior (leída de lo guardado dentro del cambio) se desmarca
+      // después de guardar el préstamo y de marcar este aviso.
+      await terminar(r, ligado.tipo, ligado.tipo === 'entrega' ? anterior : undefined)
     })
   const reintentar = (p: Prestamo, tipo: 'entrega' | 'pago') => correr(() => terminar(p, tipo, faltaQuitar?.avisoId))
   const desligar = (prestamoId: string | null) =>
