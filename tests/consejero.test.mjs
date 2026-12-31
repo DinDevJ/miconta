@@ -410,6 +410,19 @@ test('movimientos: los de cajita se filtran por tipo, no entran en suma y traen 
   assert.deepEqual(tipos, ['gasto', 'ingreso', 'traspaso', 'impuestos', 'ignorado', 'revisar', 'cajita'])
 })
 
+test('movimientos: un aviso ligado a un préstamo es traspaso, trae la persona y no suma como gasto', () => {
+  const ligado = aviso('Enviaste $2,000.00 a CUENTA DEMO.', '2026-12-11')
+  ligado.payload.prestamo = { prestamoId: 'p1', persona: 'Préstamo demo', tipo: 'entrega' }
+  const d = datos({ avisos: [...datos().avisos, ligado] })
+  const todos = ejecutarHerramienta('movimientos', { mes: '2026-12' }, d)
+  assert.equal(todos.suma.gasto, '$360.50')
+  assert.equal(todos.suma.traspaso, '$2,000.00')
+  const fila = todos.filas.find((f) => f.prestamo)
+  assert.deepEqual([fila.tipo, fila.monto, fila.prestamo], ['traspaso', '$2,000.00', 'Préstamo demo'])
+  assert.equal(todos.filas.filter((f) => 'prestamo' in f).length, 1)
+  assert.ok(SISTEMA.includes('Un movimiento con prestamo es dinero que el dueño prestó'))
+})
+
 test('el prompt dice que la cajita no es gasto ni ingreso y panorama trae la deuda total', () => {
   assert.ok(
     SISTEMA.includes('- Los movimientos de cajita mueven dinero entre su cuenta y sus cajitas: no son gastos ni ingresos.'),

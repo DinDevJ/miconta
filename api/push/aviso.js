@@ -95,6 +95,14 @@ var CATEGORIAS = [
   "Otros"
 ];
 var TIPOS_ELEGIBLES = ["gasto", "ingreso", "traspaso", "impuestos", "ignorado", "revisar"];
+function marcaPrestamoValida(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const o = v;
+  if (typeof o.prestamoId !== "string" || !o.prestamoId.trim()) return null;
+  if (typeof o.persona !== "string" || !o.persona.trim()) return null;
+  if (o.tipo !== "entrega" && o.tipo !== "pago") return null;
+  return { prestamoId: o.prestamoId, persona: o.persona.trim().slice(0, 80), tipo: o.tipo };
+}
 var FUENTE_MANUAL = "manual";
 function leerPayload(raw) {
   if (typeof raw !== "string") return null;
@@ -369,6 +377,17 @@ function aplicar(m, a, reglas) {
     if (!c2) return { ...m };
     const r2 = { ...m, nota: c2.nota ?? m.nota };
     return c2.tipo === "ignorado" ? { ...r2, tipo: "ignorado", origen: "correccion" } : r2;
+  }
+  const marca = marcaPrestamoValida(a.payload.prestamo);
+  if (marca) {
+    return {
+      ...m,
+      tipo: "traspaso",
+      categoria: "",
+      origen: "correccion",
+      prestamo: marca.persona,
+      nota: a.payload.correccion?.nota ?? m.nota
+    };
   }
   let r = { ...m };
   const t = normalizarTexto(`${a.payload.titulo ?? ""} ${a.payload.texto ?? ""}`);

@@ -118,6 +118,17 @@ test('sobresDelMes: traspasos del mes en una sola fila, el par emparejado cuenta
   assert.equal(sobresDelMes({ ...base, movs, impuestos: 0n }).sinIdentificar, 570n * M)
 })
 
+test('los traspasos de un préstamo no van en «sin identificar»', () => {
+  const movs = [
+    mov({ tipo: 'traspaso', origen: 'correccion', monto: 70n * M }),
+    mov({ tipo: 'traspaso', origen: 'correccion', monto: 3000n * M, medio: 'cuenta', clase: 'transferencia', prestamo: 'Préstamo demo' }),
+    mov({ tipo: 'traspaso', origen: 'correccion', monto: 500n * M, medio: 'cuenta', clase: 'transferencia', prestamo: 'Préstamo demo' }),
+  ]
+  const r = sobresDelMes({ ...base, movs, impuestos: 0n })
+  assert.equal(r.sinIdentificar, 70n * M)
+  assert.equal(r.ingresos, 0n)
+})
+
 test('sobresDelMes: una cuenta borrada del reparto no truena', () => {
   const r = sobresDelMes({ ...base, cuentas: [cta('op', { operacion: true })], movs: [], impuestos: 0n })
   assert.equal(r.porCuenta[1].nombre, 'Cuenta borrada')

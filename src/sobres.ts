@@ -52,7 +52,7 @@ export function chipVencimiento(dias: number): string | null {
 //   calcular, cuenta como 0);
 // - `debioIr` por cuenta según el reparto; no se sabe cuánto se movió de
 //   verdad, así que los traspasos del mes van juntos como "sin identificar"
-//   (un par emparejado cuenta una sola vez);
+//   (un par emparejado cuenta una sola vez; los de un préstamo no van);
 // - liquidez = lo asignado a la cuenta de operación menos lo que se estima
 //   pagar de tarjetas.
 export function sobresDelMes(a: {
@@ -75,6 +75,8 @@ export function sobresDelMes(a: {
   let sinIdentificar = 0n
   for (const m of a.movs) {
     if (m.fecha.slice(0, 7) !== a.mes || m.tipo !== 'traspaso' || m.monto === null) continue
+    // Lo prestado y lo que regresa de un préstamo no es dinero entre sobres.
+    if (m.prestamo) continue
     if (m.origen === 'pareja') pareja += m.monto
     else sinIdentificar += m.monto
   }

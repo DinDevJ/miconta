@@ -137,7 +137,8 @@ export function estimados(
     if (p.ladoCuenta || !p.ladoTarjeta) continue
     const tarjeta = p.ladoTarjeta
     for (const { m, cuenta } of deCuenta) {
-      if (m.sentido !== 'sale' || m.origen === 'pareja') continue
+      // Lo que se prestó (aviso ligado a un préstamo) no es el lado cuenta de un pago.
+      if (m.sentido !== 'sale' || m.origen === 'pareja' || m.prestamo) continue
       if (m.clase !== 'transferencia' && m.clase !== 'pago') continue
       const clave = bancoDe(m.comercio)
       const alBanco = clave !== null && BANCOS[clave].aviso === tarjeta.banco

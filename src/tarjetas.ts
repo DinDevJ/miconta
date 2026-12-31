@@ -474,10 +474,11 @@ export function cuentaDelBanco(banco: Banco, cuentas: Cuenta[]): Cuenta | null {
 
 // Un aviso que `pagosDeTarjeta` toma como pago a tarjeta: traspaso de `clase`
 // 'pagoTarjeta' con monto que no se emparejó como transferencia entre cuentas
-// propias. `estimados` lo salta en los avisos de la cuenta para no restarlo dos
-// veces.
+// propias ni se ligó a un préstamo (un cargo a la cuenta BBVA puede ser lo que
+// se prestó). `estimados` lo salta en los avisos de la cuenta para no restarlo
+// dos veces.
 export const esPagoDeTarjeta = (m: Movimiento): boolean =>
-  m.tipo === 'traspaso' && m.clase === 'pagoTarjeta' && m.monto !== null && m.origen !== 'pareja'
+  m.tipo === 'traspaso' && m.clase === 'pagoTarjeta' && m.monto !== null && m.origen !== 'pareja' && !m.prestamo
 
 // Todos los pagos a tarjeta de `movs`, uno por pago real, con la clave del
 // aviso que lo representa (el del lado cuenta si lo hay). Solo traspasos de

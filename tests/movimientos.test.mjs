@@ -20,6 +20,7 @@ import {
   TIPOS_ELEGIBLES,
   enMexico,
   compararMovimientos,
+  marcaPrestamoValida,
 } from '../src/movimientos.ts'
 import { units } from '../src/model.ts'
 
@@ -758,4 +759,97 @@ test('compararMovimientos: fecha desc, instante desc, sin instante al final, lue
     { fecha: '2026-12-17', id: '5' },
   ]
   assert.deepEqual([...lista].sort(compararMovimientos).map((x) => x.id), ['4', '3', '2', '5', '1'])
+})
+
+// ---- Avisos ligados a un préstamo (datos falsos)
+
+const MARCA = { prestamoId: 'p1', persona: 'Préstamo demo', tipo: 'entrega' }
+
+test('un aviso ligado a un préstamo es traspaso sin categoría y conserva el sentido', () => {
+  const a = aviso(NU, 'Transferencia exitosa', 'Enviaste $3,000.00 a CUENTA DEMO.', '2026-12-03', { prestamo: MARCA })
+  const [m] = movimientosDe([a], [], [])
+  assert.equal(m.tipo, 'traspaso')
+  assert.equal(m.categoria, '')
+  assert.equal(m.prestamo, 'Préstamo demo')
+  assert.equal(m.sentido, 'sale')
+  assert.equal(m.origen, 'correccion')
+  assert.equal(m.monto, units('3000.00'))
+  // Un pago recibido también: traspaso que entra.
+  const pago = aviso(NU, 'x', 'Recibiste $500.00 en tu Cuenta Nu.', '2026-12-31', {
+    prestamo: { ...MARCA, tipo: 'pago' },
+  })
+  const [p] = movimientosDe([pago], [], [])
+  assert.equal(p.tipo, 'traspaso')
+  assert.equal(p.sentido, 'entra')
+  assert.equal(p.prestamo, 'Préstamo demo')
+  // Sin marca, nada cambia.
+  const [g] = movimientosDe([aviso(NU, 'x', 'Enviaste $3,000.00 a CUENTA DEMO.', '2026-12-03')], [], [])
+  assert.equal(g.tipo, 'gasto')
+  assert.ok(!('prestamo' in g))
+})
+
+test('la marca de préstamo gana a reglas y correcciones y emparejarTraspasos no la toca', () => {
+  const ligado = aviso(NU, 'x', 'Enviaste $1,000.00 a TIENDA DEMO.', '2026-12-01', {
+    prestamo: MARCA,
+    correccion: { tipo: 'ingreso', categoria: 'Comida', nota: 'se lo di en la mañana' },
+  })
+  const reglas = [{ texto: 'tienda demo', tipo: 'gasto', categoria: 'Comida' }]
+  // Un ingreso de otro banco del mismo monto al día siguiente y un acuse pagado del mismo monto.
+  const abono = aviso(BBVA, 'BBVA', 'Tienes un abono a tu cuenta *1234 de $1,000.00.', '2026-12-02')
+  const acuses = [{ amount: '1000.00', paidOn: '2026-12-01' }]
+  const ms = movimientosDe([ligado, abono], reglas, acuses)
+  const m = ms.find((x) => x.id === ligado.id)
+  assert.equal(m.tipo, 'traspaso')
+  assert.equal(m.categoria, '')
+  assert.equal(m.origen, 'correccion')
+  assert.equal(m.nota, 'se lo di en la mañana')
+  const i = ms.find((x) => x.id === abono.id)
+  assert.equal(i.tipo, 'ingreso')
+  assert.equal(i.origen, 'lector')
+})
+
+test('una marca de préstamo dañada se ignora', () => {
+  for (const prestamo of [
+    { persona: 5 },
+    { prestamoId: 'p1', persona: '', tipo: 'pago' },
+    { prestamoId: '', persona: 'Préstamo demo', tipo: 'pago' },
+    { prestamoId: 'p1', persona: 'Préstamo demo', tipo: 'otro' },
+    'Préstamo demo',
+    [MARCA],
+    null,
+  ]) {
+    const [m] = movimientosDe([aviso(NU, 'x', 'Enviaste $1,000.00 a TIENDA DEMO.', '2026-12-01', { prestamo })], [], [])
+    assert.equal(m.tipo, 'gasto')
+    assert.ok(!('prestamo' in m))
+  }
+  assert.equal(marcaPrestamoValida({ persona: 5 }), null)
+  assert.deepEqual(marcaPrestamoValida({ ...MARCA, persona: '  Préstamo demo  ', extra: 1 }), MARCA)
+  assert.equal(marcaPrestamoValida({ ...MARCA, persona: 'x'.repeat(100) }).persona, 'x'.repeat(80))
+})
+
+test('un manual o una cajita no toman la marca', () => {
+  const manual = {
+    id: 'g1',
+    month: '2026-12',
+    fecha: '2026-12-05',
+    fuente: 'manual',
+    estado: 'revisado',
+    payload: {
+      eventId: '',
+      tipoMensaje: 'manual',
+      recibido: '',
+      fuente: 'manual',
+      texto: '',
+      manual: { monto: '120.00', comercio: 'Tienda demo', categoria: 'Súper', cuentaId: 'c1', banco: 'Otro', medio: 'cuenta', capturado: '2026-12-05T18:00:00Z' },
+      prestamo: MARCA,
+    },
+  }
+  const [g] = movimientosDe([manual], [], [])
+  assert.equal(g.tipo, 'gasto')
+  assert.equal(g.categoria, 'Súper')
+  assert.ok(!('prestamo' in g))
+  const caj = aviso(NU, 'Agregaste dinero a tu Cajita 💰', '', '2026-12-05', { prestamo: MARCA })
+  const [c] = movimientosDe([caj], [], [])
+  assert.equal(c.tipo, 'cajita')
+  assert.ok(!('prestamo' in c))
 })

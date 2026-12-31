@@ -198,6 +198,36 @@ test('un pago visto solo del lado de la tarjeta resta a la única cuenta de su b
   assert.equal(estimados(finanzas(), [pago], HOY).get('nu').monto, units('3500.00'))
 })
 
+test('la salida ligada a un préstamo no se toma como lado cuenta de un pago a tarjeta', () => {
+  // «Recibimos tu pago» de Nu por $1,500 el 17 y una transferencia de $1,500
+  // desde la cuenta Nu el 16, ligada a un préstamo (datos falsos).
+  const pago = {
+    ...base, id: 'r', fecha: '2026-12-17', banco: 'Nu', tipo: 'traspaso', clase: 'pagoTarjeta', medio: 'tarjeta',
+    monto: units('1500.00'),
+  }
+  const envio = {
+    ...base, id: 'e', fecha: '2026-12-16', banco: 'Nu', tipo: 'gasto', clase: 'transferencia', medio: 'cuenta',
+    sentido: 'sale', comercio: 'CUENTA DEMO', monto: units('1500.00'),
+  }
+  const f = { cuentas: [...finanzas().cuentas, { id: 'cnu', nombre: 'Crédito Nu', institucion: 'Nu', tipo: 'tarjeta', saldos: [] }] }
+  // Sin la marca, la transferencia es el lado cuenta del pago: la cuenta baja una vez.
+  assert.equal(estimados(f, [pago, envio], HOY).get('nu').monto, units('3500.00'))
+  // Ligada al préstamo (traspaso por corrección): baja por la transferencia y,
+  // aparte, por el pago a la tarjeta.
+  const ligada = { ...envio, tipo: 'traspaso', origen: 'correccion', prestamo: 'Préstamo demo' }
+  assert.equal(estimados(f, [pago, ligada], HOY).get('nu').monto, units('2000.00'))
+  // Un cargo a la cuenta BBVA ligado a un préstamo no es pago de tarjeta: baja
+  // la cuenta BBVA por su sentido, una vez, y no se toma como lado cuenta de
+  // un pago a la tarjeta Nu del mismo monto.
+  const cargo = {
+    ...base, id: 'k', fecha: '2026-12-16', banco: 'BBVA', tipo: 'traspaso', clase: 'pagoTarjeta', medio: 'cuenta',
+    sentido: 'sale', origen: 'correccion', prestamo: 'Préstamo demo', monto: units('1500.00'),
+  }
+  const m = estimados(f, [pago, cargo], HOY)
+  assert.equal(m.get('bbva').monto, units('1500.00'))
+  assert.equal(m.get('nu').monto, units('3500.00'))
+})
+
 test('saldo anterior a los avisos cargados: estimado sin ajustes anteriores', () => {
   // Avisos cargados desde 2025-12 (13 meses hasta 2026-12). Sin rendimiento ni
   // avisos, un saldo de noviembre de 2025 sería "capturado".

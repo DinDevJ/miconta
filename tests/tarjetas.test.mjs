@@ -320,6 +320,16 @@ test('pagosDeTarjeta: «Recibimos tu pago» solo del lado de la tarjeta → la �
   assert.deepEqual(resumen(pagosDeTarjeta([recibimos({ terminacion: '9999' })], dos)), [['r', 'dnu', 'n2', 13518_690000n]])
 })
 
+test('pagosDeTarjeta: un aviso ligado a un préstamo no es pago de tarjeta', () => {
+  const prestamo = 'Préstamo demo'
+  assert.deepEqual(resumen(pagosDeTarjeta([cargo({ prestamo, origen: 'correccion' })], todas)), [])
+  assert.deepEqual(resumen(pagosDeTarjeta([recibimos({ prestamo, origen: 'correccion' })], todas)), [])
+  // El «Recibimos tu pago» sin marca sigue solo, sin el cargo ligado como pareja.
+  assert.deepEqual(resumen(pagosDeTarjeta([recibimos(), cargo({ prestamo, origen: 'correccion' })], todas)), [
+    ['r', 'dnu', 'cnu', 13518_690000n],
+  ])
+})
+
 test('pagosDeTarjeta: los dos lados del mismo banco son un solo pago', () => {
   const ladoCuenta = cargo({ banco: 'Nu', terminacion: '' })
   const r = pagosDeTarjeta([recibimos({ fecha: '2026-12-18' }), ladoCuenta], todas)

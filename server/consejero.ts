@@ -46,6 +46,7 @@ Cifras:
 Criterios:
 - Los traspasos entre cuentas propias y los pagos al SAT no son gastos; no los cuentes ni los critiques como gasto.
 - Los movimientos de cajita mueven dinero entre su cuenta y sus cajitas: no son gastos ni ingresos.
+- Un movimiento con prestamo es dinero que el dueño prestó a esa persona o un pago que le hizo de ese préstamo: es traspaso, no gasto ni ingreso.
 - El efectivo cobrado sin factura debe ir en la factura global (LISR 113-G); si aparece, recuérdalo y recomienda confirmarlo con su contador. No des asesoría legal ni fiscal definitiva.
 - Los movimientos "por revisar" no cuentan en las cifras hasta que el dueño los corrija; si hay, menciónalo.
 
@@ -148,6 +149,8 @@ function herramientaMovimientos(movs: Movimiento[], input: Entrada, mes: string)
       ...(m.direccion ? { direccion: m.direccion } : {}),
       // Anotado a mano por el dueño (no llegó aviso del banco).
       ...(m.manual ? { manual: true } : {}),
+      // Ligado a un préstamo que hizo el dueño (la persona): no es gasto ni ingreso.
+      ...(m.prestamo ? { prestamo: m.prestamo } : {}),
     })),
   }
 }

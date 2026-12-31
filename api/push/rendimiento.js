@@ -110,6 +110,14 @@ var CATEGORIAS = [
   "Otros"
 ];
 var TIPOS_ELEGIBLES = ["gasto", "ingreso", "traspaso", "impuestos", "ignorado", "revisar"];
+function marcaPrestamoValida(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const o = v;
+  if (typeof o.prestamoId !== "string" || !o.prestamoId.trim()) return null;
+  if (typeof o.persona !== "string" || !o.persona.trim()) return null;
+  if (o.tipo !== "entrega" && o.tipo !== "pago") return null;
+  return { prestamoId: o.prestamoId, persona: o.persona.trim().slice(0, 80), tipo: o.tipo };
+}
 var FUENTE_MANUAL = "manual";
 function leerPayload(raw) {
   if (typeof raw !== "string") return null;
@@ -385,6 +393,17 @@ function aplicar(m, a, reglas) {
     const r2 = { ...m, nota: c2.nota ?? m.nota };
     return c2.tipo === "ignorado" ? { ...r2, tipo: "ignorado", origen: "correccion" } : r2;
   }
+  const marca = marcaPrestamoValida(a.payload.prestamo);
+  if (marca) {
+    return {
+      ...m,
+      tipo: "traspaso",
+      categoria: "",
+      origen: "correccion",
+      prestamo: marca.persona,
+      nota: a.payload.correccion?.nota ?? m.nota
+    };
+  }
   let r = { ...m };
   const t = normalizarTexto(`${a.payload.titulo ?? ""} ${a.payload.texto ?? ""}`);
   for (const x of reglas) {
@@ -651,7 +670,7 @@ function cuentaDelBanco(banco, cuentas) {
   const propias = cuentas.filter((c) => c.tipo === "cuenta" && bancoTarjeta(c) === banco);
   return propias.length === 1 ? propias[0] : null;
 }
-var esPagoDeTarjeta = (m) => m.tipo === "traspaso" && m.clase === "pagoTarjeta" && m.monto !== null && m.origen !== "pareja";
+var esPagoDeTarjeta = (m) => m.tipo === "traspaso" && m.clase === "pagoTarjeta" && m.monto !== null && m.origen !== "pareja" && !m.prestamo;
 function pagosDeTarjeta(movs, cuentas) {
   const pagos = movs.filter(esPagoDeTarjeta);
   const ladoCuenta = pagos.filter((m) => m.medio === "cuenta");
@@ -985,7 +1004,7 @@ function estimados(f, movs, hoy, avisosDesde) {
     if (p.ladoCuenta || !p.ladoTarjeta) continue;
     const tarjeta = p.ladoTarjeta;
     for (const { m, cuenta } of deCuenta) {
-      if (m.sentido !== "sale" || m.origen === "pareja") continue;
+      if (m.sentido !== "sale" || m.origen === "pareja" || m.prestamo) continue;
       if (m.clase !== "transferencia" && m.clase !== "pago") continue;
       const clave = bancoDe2(m.comercio);
       const alBanco = clave !== null && BANCOS[clave].aviso === tarjeta.banco;

@@ -35,6 +35,16 @@ export type RespuestaCajita = { monto: string; cuentaId: string } | { enSaldo: t
 // con la que salió el dinero (`entrega`) o un pago recibido (`pago`). La
 // escribe `marcarAvisoPrestamo` (api.ts).
 export type MarcaPrestamo = { prestamoId: string; persona: string; tipo: 'entrega' | 'pago' }
+// La marca de préstamo de un payload, o null si falta o está dañada (entonces
+// el aviso se lee como si no estuviera ligado). La persona se recorta a 80.
+export function marcaPrestamoValida(v: unknown): MarcaPrestamo | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  const o = v as Record<string, unknown>
+  if (typeof o.prestamoId !== 'string' || !o.prestamoId.trim()) return null
+  if (typeof o.persona !== 'string' || !o.persona.trim()) return null
+  if (o.tipo !== 'entrega' && o.tipo !== 'pago') return null
+  return { prestamoId: o.prestamoId, persona: o.persona.trim().slice(0, 80), tipo: o.tipo }
+}
 // Un gasto anotado a mano («Agregar gasto»): una fila de `movimientos` creada
 // desde el navegador con `fuente: 'manual'`. `monto` normalizado (> 0, hasta 2
 // decimales); `banco` y `medio` salen de la cuenta elegida al guardar;
@@ -146,6 +156,9 @@ export type Movimiento = {
   // `emparejarTraspasos` cambian `tipo` pero no `sentido`: con él `estimados`
   // mueve el saldo de la cuenta aunque el aviso ya sea traspaso o impuestos.
   sentido?: 'entra' | 'sale'
+  // Solo en avisos ligados a un préstamo (`payload.prestamo`): la persona. El
+  // aviso es traspaso: ni gasto, ni ingreso, ni pago de tarjeta, ni sobres.
+  prestamo?: string
 }
 
 // Una fila de gasto anotado a mano (por su fuente o por `payload.manual`).
@@ -563,6 +576,20 @@ export function aplicar(m: Movimiento, a: Aviso, reglas: Regla[]): Movimiento {
     if (!c) return { ...m }
     const r = { ...m, nota: c.nota ?? m.nota }
     return c.tipo === 'ignorado' ? { ...r, tipo: 'ignorado', origen: 'correccion' } : r
+  }
+  // Ligado a un préstamo: traspaso sin categoría, gane a reglas y correcciones
+  // (de la corrección solo cuenta la nota). `origen` 'correccion' lo deja fuera
+  // de `emparejarTraspasos`; conserva el `sentido` del lector.
+  const marca = marcaPrestamoValida(a.payload.prestamo)
+  if (marca) {
+    return {
+      ...m,
+      tipo: 'traspaso',
+      categoria: '',
+      origen: 'correccion',
+      prestamo: marca.persona,
+      nota: a.payload.correccion?.nota ?? m.nota,
+    }
   }
   let r: Movimiento = { ...m }
   const t = normalizarTexto(`${a.payload.titulo ?? ''} ${a.payload.texto ?? ''}`)
