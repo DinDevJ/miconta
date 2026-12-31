@@ -32,12 +32,14 @@ import {
 import { paymentDefaults, paymentPatch, recoveredPayment } from './cierre'
 import { readSettings, type Settings } from './settings'
 import { prefsConFinanzas, type Cuenta, type Finanzas } from './finanzas'
-import { avisoDeFila, compararMovimientos, enMexico, filaDelDueno, leerPayload, prefsConReglas, type Aviso, type Correccion, type RespuestaCajita, type Regla } from './movimientos'
+import { avisoDeFila, compararMovimientos, enMexico, filaDelDueno, leerPayload, prefsConReglas, type Aviso, type Correccion, type MarcaPrestamo, type RespuestaCajita, type Regla } from './movimientos'
 import { crearGasto, filaGastoManual, type DatosGasto } from './gastoManual'
 import { importZip, zipInvoice, type ZipSummary } from './masivo'
 import { leerPush, prefsConPush, type PushPrefs, type Suscripcion } from './push'
 import type { DatosMeta, Meta } from './metas'
 import { SIN_TABLA_METAS, crearMetaCon, editarMetaCon, filasDeMetas, type PasosMeta } from './metasGuardado'
+import type { DatosPrestamo, Prestamo } from './prestamos'
+import { SIN_TABLA_PRESTAMOS, crearPrestamoCon, editarPrestamoCon, filasDePrestamos, type PasosPrestamo } from './prestamosGuardado'
 import {
   complementName,
   planComplement,
@@ -867,6 +869,26 @@ export async function responderCajita(a: Aviso, r: RespuestaCajita): Promise<Avi
   return aviso
 }
 
+// Liga (o, con null, desliga) el aviso `avisoId` a un préstamo: pone o borra
+// `payload.prestamo` y lo marca revisado. Se aplica al contenido guardado, no a
+// la copia de esta pestaña; el préstamo no se toca (puede ya no existir).
+export async function marcarAvisoPrestamo(avisoId: string, marca: MarcaPrestamo | null): Promise<Aviso> {
+  const stored = await db.getRow({ ...movimientosTable, rowId: avisoId })
+  const payload = leerPayload(stored.payload)
+  if (!payload)
+    throw new Error('No pude leer este aviso: su contenido guardado está dañado.')
+  if (marca) payload.prestamo = marca
+  else delete payload.prestamo
+  const row = await db.updateRow({
+    ...movimientosTable,
+    rowId: avisoId,
+    data: { payload: JSON.stringify(payload), estado: 'revisado' },
+  })
+  const aviso = avisoDeFila(row)
+  if (!aviso) throw new Error('No pude leer este aviso tras guardarlo.')
+  return aviso
+}
+
 // ---------------------------------------------------------------- metas
 
 // Una fila por meta (tabla `metas`), con los permisos del dueño: editar o
@@ -958,6 +980,103 @@ export async function editarMeta(id: string, cambio: (m: Meta) => Meta): Promise
 export async function borrarMeta(id: string): Promise<void> {
   try {
     await db.deleteRow({ ...metasTable, rowId: id })
+  } catch (err) {
+    if (!isCode(err, 404)) throw err
+  }
+}
+
+// ---------------------------------------------------------------- préstamos
+
+// Una fila por préstamo (tabla `prestamos`), con los permisos del dueño, como
+// las metas: marcar un pago toca solo la fila de ese préstamo.
+const prestamosTable = { databaseId: table.databaseId, tableId: 'prestamos' }
+
+// Todos los préstamos del dueño, paginando como `listMetas` y solo con sus
+// filas (`filaDelDueno`); en orden de creación. Sin la tabla (404) lo dice.
+export async function listPrestamos(): Promise<Prestamo[]> {
+  const userId = await idUsuario()
+  const rows: Models.DefaultRow[] = []
+  let cursor = ''
+  for (;;) {
+    const queries = [Query.orderAsc('$id'), Query.limit(100)]
+    if (cursor) queries.push(Query.cursorAfter(cursor))
+    let page: Models.DefaultRow[]
+    try {
+      page = (await db.listRows({ ...prestamosTable, queries, total: false })).rows
+    } catch (err) {
+      if (isCode(err, 404)) throw new Error(SIN_TABLA_PRESTAMOS)
+      throw err
+    }
+    rows.push(...page)
+    if (page.length < 100) break
+    cursor = page[page.length - 1].$id
+  }
+  return filasDePrestamos(rows, userId)
+}
+
+// El id de un préstamo nuevo: se pide UNA vez al abrir el diálogo y se
+// reutiliza en cada reintento, para que un doble clic o una respuesta perdida
+// no creen dos filas.
+export const nuevoIdPrestamo = (): string => ID.unique()
+
+// La fila `id` como préstamo, leída de lo guardado; null si no existe o no es
+// del dueño.
+async function prestamoGuardado(id: string): Promise<Prestamo | null> {
+  const userId = await idUsuario()
+  let row: Models.DefaultRow
+  try {
+    row = await db.getRow({ ...prestamosTable, rowId: id })
+  } catch (err) {
+    if (isCode(err, 404)) return null
+    throw err
+  }
+  return filasDePrestamos([row], userId)[0] ?? null
+}
+
+function prestamoDeFila(row: Models.DefaultRow, userId: string): Prestamo {
+  const p = filasDePrestamos([row], userId)[0]
+  if (!p) throw new Error('No pude leer el préstamo tras guardarlo.')
+  return p
+}
+
+// Los pasos de Appwrite sobre la fila `id` (`prestamosGuardado.ts`).
+function pasosPrestamo(id: string): PasosPrestamo {
+  return {
+    listar: listPrestamos,
+    cuentas: async () => (await loadSettings()).finanzas.cuentas,
+    crear: async (data) => {
+      const userId = await idUsuario()
+      return prestamoDeFila(await db.createRow({ ...prestamosTable, rowId: id, permissions: ownerPermissions(userId), data }), userId)
+    },
+    leer: () => prestamoGuardado(id),
+    escribir: async (payload) => {
+      const userId = await idUsuario()
+      return prestamoDeFila(await db.updateRow({ ...prestamosTable, rowId: id, data: { payload } }), userId)
+    },
+    sinPermiso,
+  }
+}
+
+// Crea el préstamo `id` (de `nuevoIdPrestamo`) con los permisos del dueño,
+// validado contra `listPrestamos()` (máximo 100) y las cuentas de Finanzas
+// guardadas. Un 409, o un error tras el que la fila sí quedó guardada, cuenta
+// como «ya guardado».
+export async function crearPrestamo(id: string, d: DatosPrestamo): Promise<Prestamo> {
+  return crearPrestamoCon(id, d, new Date().toISOString(), pasosPrestamo(id))
+}
+
+// Aplica `cambio` al préstamo tal como está guardado ahora (`db.getRow`, nunca a
+// la copia de esta pestaña: un pago marcado en otra pestaña no se pierde), lo
+// valida y escribe solo su `payload`. Lanza `PrestamoBorrado` si ya no existe.
+export async function editarPrestamo(id: string, cambio: (p: Prestamo) => Prestamo): Promise<Prestamo> {
+  return editarPrestamoCon(id, cambio, pasosPrestamo(id))
+}
+
+// Borra el préstamo para siempre; si ya no existía, no hay nada que hacer. Los
+// avisos ligados conservan su marca (siguen fuera de gastos e ingresos).
+export async function borrarPrestamo(id: string): Promise<void> {
+  try {
+    await db.deleteRow({ ...prestamosTable, rowId: id })
   } catch (err) {
     if (!isCode(err, 404)) throw err
   }

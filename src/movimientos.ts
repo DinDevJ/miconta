@@ -31,6 +31,10 @@ export type Regla = { texto: string; tipo?: TipoMov; categoria?: string }
 // Lo que el dueño contestó a un aviso de cajita: cuánto y a qué cajita, o que
 // ya estaba en su saldo capturado. Se guarda en la misma fila del aviso.
 export type RespuestaCajita = { monto: string; cuentaId: string } | { enSaldo: true }
+// Marca de un aviso ligado a un préstamo (`payload.prestamo`): la transferencia
+// con la que salió el dinero (`entrega`) o un pago recibido (`pago`). La
+// escribe `marcarAvisoPrestamo` (api.ts).
+export type MarcaPrestamo = { prestamoId: string; persona: string; tipo: 'entrega' | 'pago' }
 // Un gasto anotado a mano («Agregar gasto»): una fila de `movimientos` creada
 // desde el navegador con `fuente: 'manual'`. `monto` normalizado (> 0, hasta 2
 // decimales); `banco` y `medio` salen de la cuenta elegida al guardar;
@@ -65,6 +69,7 @@ export type Aviso = {
     correccion?: Correccion
     cajita?: RespuestaCajita
     manual?: GastoManual
+    prestamo?: MarcaPrestamo
   }
 }
 // Tolerant parse of a stored payload: null when it is empty, corrupt or not an

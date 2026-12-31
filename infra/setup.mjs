@@ -78,6 +78,7 @@ for (const definition of [
   resources.receiptTable,
   resources.movementTable,
   resources.metasTable,
+  resources.prestamosTable,
 ]) {
   await ensure(
     '/tablesdb/' + database.databaseId + '/tables',
