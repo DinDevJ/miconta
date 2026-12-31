@@ -1,12 +1,14 @@
 // Calendario de gastos tipo GitHub (Finanzas, «Tus gastos por día»): un año de
 // días coloreados por lo gastado según los avisos del celular, más los
-// próximos pagos de tarjetas y del SAT y los días de corte de las tarjetas. Puro y probado; fechas AAAA-MM-DD en
+// próximos pagos de tarjetas, del SAT y de los préstamos que hizo el dueño, y
+// los días de corte de las tarjetas. Puro y probado; fechas AAAA-MM-DD en
 // UTC, montos en millonésimas `bigint`.
 import type { Receipt } from './api.ts'
 import type { Cuenta } from './finanzas.ts'
 import { aCentavos, satPagado } from './flujo.ts'
 import { antesDeAlta, defaultDue, fechaLarga, fullDate } from './inicio.ts'
 import type { Movimiento } from './movimientos.ts'
+import { estadoPrestamo, tablaPagos, type Prestamo } from './prestamos.ts'
 import { cortesEntre, fechasLimiteEntre, limiteDelCorte } from './tarjetas.ts'
 
 export const SEMANAS_PASADAS = 53
@@ -165,6 +167,25 @@ export function marcasSat(
   return out
 }
 
+export type PagoPrestamo = { persona: string; monto: bigint }
+
+// Los pagos sin marcar de cada préstamo no liquidado con fecha de hoy al
+// último día de la rejilla (un pago atrasado no se marca: las marcas son de
+// hoy en adelante, como las de las tarjetas), por fecha y en el orden de los
+// préstamos. El monto es el de la fila de la tabla.
+export function marcasPrestamos(prestamos: Prestamo[], hoy: string, hasta: string): Map<string, PagoPrestamo[]> {
+  const out = new Map<string, PagoPrestamo[]>()
+  for (const p of prestamos) {
+    if (estadoPrestamo(p, hoy).liquidado) continue
+    const marcados = new Set(p.pagos.map((x) => x.no))
+    for (const f of tablaPagos(p)) {
+      if (marcados.has(f.no) || f.fecha < hoy || f.fecha > hasta) continue
+      out.set(f.fecha, [...(out.get(f.fecha) ?? []), { persona: p.persona, monto: f.pago }])
+    }
+  }
+  return out
+}
+
 export type Dia = {
   fecha: string
   // `pasado` incluye hoy; `sinDatos`, un día antes de los avisos cargados o
@@ -177,6 +198,8 @@ export type Dia = {
   // Tarjetas que toca pagar ese día y tarjetas que cortan ese día.
   pagos: string[]
   cortes: Corte[]
+  // Pagos de préstamos que tocan ese día (sin marcar como pagados).
+  prestamos: PagoPrestamo[]
   sat: null | { aproximada: boolean; ceros: boolean }
 }
 
@@ -194,7 +217,7 @@ export type Calendario = {
 // avisos cargados; un día anterior a él o al primer aviso cargado es «Sin
 // datos» (sin avisos, hoy es el primer día con datos). Las marcas de pago van
 // de hoy al último día de la rejilla, igual que los cortes; `sinPago`, de
-// `periodosSinPago`.
+// `periodosSinPago`. Los pagos de préstamos, de `marcasPrestamos`.
 export function calendario(o: {
   hoy: string
   movs: Movimiento[]
@@ -202,6 +225,7 @@ export function calendario(o: {
   cuentas: Cuenta[]
   sat: PagoSat | null
   sinPago?: Set<string>
+  prestamos?: Prestamo[]
 }): Calendario {
   const fechas = rejilla(o.hoy)
   const desde = fechas[0][0]
@@ -209,6 +233,7 @@ export function calendario(o: {
   const gastos = gastosPorDia(o.movs, desde > o.cargadoDesde ? desde : o.cargadoDesde, o.hoy)
   const nivel = nivelesPorCuartil([...gastos.values()].map((g) => g.monto))
   const { marcas, cortes, sinDiaDePago } = marcasTarjetas(o.cuentas, o.hoy, hasta, o.sinPago)
+  const prestamos = marcasPrestamos(o.prestamos ?? [], o.hoy, hasta)
   const sat = new Map((o.sat ? marcasSat(o.sat, o.hoy, hasta, o.hoy) : []).map((s) => [s.fecha, s]))
   // Lo anotado a mano no es un aviso: no adelanta el inicio de los datos.
   const primerAviso = o.movs.reduce<string | null>(
@@ -231,6 +256,7 @@ export function calendario(o: {
         nivel: nivel(g?.monto ?? 0n),
         pagos: marcas.get(fecha) ?? [],
         cortes: cortes.get(fecha) ?? [],
+        prestamos: prestamos.get(fecha) ?? [],
         sat: s ? { aproximada: s.aproximada, ceros: s.ceros } : null,
       }
     }),
@@ -263,8 +289,8 @@ const diaCorto = (f: string) => `${+f.slice(8, 10)} ${MESES[+f.slice(5, 7) - 1]}
 const enLista = (xs: string[]) => (xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' y ' + xs[xs.length - 1])
 
 // Lo que se dice de un día debajo de su fecha: lo gastado (días pasados y
-// hoy), «Sin gastos» o «Sin datos», los pagos que tocan y los cortes. Un día
-// futuro sin pagos ni cortes no dice nada.
+// hoy), «Sin gastos» o «Sin datos», los pagos que tocan (tarjetas, préstamos
+// y SAT) y los cortes. Un día futuro sin pagos ni cortes no dice nada.
 export function lineasDia(d: Dia): string[] {
   const out: string[] = []
   if (d.estado === 'sinDatos') out.push('Sin datos')
@@ -275,6 +301,7 @@ export function lineasDia(d: Dia): string[] {
         : 'Sin gastos',
     )
   if (d.pagos.length) out.push('Toca pagar: ' + enLista(d.pagos))
+  for (const p of d.prestamos) out.push(`Préstamo: ${p.persona} ${montoCorto(p.monto)}`)
   if (d.sat)
     out.push(
       (d.sat.ceros ? 'Declaración al SAT (por ahora $0)' : 'Pago al SAT') +

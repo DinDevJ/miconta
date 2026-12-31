@@ -454,3 +454,60 @@ test('marcasSat: sin marca del mes por pagar si no hay nada que pagar o no hay d
     { fecha: '2027-01-17', aproximada: true, ceros: false },
   ])
 })
+
+const prestamo = (o = {}) => ({
+  id: 'p1', persona: 'Préstamo demo', monto: '10000', entregado: '2026-12-15', tasa: '12', meses: 6,
+  dia: 'ultimo', primerPago: '2027-01', pagos: [], creada: '2026-12-15T12:00:00.000Z', ...o,
+})
+
+test('calendario: marca los pagos pendientes de un préstamo de hoy en adelante', () => {
+  const cal = calendario(base({ hoy: '2027-02-10', prestamos: [prestamo()] }))
+  const feb = dia(cal, '2027-02-28')
+  assert.deepEqual(feb.prestamos, [{ persona: 'Préstamo demo', monto: 1725480000n }])
+  assert.deepEqual(dia(cal, '2027-03-31').prestamos, [{ persona: 'Préstamo demo', monto: 1725480000n }])
+  // El pago 1, ya vencido y sin marcar, no se marca: las marcas son de hoy en adelante.
+  assert.deepEqual(dia(cal, '2027-01-31').prestamos, [])
+  assert.deepEqual(lineasDia(feb), ['Préstamo: Préstamo demo $1,725.48'])
+  // Sin préstamos, ningún día lleva marca.
+  assert.ok(calendario(base()).semanas.flat().every((d) => d.prestamos.length === 0))
+})
+
+test('calendario: el pago de hoy se marca y la línea va después de «Toca pagar»', () => {
+  const cal = calendario(
+    base({
+      hoy: '2027-02-28',
+      cuentas: [tarjeta('a', { nombre: 'Crédito Demo', corte: 18, limite: 28 })],
+      sat: null,
+      prestamos: [prestamo(), prestamo({ id: 'p2', persona: 'Otro demo', monto: '1200', tasa: '0', meses: 12 })],
+    }),
+  )
+  const hoy = dia(cal, '2027-02-28')
+  assert.deepEqual(lineasDia(hoy), [
+    'Sin gastos',
+    'Toca pagar: Crédito Demo',
+    'Préstamo: Préstamo demo $1,725.48',
+    'Préstamo: Otro demo $100',
+  ])
+})
+
+test('calendario: un pago ya marcado o un préstamo liquidado no se marca', () => {
+  const marcado = calendario(
+    base({
+      hoy: '2027-02-10',
+      prestamos: [prestamo({ pagos: [{ no: 2, fecha: '2027-02-05', monto: '1725.48' }] })],
+    }),
+  )
+  assert.deepEqual(dia(marcado, '2027-02-28').prestamos, [])
+  assert.equal(dia(marcado, '2027-03-31').prestamos.length, 1)
+  // Lo marcado cubre el total (un solo pago grande): liquidado, sin marcas.
+  const liquidado = calendario(
+    base({
+      hoy: '2027-02-10',
+      prestamos: [prestamo({ pagos: [{ no: 1, fecha: '2027-01-31', monto: '10352.91' }] })],
+    }),
+  )
+  assert.ok(liquidado.semanas.flat().every((d) => d.prestamos.length === 0))
+  // Un préstamo con datos inválidos (tabla vacía) no truena ni marca.
+  const malo = calendario(base({ hoy: '2027-02-10', prestamos: [prestamo({ monto: '$10,000' })] }))
+  assert.ok(malo.semanas.flat().every((d) => d.prestamos.length === 0))
+})

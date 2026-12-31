@@ -28,7 +28,7 @@ function clases(d: Dia, fijado: boolean): string {
   return [
     'cal-cel',
     d.estado === 'pasado' ? 'heat-' + d.nivel : d.estado === 'futuro' ? 'cal-futuro' : 'cal-sin-datos',
-    d.pagos.length || d.sat ? 'cal-pago' : '',
+    d.pagos.length || d.prestamos.length || d.sat ? 'cal-pago' : '',
     d.cortes.length ? 'cal-corte' : '',
     d.hoy ? 'cal-hoy' : '',
     fijado ? 'cal-fijado' : '',
