@@ -2,7 +2,7 @@
 // uno tras otro (una sola cola de módulo, compartida por todas las vistas que
 // usen el hook) y la lista toma lo que devuelve `api.ts`: lo guardado.
 import { useEffect, useRef, useState } from 'react'
-import { borrarPrestamo, crearPrestamo, editarPrestamo, listPrestamos, sessionMissing } from './api'
+import { borrarPrestamo, crearPrestamo, editarPrestamo, leerPrestamo, listPrestamos, sessionMissing } from './api'
 import { message } from './model'
 import type { DatosPrestamo, Prestamo } from './prestamos'
 import { PrestamoBorrado, conPrestamo, sinPrestamo } from './prestamosGuardado'
@@ -12,6 +12,8 @@ export type GuardadoPrestamo =
   // `cambio` se aplica al préstamo como está guardado ahora (`editarPrestamo`).
   | { tipo: 'editar'; id: string; cambio: (p: Prestamo) => Prestamo }
   | { tipo: 'borrar'; id: string }
+  // Solo lee lo guardado ahora (en la cola, tras lo pendiente), sin escribir.
+  | { tipo: 'leer'; id: string }
 
 // Una sola cola para todo guardado de préstamos: dos casillas marcadas seguidas
 // (o en dos lugares) van una tras otra, y cada una relee la fila.
@@ -61,6 +63,7 @@ export function usePrestamos(): {
       const r = await enCola(async () => {
         if (g.tipo === 'crear') return crearPrestamo(g.id, g.datos)
         if (g.tipo === 'editar') return editarPrestamo(g.id, g.cambio)
+        if (g.tipo === 'leer') return leerPrestamo(g.id)
         await borrarPrestamo(g.id)
         return null
       })

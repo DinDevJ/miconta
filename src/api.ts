@@ -39,7 +39,7 @@ import { leerPush, prefsConPush, type PushPrefs, type Suscripcion } from './push
 import type { DatosMeta, Meta } from './metas'
 import { SIN_TABLA_METAS, crearMetaCon, editarMetaCon, filasDeMetas, type PasosMeta } from './metasGuardado'
 import type { DatosPrestamo, Prestamo } from './prestamos'
-import { SIN_TABLA_PRESTAMOS, crearPrestamoCon, editarPrestamoCon, filasDePrestamos, type PasosPrestamo } from './prestamosGuardado'
+import { PrestamoBorrado, SIN_TABLA_PRESTAMOS, crearPrestamoCon, editarPrestamoCon, filasDePrestamos, type PasosPrestamo } from './prestamosGuardado'
 import {
   complementName,
   planComplement,
@@ -1031,6 +1031,14 @@ async function prestamoGuardado(id: string): Promise<Prestamo | null> {
     throw err
   }
   return filasDePrestamos([row], userId)[0] ?? null
+}
+
+// El préstamo `id` como está guardado ahora, sin escribir nada (para borrarlo
+// con sus avisos ligados de verdad). Lanza `PrestamoBorrado` si ya no existe.
+export async function leerPrestamo(id: string): Promise<Prestamo> {
+  const p = await prestamoGuardado(id)
+  if (!p) throw new PrestamoBorrado()
+  return p
 }
 
 function prestamoDeFila(row: Models.DefaultRow, userId: string): Prestamo {

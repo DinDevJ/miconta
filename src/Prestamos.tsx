@@ -29,7 +29,7 @@ import {
   type PagoMarcado,
   type Prestamo,
 } from './prestamos'
-import { SIN_TABLA_PRESTAMOS } from './prestamosGuardado'
+import { PrestamoBorrado, SIN_TABLA_PRESTAMOS } from './prestamosGuardado'
 import type { GuardadoPrestamo } from './usePrestamos'
 
 type Guardar = (g: GuardadoPrestamo) => Promise<Prestamo | null>
@@ -363,8 +363,27 @@ export function PrestamoDialog({
     if (!prestamo || !confirm('¿Eliminar este préstamo y su tabla? No se puede deshacer.')) return
     setBusy(true)
     setError('')
+    // Los avisos ligados salen de lo guardado ahora (leído por la misma cola,
+    // sin escribir nada), no de la copia de esta pestaña: otra sesión pudo
+    // ligar o desligar alguno. Si ya no existe, se borró en otra sesión: solo
+    // se cierra (la lista ya lo quitó) y se recargan los avisos.
+    let guardado: Prestamo
+    try {
+      const r = await guardar({ tipo: 'leer', id })
+      if (!r) throw new PrestamoBorrado()
+      guardado = r
+    } catch (e) {
+      if (e instanceof PrestamoBorrado) {
+        avisosCambiaron?.()
+        listo(null)
+        return
+      }
+      setBusy(false)
+      setError(message(e))
+      return
+    }
     // Primero se quita la marca de sus avisos; si alguno falla, no se borra.
-    const avisos = [prestamo.salidaId, ...prestamo.pagos.map((x) => x.movimientoId)].filter(
+    const avisos = [guardado.salidaId, ...guardado.pagos.map((x) => x.movimientoId)].filter(
       (x): x is string => !!x,
     )
     try {
